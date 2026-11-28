@@ -1,24 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ElementType, type ReactNode } from 'react';
 import { useAuth } from 'zite-auth-sdk';
 import { getPagosManagement } from 'zite-endpoints-sdk';
 import { toast } from 'sonner';
-import { AlertTriangle, HandCoins, Search } from 'lucide-react';
+import { FolderKanban, FolderOpen, HandCoins, Handshake, Info, Search, SearchX, Users } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Segmentado } from '@/components/payments/Segmentado';
-import { CLASE_BOTON_SUAVE, TEXTO_ALERTA } from '@/components/payments/estilos';
+import { CLASE_BOTON_SUAVE } from '@/components/payments/estilos';
 import { AgregarProyectoDialog, type OpcionProyecto } from '@/components/pagosManagement/AgregarProyectoDialog';
 import { RepartoDialog } from '@/components/pagosManagement/RepartoDialog';
 import { TablaDeals } from '@/components/pagosManagement/TablaDeals';
 import { TablaPersonas } from '@/components/pagosManagement/TablaPersonas';
 import { TablaRepartos } from '@/components/pagosManagement/TablaRepartos';
+import { AvisoBanner, FONDO_BANNER, PestanasBanner, SegmentadoBanner, TileBanner, tinte } from '@/components/pagosManagement/estilo';
 import { ETIQUETA_ESTADO, ETIQUETA_ESTADO_DEAL, fmtMontos } from '@/components/pagosManagement/formato';
 import { PERIODOS, type Periodo } from '@/lib/indicadores/reclutamiento';
 import { motivoDelError } from '@/lib/payments/errores';
 import {
   MONEDAS, acumuladoPorPersona, enPeriodo, estadoDeDeal, estadoReparto, normalizarNombre, resumenDeDeal, rubrosPorOmision, totalesDeDeals, totalesPorMoneda,
-  type EstadoDeal, type EstadoReparto, type Moneda, type PagosManagement, type ProyectoDisponible, type ProyectoManagement,
+  type EstadoDeal, type EstadoReparto, type PagosManagement, type ProyectoDisponible, type ProyectoManagement,
 } from '@/lib/pagosManagement/reparto';
-import { TEAL } from '@/lib/toolColors';
+import { cn } from '@/lib/utils';
+import { EXITO, GOLD, INFO, TEAL } from '@/lib/toolColors';
 
 // Función cosmética: el candado de verdad está en el servidor (serverUtils/pagosManagement/acceso.ts).
 const PERMITIDOS = ['sergio@sapience.com.mx'];
@@ -33,21 +34,19 @@ const proyectoNuevo = (p: ProyectoDisponible): ProyectoManagement => ({
   dealId: p.dealId, dealVinculadoId: p.dealVinculadoId, dealVinculadoNombre: p.dealVinculadoNombre, dealAsignadoId: p.dealAsignadoId, dealFragmentado: p.dealFragmentado,
 });
 
-function Cifra({ etiqueta, porMoneda, aviso }: { etiqueta: string; porMoneda: Record<Moneda, number>; aviso?: string }) {
+const CLASE_FILTRO = 'h-9 rounded-[10px] border bg-background px-2.5 text-xs font-semibold outline-none focus:ring-2 focus:ring-[#0F3D4D]/40';
+/** Un filtro que ya está puesto se ve teñido de teal, para saber de un vistazo qué está recortando la lista. */
+const CLASE_FILTRO_PUESTO = 'border-[#0F3D4D] bg-[#0F3D4D]/10 text-[#0F3D4D]';
+
+/** Lo que se ve cuando una lista no tiene nada que mostrar. */
+function Vacio({ icono: Icono, children }: { icono: ElementType<{ className?: string }>; children: ReactNode }) {
   return (
-    <div className="rounded-xl border bg-card px-4 py-3">
-      <p className="text-xs font-semibold text-muted-foreground">{etiqueta}</p>
-      <p className="mt-1 text-xl font-bold leading-tight tracking-tight tabular-nums">{fmtMontos(porMoneda)}</p>
-      {aviso && (
-        <p className="mt-1 flex items-center gap-1 text-xs font-semibold" style={{ color: TEXTO_ALERTA }}>
-          <AlertTriangle className="h-3 w-3 shrink-0" />{aviso}
-        </p>
-      )}
+    <div className="flex flex-col items-center gap-2.5 rounded-xl border border-dashed bg-card px-6 py-12 text-center">
+      <span className="flex h-11 w-11 items-center justify-center rounded-xl" style={{ backgroundColor: tinte(TEAL, 0.1), color: TEAL }}><Icono className="h-5 w-5" /></span>
+      <p className="max-w-md text-sm text-muted-foreground">{children}</p>
     </div>
   );
 }
-
-const CLASE_FILTRO = 'h-9 rounded-[10px] border bg-card px-2.5 text-xs font-semibold outline-none focus:ring-2 focus:ring-[#0F3D4D]/40';
 
 export default function PagosManagementPage() {
   const { user } = useAuth();
@@ -91,13 +90,13 @@ export default function PagosManagementPage() {
   const totales = useMemo(() => totalesPorMoneda(enElPeriodo), [enElPeriodo]);
   // Un proyecto que se pasó no le resta a lo que falta en otro: se avisa aparte.
   const avisoExcedido = totales.proyectosExcedidos === 0 ? undefined
-    : `${totales.proyectosExcedidos} ${totales.proyectosExcedidos === 1 ? 'proyecto se pasa' : 'proyectos se pasan'} de 100 %${MONEDAS.some((m) => totales.excedido[m] > 0.004) ? ` · ${fmtMontos(totales.excedido)} de más` : ''}`;
+    : `${totales.proyectosExcedidos} ${totales.proyectosExcedidos === 1 ? 'proyecto se pasa' : 'proyectos se pasan'} de 100 %${MONEDAS.some((m) => totales.excedido[m] > 0.004) ? `: ${fmtMontos(totales.excedido)} de más` : ''}`;
   const acumulados = useMemo(() => acumuladoPorPersona(enElPeriodo), [enElPeriodo]);
   // Los deals del periodo (por su fecha de aprobación).
   const dealsEnElPeriodo = useMemo(() => enPeriodo(resumenes.map((r) => ({ r, inicio: r.deal.inicio })), periodo, hoy).map((x) => x.r), [resumenes, periodo, hoy]);
   const totalesDeals = useMemo(() => totalesDeDeals(dealsEnElPeriodo), [dealsEnElPeriodo]);
   const avisoDealsExcedidos = totalesDeals.dealsExcedidos === 0 ? undefined
-    : `${totalesDeals.dealsExcedidos} ${totalesDeals.dealsExcedidos === 1 ? 'deal se pasa' : 'deals se pasan'} de lo cotizado${MONEDAS.some((m) => totalesDeals.excedido[m] > 0.004) ? ` · ${fmtMontos(totalesDeals.excedido)} de más` : ''}`;
+    : `${totalesDeals.dealsExcedidos} ${totalesDeals.dealsExcedidos === 1 ? 'deal se pasa' : 'deals se pasan'} de lo cotizado${MONEDAS.some((m) => totalesDeals.excedido[m] > 0.004) ? `: ${fmtMontos(totalesDeals.excedido)} de más` : ''}`;
 
   const textoBusqueda = normalizarNombre(busqueda);
   const proyectosVisibles = useMemo(
@@ -135,19 +134,75 @@ export default function PagosManagementPage() {
     : vista === 'deals' ? `${dealsEnElPeriodo.length} ${dealsEnElPeriodo.length === 1 ? 'deal' : 'deals'} con management cotizado en este periodo`
       : `${enElPeriodo.length} ${enElPeriodo.length === 1 ? 'proyecto' : 'proyectos'} en este periodo`;
 
+  const aviso = vista === 'deals' ? avisoDealsExcedidos : avisoExcedido;
+
+  // Lo que se ve en la barra de búsqueda: cuántos hay y, si hay algo puesto, cuántos quedan y cómo quitarlo.
+  const hayFiltros = busqueda.trim() !== '' || (vista === 'proyectos' && (estado !== 'todos' || filtroDeal !== 'todos')) || (vista === 'deals' && estadoDeal !== 'todos');
+  const quitarFiltros = () => { setBusqueda(''); setEstado('todos'); setFiltroDeal('todos'); setEstadoDeal('todos'); };
+  const [singular, plural] = vista === 'deals' ? ['deal', 'deals'] : vista === 'personas' ? ['persona', 'personas'] : ['proyecto', 'proyectos'];
+  const enLaVista = vista === 'deals' ? dealsEnElPeriodo.length : vista === 'personas' ? acumulados.length : enElPeriodo.length;
+  const queQuedan = vista === 'deals' ? dealsVisibles.length : vista === 'personas' ? personasVisibles.length : proyectosVisibles.length;
+  const textoCuenta = queQuedan === enLaVista ? `${enLaVista} ${enLaVista === 1 ? singular : plural}` : `Mostrando ${queQuedan} de ${enLaVista}`;
+
   return (
     <div className="mx-auto max-w-[1200px] p-6 pb-24">
-      <div className="mb-5">
-        <h1 className="text-[22px] font-bold leading-tight tracking-tight">Pagos de análisis / management</h1>
-        <p className="mt-0.5 text-[13px] text-muted-foreground">{subtitulo}</p>
-      </div>
+      {/* Banner: qué es esta pantalla, el periodo, las tres cifras de la vista elegida y las pestañas para cambiar de vista. */}
+      <header className="mb-4 overflow-hidden rounded-2xl text-white shadow-md" style={{ background: FONDO_BANNER }}>
+        <div className={cn('px-6 pt-5', !datos && 'pb-6')}>
+          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+            <div className="flex min-w-0 items-center gap-3.5">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl shadow-sm" style={{ backgroundColor: GOLD, color: TEAL }}><HandCoins className="h-6 w-6" /></span>
+              <div className="min-w-0">
+                <h1 className="text-2xl font-bold leading-tight tracking-tight">Pagos de análisis / management</h1>
+                <p className="mt-0.5 text-sm text-white/70">{subtitulo}</p>
+              </div>
+            </div>
+            {datos && <SegmentadoBanner<Periodo> etiqueta="Periodo" valor={periodo} onCambio={setPeriodo} opciones={PERIODOS.map((p) => ({ valor: p.valor, etiqueta: p.etiqueta }))} />}
+          </div>
 
-      {cargando && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-[74px] rounded-xl" />)}</div>
-          <Skeleton className="h-72 rounded-xl" />
+          {cargando && (
+            <div className="mt-5 grid grid-cols-1 gap-3 pb-6 sm:grid-cols-3">{[1, 2, 3].map((i) => <div key={i} className="h-[76px] animate-pulse rounded-xl bg-white/10" />)}</div>
+          )}
+
+          {datos && (
+            <>
+              <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {vista === 'deals' ? (
+                  <>
+                    <TileBanner etiqueta="Cotizado" valor={fmtMontos(totalesDeals.cotizado)} color={GOLD} claseValor="text-xl" />
+                    <TileBanner etiqueta="Repartido en proyectos" valor={fmtMontos(totalesDeals.asignado)} color={EXITO} claseValor="text-xl" />
+                    <TileBanner etiqueta="Por asignar" valor={fmtMontos(totalesDeals.porAsignar)} color={INFO} claseValor="text-xl" />
+                  </>
+                ) : (
+                  <>
+                    <TileBanner etiqueta="Presupuestado" valor={fmtMontos(totales.presupuestado)} color={GOLD} claseValor="text-xl" />
+                    <TileBanner etiqueta="Repartido" valor={fmtMontos(totales.repartido)} color={EXITO} claseValor="text-xl" />
+                    <TileBanner etiqueta="Por repartir" valor={fmtMontos(totales.porRepartir)} color={INFO} claseValor="text-xl" />
+                  </>
+                )}
+              </div>
+              {aviso && <div className="mt-3"><AvisoBanner>{aviso}</AvisoBanner></div>}
+            </>
+          )}
         </div>
-      )}
+
+        {datos && (
+          <div className="mt-4 border-t border-white/10 px-3 sm:px-5">
+            <PestanasBanner<Vista>
+              etiqueta="Vista"
+              valor={vista}
+              onCambio={setVista}
+              opciones={[
+                { valor: 'proyectos', etiqueta: 'Proyectos', icono: FolderKanban, cuenta: enElPeriodo.length },
+                { valor: 'deals', etiqueta: 'Deals', icono: Handshake, cuenta: dealsEnElPeriodo.length },
+                { valor: 'personas', etiqueta: 'Personas', icono: Users, cuenta: acumulados.length },
+              ]}
+            />
+          </div>
+        )}
+      </header>
+
+      {cargando && <Skeleton className="h-72 rounded-xl" />}
 
       {!cargando && !datos && (
         <div className="flex flex-col items-center gap-3 rounded-xl border bg-card px-6 py-14 text-center">
@@ -165,33 +220,7 @@ export default function PagosManagementPage() {
             </p>
           )}
 
-          <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2.5">
-            <Segmentado<Vista>
-              etiqueta="Vista"
-              valor={vista}
-              onCambio={setVista}
-              opciones={[{ valor: 'proyectos', etiqueta: 'Proyectos' }, { valor: 'deals', etiqueta: 'Deals' }, { valor: 'personas', etiqueta: 'Personas' }]}
-            />
-            <Segmentado<Periodo> etiqueta="Periodo" valor={periodo} onCambio={setPeriodo} opciones={PERIODOS.map((p) => ({ valor: p.valor, etiqueta: p.etiqueta }))} />
-          </div>
-
-          <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {vista === 'deals' ? (
-              <>
-                <Cifra etiqueta="Cotizado" porMoneda={totalesDeals.cotizado} />
-                <Cifra etiqueta="Repartido en proyectos" porMoneda={totalesDeals.asignado} />
-                <Cifra etiqueta="Por asignar" porMoneda={totalesDeals.porAsignar} aviso={avisoDealsExcedidos} />
-              </>
-            ) : (
-              <>
-                <Cifra etiqueta="Presupuestado" porMoneda={totales.presupuestado} />
-                <Cifra etiqueta="Repartido" porMoneda={totales.repartido} />
-                <Cifra etiqueta="Por repartir" porMoneda={totales.porRepartir} aviso={avisoExcedido} />
-              </>
-            )}
-          </div>
-
-          <div className="mb-3 flex flex-wrap items-center gap-2">
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2.5 shadow-sm">
             <div className="relative min-w-[14rem] flex-1 sm:max-w-xs">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <input
@@ -200,34 +229,38 @@ export default function PagosManagementPage() {
                 placeholder={vista === 'personas' ? 'Buscar persona' : vista === 'deals' ? 'Buscar deal, cliente o proyecto' : 'Buscar proyecto, cliente o deal'}
                 value={busqueda}
                 onChange={(e) => setBusqueda(e.target.value)}
-                className="h-9 w-full rounded-[10px] border bg-card pl-8 pr-3 text-xs outline-none focus:ring-2 focus:ring-[#0F3D4D]/40"
+                className={cn('h-9 w-full rounded-[10px] border bg-background pl-8 pr-3 text-xs outline-none focus:ring-2 focus:ring-[#0F3D4D]/40', busqueda.trim() !== '' && CLASE_FILTRO_PUESTO)}
               />
             </div>
             {vista === 'proyectos' && (
               <>
-                <select aria-label="Estado del reparto" value={estado} onChange={(e) => setEstado(e.target.value as 'todos' | EstadoReparto)} className={CLASE_FILTRO}>
+                <select aria-label="Estado del reparto" value={estado} onChange={(e) => setEstado(e.target.value as 'todos' | EstadoReparto)} className={cn(CLASE_FILTRO, estado !== 'todos' && CLASE_FILTRO_PUESTO)}>
                   <option value="todos">Todos los repartos</option>
                   {(Object.keys(ETIQUETA_ESTADO) as EstadoReparto[]).map((e) => <option key={e} value={e}>{ETIQUETA_ESTADO[e]}</option>)}
                 </select>
-                <select aria-label="Deal del proyecto" value={filtroDeal} onChange={(e) => setFiltroDeal(e.target.value as 'todos' | 'sin')} className={CLASE_FILTRO}>
+                <select aria-label="Deal del proyecto" value={filtroDeal} onChange={(e) => setFiltroDeal(e.target.value as 'todos' | 'sin')} className={cn(CLASE_FILTRO, filtroDeal !== 'todos' && CLASE_FILTRO_PUESTO)}>
                   <option value="todos">Con y sin deal</option>
                   <option value="sin">Sin deal</option>
                 </select>
               </>
             )}
             {vista === 'deals' && (
-              <select aria-label="Cuánto está repartido" value={estadoDeal} onChange={(e) => setEstadoDeal(e.target.value as 'todos' | EstadoDeal)} className={CLASE_FILTRO}>
+              <select aria-label="Cuánto está repartido" value={estadoDeal} onChange={(e) => setEstadoDeal(e.target.value as 'todos' | EstadoDeal)} className={cn(CLASE_FILTRO, estadoDeal !== 'todos' && CLASE_FILTRO_PUESTO)}>
                 <option value="todos">Todos los deals</option>
                 {(Object.keys(ETIQUETA_ESTADO_DEAL) as EstadoDeal[]).map((e) => <option key={e} value={e}>{ETIQUETA_ESTADO_DEAL[e]}</option>)}
               </select>
             )}
+            <div className="ml-auto flex items-center gap-3 text-xs text-muted-foreground">
+              {hayFiltros && <button type="button" onClick={quitarFiltros} className="font-semibold text-foreground underline-offset-2 hover:underline">Quitar filtros</button>}
+              <span className="font-semibold tabular-nums">{textoCuenta}</span>
+            </div>
           </div>
 
           {vista === 'proyectos' && (
             proyectosVisibles.length === 0 ? (
-              <p className="rounded-xl border bg-card px-6 py-10 text-center text-sm text-muted-foreground">
+              <Vacio icono={enElPeriodo.length === 0 ? FolderOpen : SearchX}>
                 {enElPeriodo.length === 0 ? 'No hay proyectos en este periodo. Prueba con «Todo».' : 'Ningún proyecto coincide con lo que buscas.'}
-              </p>
+              </Vacio>
             ) : (
               <TablaRepartos proyectos={proyectosVisibles} onAbrir={(p) => abrir(p)} />
             )
@@ -235,9 +268,9 @@ export default function PagosManagementPage() {
 
           {vista === 'deals' && (
             dealsVisibles.length === 0 ? (
-              <p className="rounded-xl border bg-card px-6 py-10 text-center text-sm text-muted-foreground">
+              <Vacio icono={dealsEnElPeriodo.length === 0 ? FolderOpen : SearchX}>
                 {dealsEnElPeriodo.length === 0 ? 'No hay deals con management cotizado en este periodo. Prueba con «Todo».' : 'Ningún deal coincide con lo que buscas.'}
-              </p>
+              </Vacio>
             ) : (
               <TablaDeals resumenes={dealsVisibles} onAbrirProyecto={abrirPorId} onAgregar={(dealId) => setAgregando({ dealId })} puedeAgregar={!datos.sinTablas} />
             )
@@ -245,17 +278,20 @@ export default function PagosManagementPage() {
 
           {vista === 'personas' && (
             personasVisibles.length === 0 ? (
-              <p className="rounded-xl border bg-card px-6 py-10 text-center text-sm text-muted-foreground">
+              <Vacio icono={acumulados.length === 0 ? FolderOpen : SearchX}>
                 {acumulados.length === 0 ? 'Todavía no hay nadie con reparto en este periodo.' : 'Ninguna persona coincide con lo que buscas.'}
-              </p>
+              </Vacio>
             ) : (
               <TablaPersonas personas={personasVisibles} />
             )
           )}
 
-          <p className="mt-4 text-[11px] leading-relaxed text-muted-foreground">
-            El presupuesto de un proyecto empieza con el Management de su deal (costo, sin markup); se le pueden sumar otros rubros de la cotización y todos los montos se pueden cambiar proyecto por proyecto. Cada persona lleva un porcentaje de ese presupuesto y su monto se calcula con el presupuesto de hoy. Un deal puede repartirse entre varios proyectos: a cada uno se le asigna su deal y se escribe cuánto se lleva; en Deals se ve qué porcentaje de lo cotizado ya está repartido. El periodo cuenta por la fecha de inicio del proyecto (en Deals, por la de aprobación del deal).
-          </p>
+          <div className="mt-4 flex gap-3 rounded-xl border px-4 py-3" style={{ backgroundColor: tinte(INFO, 0.06), borderColor: tinte(INFO, 0.25) }}>
+            <Info className="mt-0.5 h-4 w-4 shrink-0" style={{ color: INFO }} />
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              El presupuesto de un proyecto empieza con el Management de su deal (costo, sin markup); se le pueden sumar otros rubros de la cotización y todos los montos se pueden cambiar proyecto por proyecto. Cada persona lleva un porcentaje de ese presupuesto y su monto se calcula con el presupuesto de hoy. Un deal puede repartirse entre varios proyectos: a cada uno se le asigna su deal y se escribe cuánto se lleva; en Deals se ve qué porcentaje de lo cotizado ya está repartido. El periodo cuenta por la fecha de inicio del proyecto (en Deals, por la de aprobación del deal).
+            </p>
+          </div>
         </>
       )}
 

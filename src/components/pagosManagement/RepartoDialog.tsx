@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { savePagosManagementReparto } from 'zite-endpoints-sdk';
 import { toast } from 'sonner';
-import { AlertTriangle, Loader2, Plus, Trash2, Users, X } from 'lucide-react';
+import { AlertTriangle, HandCoins, Link2, Loader2, Plus, Trash2, Users, Wallet, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
@@ -21,6 +21,8 @@ import {
 } from '@/lib/pagosManagement/filas';
 import { COLOR_ESTADO_REPARTO, fmtMonto, fmtPct, fmtUnidades } from './formato';
 import { BuscadorSelect, type GrupoOpciones } from './BuscadorSelect';
+import { Avatar, BarraProgreso, COLOR_RUBRO, FONDO_BANNER, Pildora, PuntoRubro, Seccion, TileBanner, oscuro, tinte } from './estilo';
+import { ALERTA, EXITO, GOLD, INFO, TEAL } from '@/lib/toolColors';
 
 const CLASE_SELECT = 'h-9 w-full rounded-md border border-input bg-transparent px-2.5 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
 
@@ -97,6 +99,8 @@ export function RepartoDialog({ proyecto, deals, asignados, dealInicial, usuario
   const delResto = deal ? (asignados[deal.dealId] ?? 0) - yaLlevaba : 0; // lo que se llevan los demás proyectos del deal
   const quedaria = deal ? redondear(deal.cotizado - delResto - montoManagement) : 0;
   const mostrarSaldo = !!deal && (cambiaDeDeal || !!proyecto.dealFragmentado);
+  // El saldo del deal sigue el mismo lenguaje de color que las tablas: azul mientras falta por repartir, verde cuando ya no queda nada.
+  const colorSaldo = quedaria <= 0.004 ? EXITO : INFO;
 
   const vinculado = proyecto.dealVinculadoId ?? '';
   // El deal vinculado puede no estar en la lista (si no tiene Management cotizado): se deja para poder volver a él.
@@ -226,29 +230,50 @@ export function RepartoDialog({ proyecto, deals, asignados, dealInicial, usuario
       : estado === 'completo' ? `Repartido 100 %${base ? ` · ${fmtMonto(base, moneda)}` : ''}`
         : `Repartido ${fmtPct(suma)}${base ? ` · ${fmtMonto(montoRepartido, moneda)} de ${fmtMonto(base, moneda)}` : ''} — ${seTePasa ? 'se pasa' : 'falta'} ${fmtPct(Math.abs(100 - suma))}${base ? ` (${fmtMonto(montoDe(base, Math.abs(100 - suma)), moneda)})` : ''}`;
   const faltantes = rubrosFaltantes(rubroFilas);
+  const colorEstado = COLOR_ESTADO_REPARTO[estado];
+  // Lo que falta repartir (o lo que se pasa), en % y en monto, para el banner de arriba.
+  const pctPorRepartir = estado === 'sinRepartir' ? 100 : Math.abs(100 - suma);
+  const montoPorRepartir = base !== undefined && base > 0 ? (estado === 'completo' ? 0 : montoDe(base, pctPorRepartir)) : 0;
 
   return (
     <>
       <Dialog open onOpenChange={(abierto) => { if (!abierto && !guardando) onCerrar(); }}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>
-              {proyecto.codigo}
-              {proyecto.cliente && <span className="ml-2 text-sm font-normal text-muted-foreground">{proyecto.cliente}</span>}
-            </DialogTitle>
-            <DialogDescription>Reparto del presupuesto entre quienes participan.</DialogDescription>
-          </DialogHeader>
+        <DialogContent className="flex max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[780px] [&>button]:text-white [&>button]:opacity-80 [&>button:hover]:opacity-100">
+          {/* Banner: de qué proyecto es el reparto y, de un vistazo, cuánto hay, cuánto va y cuánto falta. */}
+          <div className="shrink-0 px-6 pb-4 pt-5 text-white" style={{ background: FONDO_BANNER }}>
+            <div className="flex items-start gap-3 pr-8">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl shadow-sm" style={{ backgroundColor: GOLD, color: TEAL }}><HandCoins className="h-5 w-5" /></span>
+              <DialogHeader className="min-w-0 space-y-0.5 text-left">
+                <DialogTitle className="flex flex-wrap items-baseline gap-x-2 text-xl font-bold leading-tight text-white">
+                  {proyecto.codigo}
+                  {proyecto.cliente && <span className="text-sm font-medium text-white/70">{proyecto.cliente}</span>}
+                </DialogTitle>
+                <DialogDescription className="text-[13px] text-white/70">Reparto del presupuesto entre quienes participan.</DialogDescription>
+              </DialogHeader>
+            </div>
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              <TileBanner etiqueta="Presupuesto" valor={base !== undefined && base > 0 ? fmtMonto(base, moneda) : 'Sin monto'} />
+              <TileBanner etiqueta="Repartido" valor={fmtPct(suma)} sub={base !== undefined && base > 0 ? fmtMonto(montoRepartido, moneda) : undefined} color={COLOR_ESTADO_REPARTO[estado]} />
+              <TileBanner
+                etiqueta={seTePasa ? 'Se pasa' : 'Por repartir'}
+                valor={base !== undefined && base > 0 ? fmtMonto(montoPorRepartir, moneda) : fmtPct(pctPorRepartir)}
+                sub={base !== undefined && base > 0 ? fmtPct(pctPorRepartir) : undefined}
+                color={seTePasa ? COLOR_ESTADO_REPARTO.excedido : estado === 'completo' ? COLOR_ESTADO_REPARTO.completo : COLOR_ESTADO_REPARTO.incompleto}
+              />
+            </div>
+          </div>
 
-          <div className="space-y-5 py-1">
-            <section className="space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <Label htmlFor="deal-proyecto" className="text-sm font-semibold">Deal</Label>
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-muted/30 px-5 py-4">
+            <Seccion
+              icono={Link2} color={INFO} titulo="Deal" descripcion="De dónde sale el management de este proyecto."
+              derecha={(
                 <BuscadorSelect
                   id="deal-proyecto" etiqueta="Deal del proyecto" valor={dealId} textoElegido={opcionesDeal.find((o) => o.id === dealId)?.etiqueta}
                   placeholder="Sin deal" placeholderBusqueda="Nombre del deal o cliente" sinResultados="Ningún deal coincide."
-                  grupos={gruposDeal} onElegir={elegirDeal} className="!h-8 max-w-[19rem]" anchoLista="w-[26rem]"
+                  grupos={gruposDeal} onElegir={elegirDeal} className="!h-8 w-[19rem] max-w-full bg-background" anchoLista="w-[26rem]"
                 />
-              </div>
+              )}
+            >
               {cambiaDeDeal && deal && vinculado && <p className="text-xs text-muted-foreground">No cambia el deal vinculado del proyecto (presupuesto, costos y cobranza).</p>}
               {mostrarSaldo && deal && (quedaria < -0.004 ? (
                 <p role="status" className="flex items-start gap-2 rounded-lg px-3 py-2 text-xs font-semibold" style={{ backgroundColor: FONDO_ALERTA, color: TEXTO_ALERTA }}>
@@ -256,53 +281,59 @@ export function RepartoDialog({ proyecto, deals, asignados, dealInicial, usuario
                   <span>Se pasa {fmtMonto(-quedaria, deal.moneda)} de lo cotizado ({fmtMonto(deal.cotizado, deal.moneda)})</span>
                 </p>
               ) : (
-                <p className="rounded-lg bg-muted/50 px-3 py-2 text-xs">
-                  <span className="font-semibold">Quedan {fmtMonto(quedaria, deal.moneda)} de {fmtMonto(deal.cotizado, deal.moneda)}</span>
-                  {deal.unidades.length > 0 && <span className="ml-2 tabular-nums text-muted-foreground">{fmtUnidades(deal.unidades, deal.moneda)}</span>}
-                </p>
+                <div className="rounded-lg px-3 py-2 text-xs" style={{ backgroundColor: tinte(colorSaldo, 0.1) }}>
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
+                    <span className="font-bold" style={{ color: oscuro(colorSaldo) }}>{quedaria <= 0.004 ? `Todo repartido (${fmtMonto(deal.cotizado, deal.moneda)})` : `Quedan ${fmtMonto(quedaria, deal.moneda)} de ${fmtMonto(deal.cotizado, deal.moneda)}`}</span>
+                    {deal.unidades.length > 0 && <span className="tabular-nums text-muted-foreground">{fmtUnidades(deal.unidades, deal.moneda)}</span>}
+                  </div>
+                  <BarraProgreso pct={deal.cotizado > 0 ? ((deal.cotizado - quedaria) / deal.cotizado) * 100 : 0} color={colorSaldo} className="mt-1.5" />
+                </div>
               ))}
-            </section>
+            </Seccion>
 
-            <section className="space-y-3">
-              <div className="flex items-end justify-between gap-2">
-                <p className="text-sm font-semibold">Presupuesto</p>
+            <Seccion
+              icono={Wallet} color={GOLD} colorIcono={TEAL} titulo="Presupuesto" descripcion="Lo que se reparte: el management del deal y, si hace falta, otros rubros."
+              derecha={(
                 <div className="flex items-center gap-2">
                   <Label htmlFor="moneda-presupuesto" className="text-xs text-muted-foreground">Moneda</Label>
-                  <select id="moneda-presupuesto" value={moneda} disabled={cambiaDeDeal && !!deal} title={cambiaDeDeal && deal ? 'La del deal' : undefined} onChange={(e) => setMoneda(e.target.value as Moneda)} className={`${CLASE_SELECT} !h-8 !w-24 disabled:cursor-not-allowed disabled:opacity-60`}>
+                  <select id="moneda-presupuesto" value={moneda} disabled={cambiaDeDeal && !!deal} title={cambiaDeDeal && deal ? 'La del deal' : undefined} onChange={(e) => setMoneda(e.target.value as Moneda)} className={`${CLASE_SELECT} !h-8 !w-24 bg-background disabled:cursor-not-allowed disabled:opacity-60`}>
                     {MONEDAS.map((m) => <option key={m} value={m}>{m}</option>)}
                   </select>
                 </div>
-              </div>
-
+              )}
+            >
               {rubroFilas.map((f, i) => {
                 const costo = costoDealDe(rubrosDeal, f.rubro);
                 const editado = rubroEditado(f, rubrosDeal, moneda, monedaDeal);
                 return (
-                  <div key={f.clave} className="space-y-1">
+                  <div key={f.clave} className="space-y-1.5 rounded-lg border bg-background p-3" style={{ borderLeft: `4px solid ${COLOR_RUBRO[f.rubro]}` }}>
                     <div className="flex items-center gap-2">
-                      <Label htmlFor={`rubro-${i}`} className="flex-1 text-sm font-medium">{f.rubro}</Label>
-                      <Input
-                        id={`rubro-${i}`}
-                        inputMode="decimal"
-                        value={f.texto}
-                        placeholder={costo > 0 ? String(costo) : 'Monto'}
-                        className="w-40 text-right tabular-nums"
-                        onChange={(e) => cambiarRubros(conTextoDeRubro(rubroFilas, f.rubro, e.target.value))}
-                      />
+                      <Label htmlFor={`rubro-${i}`} className="flex flex-1 items-center gap-2 text-sm font-bold"><PuntoRubro rubro={f.rubro} />{f.rubro}</Label>
+                      <div className="relative w-44">
+                        <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">$</span>
+                        <Input
+                          id={`rubro-${i}`}
+                          inputMode="decimal"
+                          value={f.texto}
+                          placeholder={costo > 0 ? String(costo) : 'Monto'}
+                          className="pl-6 text-right font-semibold tabular-nums"
+                          onChange={(e) => cambiarRubros(conTextoDeRubro(rubroFilas, f.rubro, e.target.value))}
+                        />
+                      </div>
                       {rubroFilas.length > 1 && (
-                        <button type="button" aria-label={`Quitar ${f.rubro}`} onClick={() => cambiarRubros(quitarRubro(rubroFilas, f.rubro))} className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-destructive">
+                        <button type="button" aria-label={`Quitar ${f.rubro}`} onClick={() => cambiarRubros(quitarRubro(rubroFilas, f.rubro))} className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground">
                           <X className="h-4 w-4" />
                         </button>
                       )}
                     </div>
-                    <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                       {costo > 0
-                        ? <span>Del deal: {fmtMonto(costo, monedaDeal)} (con markup {fmtMonto(rubrosDeal[f.rubro]?.conMarkup ?? 0, monedaDeal)})</span>
+                        ? <span>Del deal: <span className="font-semibold text-foreground/80">{fmtMonto(costo, monedaDeal)}</span> (con markup {fmtMonto(rubrosDeal[f.rubro]?.conMarkup ?? 0, monedaDeal)})</span>
                         : <span>{f.rubro === 'Management' && mostrarSaldo ? 'Escribe cuánto se lleva de este deal.'
                           : dealId ? `El deal no tiene monto de ${f.rubro}: escríbelo.` : 'El proyecto no tiene deal: escribe el monto.'}</span>}
                       {editado && (
                         <>
-                          <span className="rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide">Editado</span>
+                          <Pildora color={ALERTA}>Editado</Pildora>
                           {!monedaDistinta && <button type="button" onClick={() => usarDelDeal(f.rubro)} className="font-semibold text-foreground underline-offset-2 hover:underline">Usar el del deal</button>}
                         </>
                       )}
@@ -333,7 +364,7 @@ export function RepartoDialog({ proyecto, deals, asignados, dealInicial, usuario
                     aria-label="Agregar rubro"
                     value=""
                     onChange={(e) => { if (e.target.value) cambiarRubros(agregarRubro(rubroFilas, e.target.value as Rubro, rubrosDeal)); }}
-                    className="h-8 rounded-[10px] border bg-card px-2.5 text-xs font-semibold shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    className="h-8 rounded-[10px] border border-dashed border-foreground/30 bg-background px-2.5 text-xs font-semibold shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   >
                     <option value="">+ Agregar rubro</option>
                     {faltantes.map((r) => {
@@ -343,24 +374,27 @@ export function RepartoDialog({ proyecto, deals, asignados, dealInicial, usuario
                   </select>
                 ) : <span />}
                 {rubroFilas.length > 1 && base !== undefined && (
-                  <p className="text-sm">Presupuesto total <span className="ml-1 font-bold tabular-nums">{fmtMonto(base, moneda)}</span></p>
+                  <p className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-semibold" style={{ backgroundColor: tinte(GOLD, 0.2) }}>
+                    Presupuesto total <span className="text-base font-bold tabular-nums">{fmtMonto(base, moneda)}</span>
+                  </p>
                 )}
               </div>
               {base === undefined && <p className="text-xs text-destructive">Escribe cada monto como un número, por ejemplo 25000.</p>}
-            </section>
+            </Seccion>
 
-            <section className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="flex items-center gap-1.5 text-sm font-semibold"><Users className="h-4 w-4" />Reparto</p>
+            <Seccion
+              icono={Users} color={TEAL} titulo="Reparto" descripcion="Quién se lleva qué parte del presupuesto: el porcentaje y el monto van ligados."
+              derecha={(
                 <div className="flex gap-2">
                   <button type="button" className={CLASE_BOTON_SUAVE} onClick={() => setFilas((fs) => conPartesIguales(fs, base))} disabled={filas.length < 2}>Partes iguales</button>
                   <button type="button" className={CLASE_BOTON_SUAVE} onClick={agregarPersona}><Plus className="h-3.5 w-3.5" />Agregar persona</button>
                 </div>
-              </div>
-
+              )}
+            >
               <div className="space-y-2">
                 {filas.map((f, i) => (
-                  <div key={f.clave} className="flex flex-wrap items-start gap-2 rounded-lg border p-2 sm:border-0 sm:p-0">
+                  <div key={f.clave} className="flex flex-wrap items-start gap-2 rounded-lg border bg-background p-2.5">
+                    <Avatar nombre={f.nombre} externo={f.tipo === 'externo'} className="mt-0.5" />
                     <div className="min-w-[11rem] flex-1 space-y-1.5">
                       <BuscadorSelect
                         etiqueta={`Persona ${i + 1}`} valor={valorDeSelect(f)} textoElegido={textoDePersona(f)}
@@ -374,12 +408,12 @@ export function RepartoDialog({ proyecto, deals, asignados, dealInicial, usuario
                       )}
                     </div>
                     <div className="relative w-28">
-                      <Input aria-label={`Porcentaje de ${f.nombre || `la persona ${i + 1}`}`} inputMode="decimal" value={f.pct} placeholder="0" className="pr-6 text-right tabular-nums" onChange={(e) => setFilas((fs) => conPorcentaje(fs, i, e.target.value, base))} />
+                      <Input aria-label={`Porcentaje de ${f.nombre || `la persona ${i + 1}`}`} inputMode="decimal" value={f.pct} placeholder="0" className="pr-6 text-right font-semibold tabular-nums" onChange={(e) => setFilas((fs) => conPorcentaje(fs, i, e.target.value, base))} />
                       <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
                     </div>
                     <div className="relative w-32">
                       <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">$</span>
-                      <Input aria-label={`Monto de ${f.nombre || `la persona ${i + 1}`}`} inputMode="decimal" value={f.monto} placeholder="0" disabled={!base} className="pl-5 text-right tabular-nums" onChange={(e) => setFilas((fs) => conMonto(fs, i, e.target.value, base))} />
+                      <Input aria-label={`Monto de ${f.nombre || `la persona ${i + 1}`}`} inputMode="decimal" value={f.monto} placeholder="0" disabled={!base} className="pl-5 text-right font-semibold tabular-nums" onChange={(e) => setFilas((fs) => conMonto(fs, i, e.target.value, base))} />
                     </div>
                     <button type="button" aria-label={`Quitar a ${f.nombre || `la persona ${i + 1}`}`} onClick={() => setFilas((fs) => (fs.length === 1 ? [filaVacia()] : fs.filter((_, j) => j !== i)))} className="mt-1.5 flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-destructive">
                       <Trash2 className="h-4 w-4" />
@@ -388,34 +422,40 @@ export function RepartoDialog({ proyecto, deals, asignados, dealInicial, usuario
                 ))}
               </div>
 
-              <p
+              <div
                 role={seTePasa ? 'status' : undefined}
-                className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${seTePasa ? '' : 'bg-muted/50'}`}
-                style={seTePasa ? { backgroundColor: FONDO_ALERTA, color: TEXTO_ALERTA } : { color: COLOR_ESTADO_REPARTO[estado] }}
+                className="rounded-lg px-3 py-2.5"
+                style={{ backgroundColor: seTePasa ? FONDO_ALERTA : tinte(colorEstado, 0.12) }}
               >
-                {seTePasa
-                  ? <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  : <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: COLOR_ESTADO_REPARTO[estado] }} />}
-                {resumen}
-              </p>
-              {error && <p role="alert" className="text-xs font-medium text-destructive">{error}</p>}
-            </section>
+                <div className="flex items-center justify-between gap-3 text-xs font-bold" style={{ color: seTePasa ? TEXTO_ALERTA : oscuro(colorEstado) }}>
+                  <span className="flex items-center gap-2">
+                    {seTePasa ? <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> : <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: colorEstado }} />}
+                    {resumen}
+                  </span>
+                  <span className="shrink-0 text-sm tabular-nums">{fmtPct(suma)}</span>
+                </div>
+                <BarraProgreso pct={suma} color={colorEstado} alto="h-2.5" className="mt-2" />
+              </div>
+            </Seccion>
           </div>
 
-          <DialogFooter className="gap-2 sm:justify-between sm:space-x-0">
-            <div>
-              {proyecto.repartoId && (
-                <button type="button" onClick={() => setConfirmarQuitar(true)} disabled={guardando} className="text-xs font-semibold text-destructive underline-offset-2 hover:underline disabled:opacity-60">Quitar reparto</button>
-              )}
+          <div className="shrink-0 border-t bg-card px-5 py-3">
+            {error && <p role="alert" className="mb-2 text-xs font-medium text-destructive">{error}</p>}
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                {proyecto.repartoId && (
+                  <button type="button" onClick={() => setConfirmarQuitar(true)} disabled={guardando} className="text-xs font-semibold text-destructive underline-offset-2 hover:underline disabled:opacity-60">Quitar reparto</button>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={onCerrar} disabled={guardando}>Cancelar</Button>
+                <Button className="gap-1.5 hover:brightness-110" style={ESTILO_BOTON_PRIMARIO} onClick={guardar} disabled={guardando}>
+                  {guardando && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Guardar
+                </Button>
+              </div>
             </div>
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={onCerrar} disabled={guardando}>Cancelar</Button>
-              <Button className="gap-1.5 hover:brightness-110" style={ESTILO_BOTON_PRIMARIO} onClick={guardar} disabled={guardando}>
-                {guardando && <Loader2 className="h-4 w-4 animate-spin" />}
-                Guardar
-              </Button>
-            </div>
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
 
