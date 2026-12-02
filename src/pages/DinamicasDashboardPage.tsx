@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import {
   createDinamica, deleteDinamica, deleteDinamicaActividad, getDinamicaDetalle, getDinamicaResultados, getDinamicas, setDinamicaActividadEstado, setDinamicaEstado,
 } from 'zite-endpoints-sdk';
-import { ArrowLeft, Copy, ExternalLink, Maximize2, Pencil, Play, Plus, Square, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, Copy, ExternalLink, Maximize2, Pencil, Play, Plus, QrCode, Square, Trash2, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -15,6 +15,7 @@ import type { Resumen } from '@/lib/dinamicas/resumen';
 import { EditorActividad, type ActividadEditable } from '@/components/dinamicas/EditorActividad';
 import { ResultadosActividad } from '@/components/dinamicas/Resultados';
 import ProyeccionDinamica from '@/components/dinamicas/Proyeccion';
+import { DialogoQr, PantallaQr } from '@/components/dinamicas/QrDinamica';
 
 interface SesionFila { id: string; codigo: string; nombre: string; cliente?: string; estado: string; actividades: number; participantes: number }
 interface ActividadFila { id: string; orden: number; tipo: TipoActividad; titulo: string; config: Config; estado: EstadoActividad; respuestas: number }
@@ -47,6 +48,8 @@ export default function DinamicasDashboardPage({ proyectoId }: { proyectoId?: st
   const [resultado, setResultado] = useState<Resultado | null>(null);
   const [editor, setEditor] = useState<{ abierto: boolean; actividad?: ActividadEditable }>({ abierto: false });
   const [proyectando, setProyectando] = useState(false);
+  const [qrAbierto, setQrAbierto] = useState(false);
+  const [qrProyectado, setQrProyectado] = useState(false);
   const [nuevaAbierta, setNuevaAbierta] = useState(false);
   const [nuevoNombre, setNuevoNombre] = useState('');
   const [nuevoCliente, setNuevoCliente] = useState('');
@@ -221,6 +224,7 @@ export default function DinamicasDashboardPage({ proyectoId }: { proyectoId?: st
         <code className="rounded bg-background px-2 py-1 text-[13px]">{enlace}</code>
         <Button variant="outline" size="sm" className="h-7 gap-1.5" onClick={copiar}><Copy className="h-3.5 w-3.5" /> Copiar</Button>
         <a href={enlace} target="_blank" rel="noreferrer" className="inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium hover:bg-muted"><ExternalLink className="h-3.5 w-3.5" /> Abrir</a>
+        <Button variant="outline" size="sm" className="h-7 gap-1.5" onClick={() => setQrAbierto(true)}><QrCode className="h-3.5 w-3.5" /> QR</Button>
         <span className="ml-auto flex items-center gap-1.5 text-[13px] text-muted-foreground"><Users className="h-4 w-4" /> {detalle.participantes} {detalle.participantes === 1 ? 'persona entró' : 'personas entraron'}</span>
       </div>
 
@@ -281,8 +285,14 @@ export default function DinamicasDashboardPage({ proyectoId }: { proyectoId?: st
       />
 
       {proyectando && actividad && (
-        <ProyeccionDinamica codigo={detalle.codigo} actividades={detalle.actividades} inicialId={actividad.id} onSalir={() => setProyectando(false)} onCambio={refrescar} />
+        <ProyeccionDinamica codigo={detalle.codigo} nombre={detalle.nombre} actividades={detalle.actividades} inicialId={actividad.id} onSalir={() => setProyectando(false)} onCambio={refrescar} />
       )}
+
+      <DialogoQr
+        abierto={qrAbierto} onCerrar={() => setQrAbierto(false)} enlace={enlace} codigo={detalle.codigo} nombre={detalle.nombre}
+        onCopiar={copiar} onProyectar={() => { setQrAbierto(false); setQrProyectado(true); }}
+      />
+      {qrProyectado && <PantallaQr enlace={enlace} nombre={detalle.nombre} onSalir={() => setQrProyectado(false)} />}
 
       <AlertDialog open={!!porBorrar} onOpenChange={(o) => { if (!o) { setPorBorrar(null); setConfirmacion(''); } }}>
         <AlertDialogContent>
