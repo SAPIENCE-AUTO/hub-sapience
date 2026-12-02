@@ -32,11 +32,21 @@ const SUB_TABS: { id: SubTab; label: string }[] = [
  * viven aquí como una pestañita más, para quien pasa `puedeVerGuias`
  * (src/lib/guias/acceso.ts: hoy, todo el equipo); necesitan los datos del
  * proyecto para prellenar el nombre de la guía. `sinSwipe`: quien no tiene
- * ni Swipe entra a Tools solo por las guías.
+ * ni Swipe entra a Tools solo por las guías y las dinámicas.
+ *
+ * Dinámicas (actividades en vivo para sesiones de grupo, 2026-12-02): las ve todo
+ * el equipo, sin lista de correos, como las guías. Los endpoints solo piden
+ * sesión, así que quien entra al Hub puede armar, abrir, cerrar y borrar las
+ * dinámicas de un proyecto.
  */
 export function ProjectToolsTab({ projectId, soloSwipe = false, sinSwipe = false, conGuias = false, proyecto }: { projectId?: string; soloSwipe?: boolean; sinSwipe?: boolean; conGuias?: boolean; proyecto?: ProyectoGuias }) {
   const [elegida, setElegida] = useState<SubTab>('swipe');
-  const subTabs = SUB_TABS.filter(tab => (tab.id === 'guias' ? conGuias && !!proyecto : tab.id === 'swipe' || tab.id === 'dinamicas' ? !sinSwipe : !soloSwipe));
+  const subTabs = SUB_TABS.filter(tab => {
+    if (tab.id === 'guias') return conGuias && !!proyecto;
+    if (tab.id === 'dinamicas') return true; // todo el equipo (Sergio, 2026-12-02): los endpoints solo piden sesión; si se acota, se acota aquí
+    if (tab.id === 'swipe') return !sinSwipe;
+    return !soloSwipe;
+  });
   // Si la pestañita elegida no está entre las que esta persona puede usar (entra solo a las guías, p. ej.), se muestra la primera que sí.
   const subTab: SubTab | undefined = subTabs.some(t => t.id === elegida) ? elegida : subTabs[0]?.id;
 
