@@ -144,7 +144,14 @@ function callStreaming<T = any>(name: string, input?: unknown): Promise<T> & Asy
   } as Promise<T> & AsyncIterable<any> & { cancelar: () => void };
 }
 
+export const createDinamica = (input?: any): Promise<any> => call('createDinamica', input);
 export const createFormularioVersion = (input?: any): Promise<any> => call('createFormularioVersion', input);
+export const deleteDinamica = (input?: any): Promise<any> => call('deleteDinamica', input);
+export const deleteDinamicaActividad = (input?: any): Promise<any> => call('deleteDinamicaActividad', input);
+export const getDinamicaDetalle = (input?: any): Promise<any> => call('getDinamicaDetalle', input);
+export const getDinamicaEstado = (input?: any): Promise<any> => call('getDinamicaEstado', input);
+export const getDinamicaResultados = (input?: any): Promise<any> => call('getDinamicaResultados', input);
+export const getDinamicas = (input?: any): Promise<any> => call('getDinamicas', input);
 export const getFormularioVersion = (input?: any): Promise<any> => call('getFormularioVersion', input);
 export const getFormularioVersiones = (input?: any): Promise<any> => call('getFormularioVersiones', input);
 export const getCodigoPostal = (input?: any): Promise<any> => call('getCodigoPostal', input);
@@ -153,9 +160,14 @@ export const getNDADetail = (input?: any): Promise<any> => call('getNDADetail', 
 export const getNDAPdfUrl = (input?: any): Promise<any> => call('getNDAPdfUrl', input);
 export const getNDAPublic = (input?: any): Promise<any> => call('getNDAPublic', input);
 export const getNDAStatuses = (input?: any): Promise<any> => call('getNDAStatuses', input);
+export const joinDinamica = (input?: any): Promise<any> => call('joinDinamica', input);
 export const rejectNDA = (input?: any): Promise<any> => call('rejectNDA', input);
+export const saveDinamicaActividad = (input?: any): Promise<any> => call('saveDinamicaActividad', input);
 export const sendNDAEmail = (input?: any): Promise<any> => call('sendNDAEmail', input);
+export const setDinamicaActividadEstado = (input?: any): Promise<any> => call('setDinamicaActividadEstado', input);
+export const setDinamicaEstado = (input?: any): Promise<any> => call('setDinamicaEstado', input);
 export const signNDA = (input?: any): Promise<any> => call('signNDA', input);
+export const submitDinamicaRespuesta = (input?: any): Promise<any> => call('submitDinamicaRespuesta', input);
 export const sugerirDireccion = (input?: any): Promise<any> => call('sugerirDireccion', input);
 export const detalleDireccion = (input?: any): Promise<any> => call('detalleDireccion', input);
 export const traerImagenDeEnlace = (input?: any): Promise<any> => call('traerImagenDeEnlace', input);

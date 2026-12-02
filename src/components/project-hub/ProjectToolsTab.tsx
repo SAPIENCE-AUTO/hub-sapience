@@ -1,15 +1,17 @@
 import { useState } from 'react';
 import SwipeDashboardPage from '../../pages/SwipeDashboardPage';
 import EjesDashboardPage from '../../pages/EjesDashboardPage';
+import DinamicasDashboardPage from '../../pages/DinamicasDashboardPage';
 import GuiasTab from '../guias/GuiasTab';
 import type { ProyectoGuias } from '../guias/GuiasTab';
 import { PreworkPanel } from './PreworkPanel';
 
-type SubTab = 'swipe' | 'ejes' | 'prework' | 'guias';
+type SubTab = 'swipe' | 'ejes' | 'dinamicas' | 'prework' | 'guias';
 
 const SUB_TABS: { id: SubTab; label: string }[] = [
   { id: 'swipe', label: 'Swipe' },
   { id: 'ejes', label: 'Ejes' },
+  { id: 'dinamicas', label: 'Dinámicas' },
   { id: 'prework', label: 'Prework' },
   { id: 'guias', label: 'Guías' },
 ];
@@ -34,7 +36,7 @@ const SUB_TABS: { id: SubTab; label: string }[] = [
  */
 export function ProjectToolsTab({ projectId, soloSwipe = false, sinSwipe = false, conGuias = false, proyecto }: { projectId?: string; soloSwipe?: boolean; sinSwipe?: boolean; conGuias?: boolean; proyecto?: ProyectoGuias }) {
   const [elegida, setElegida] = useState<SubTab>('swipe');
-  const subTabs = SUB_TABS.filter(tab => (tab.id === 'guias' ? conGuias && !!proyecto : tab.id === 'swipe' ? !sinSwipe : !soloSwipe));
+  const subTabs = SUB_TABS.filter(tab => (tab.id === 'guias' ? conGuias && !!proyecto : tab.id === 'swipe' || tab.id === 'dinamicas' ? !sinSwipe : !soloSwipe));
   // Si la pestañita elegida no está entre las que esta persona puede usar (entra solo a las guías, p. ej.), se muestra la primera que sí.
   const subTab: SubTab | undefined = subTabs.some(t => t.id === elegida) ? elegida : subTabs[0]?.id;
 
@@ -59,6 +61,7 @@ export function ProjectToolsTab({ projectId, soloSwipe = false, sinSwipe = false
       <div className="flex-1 min-h-0 overflow-y-auto">
         {subTab === 'swipe' && <SwipeDashboardPage proyectoId={projectId} />}
         {subTab === 'ejes' && <EjesDashboardPage proyectoId={projectId} />}
+        {subTab === 'dinamicas' && <DinamicasDashboardPage proyectoId={projectId} />}
         {subTab === 'prework' && <PreworkPanel proyectoId={projectId} />}
         {subTab === 'guias' && proyecto && <GuiasTab project={proyecto} />}
       </div>
