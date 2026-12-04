@@ -1,24 +1,29 @@
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import {
-  createDinamica, deleteDinamica, deleteDinamicaActividad, getDinamicaDetalle, getDinamicaResultados, getDinamicas, setDinamicaActividadEstado, setDinamicaEstado,
+  createDinamica, deleteDinamica, deleteDinamicaActividad, duplicateDinamica, duplicateDinamicaActividad, getDinamicaDetalle, getDinamicaResultados, getDinamicas,
+  setDinamicaActividadEstado, setDinamicaEstado,
 } from 'zite-endpoints-sdk';
-import { ArrowLeft, Copy, ExternalLink, Maximize2, Pencil, Play, Plus, QrCode, Square, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, Copy, CopyPlus, ExternalLink, Maximize2, Pencil, Play, Plus, QrCode, Square, Trash2, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { EXITO, EstadoPill, GRIS, INFO, TEAL } from '@/lib/toolColors';
-import { NOMBRE_TIPO, type Config, type EstadoActividad, type TipoActividad } from '@/lib/dinamicas/tipos';
+import { NOMBRE_TIPO, type Config, type ConfigCalificar, type EstadoActividad, type TipoActividad } from '@/lib/dinamicas/tipos';
 import type { Resumen } from '@/lib/dinamicas/resumen';
+import { nombreDeCopia } from '@/lib/dinamicas/copiar';
+import { agrupacionValida, opcionesDeAgrupar, type Agrupar } from '@/lib/dinamicas/agrupar';
 import { EditorActividad, type ActividadEditable } from '@/components/dinamicas/EditorActividad';
-import { ResultadosActividad } from '@/components/dinamicas/Resultados';
+import { ResultadosAgrupados, SelectorAgrupar } from '@/components/dinamicas/ResultadosAgrupados';
+import { DialogoPersona } from '@/components/dinamicas/DialogoPersona';
+import { DialogoDuplicarActividad, DialogoDuplicarDinamica } from '@/components/dinamicas/DialogosDuplicar';
 import ProyeccionDinamica from '@/components/dinamicas/Proyeccion';
 import { DialogoQr, PantallaQr } from '@/components/dinamicas/QrDinamica';
 
 interface SesionFila { id: string; codigo: string; nombre: string; cliente?: string; estado: string; actividades: number; participantes: number }
-interface ActividadFila { id: string; orden: number; tipo: TipoActividad; titulo: string; config: Config; estado: EstadoActividad; respuestas: number }
+interface ActividadFila { id: string; orden: number; tipo: TipoActividad; titulo: string; config: Config; estado: EstadoActividad; respuestas: number; hermanas?: number }
 interface Detalle { id: string; codigo: string; nombre: string; cliente?: string; estado: string; participantes: number; actividades: ActividadFila[] }
 interface Resultado { found: boolean; actividad?: { id: string; titulo: string; tipo: TipoActividad; estado: string }; participantes?: number; resumen?: Resumen }
 type PorBorrar = { tipo: 'actividad' | 'dinamica'; id: string; nombre: string };
@@ -36,7 +41,8 @@ function PildoraActividad({ estado }: { estado: EstadoActividad }) {
 
 /**
  * Dinámicas (Tools): actividades en vivo para sesiones de grupo. El facilitador arma una dinámica con actividades (calificar, ordenar, elegir), comparte el link, abre una
- * actividad a la vez y ve cómo contesta la gente (se actualiza cada pocos segundos); también puede proyectar los resultados a pantalla completa.
+ * actividad a la vez y ve cómo contesta la gente (se actualiza cada pocos segundos); también puede proyectar los resultados a pantalla completa. Puede duplicar una actividad o
+ * una dinámica entera (sin respuestas), ver lo que contestó cada persona y elegir cómo agrupar los resultados: todos juntos, por persona, por sesión o por muestra.
  */
 export default function DinamicasDashboardPage({ proyectoId }: { proyectoId?: string } = {}) {
   const [sesiones, setSesiones] = useState<SesionFila[]>([]);
@@ -56,6 +62,12 @@ export default function DinamicasDashboardPage({ proyectoId }: { proyectoId?: st
   const [creando, setCreando] = useState(false);
   const [porBorrar, setPorBorrar] = useState<PorBorrar | null>(null);
   const [confirmacion, setConfirmacion] = useState('');
+  const [agrupar, setAgrupar] = useState<Agrupar>('todos');
+  const [personaAbierta, setPersonaAbierta] = useState<string | null>(null);
+  const [porDuplicar, setPorDuplicar] = useState<ActividadFila | null>(null);
+  const [duplicandoActividad, setDuplicandoActividad] = useState(false);
+  const [duplicarDinamicaAbierta, setDuplicarDinamicaAbierta] = useState(false);
+  const [duplicandoDinamica, setDuplicandoDinamica] = useState(false);
 
   const cargarLista = useCallback(async () => {
     try {
@@ -139,6 +151,38 @@ export default function DinamicasDashboardPage({ proyectoId }: { proyectoId?: st
     } catch (e) { falla(e, 'No se pudo borrar'); }
     setPorBorrar(null); setConfirmacion('');
   };
+  // Duplicar una actividad (sin respuestas). En esta dinámica, la copia queda a la vista; en otra, se avisa y se puede ir ahí.
+  const duplicarActividad = async (destino: string | undefined) => {
+    if (!porDuplicar || !detalle) return;
+    setDuplicandoActividad(true);
+    try {
+      const r = await duplicateDinamicaActividad({ id: porDuplicar.id, sesionId: destino });
+      setPorDuplicar(null);
+      void cargarLista();
+      if (!destino || destino === detalle.id) {
+        await cargarDetalle(detalle.id);
+        setActividadId(r.id);
+        toast.success(`Duplicada: «${r.titulo}»`);
+      } else {
+        const nombre = sesiones.find((s) => s.id === destino)?.nombre ?? 'la otra dinámica';
+        toast.success(`Copiada a «${nombre}»`, { action: { label: 'Ir ahí', onClick: () => setSeleccionada(destino) } });
+      }
+    } catch (e) { falla(e, 'No se pudo duplicar la actividad'); }
+    setDuplicandoActividad(false);
+  };
+  // Duplicar la dinámica completa: queda como borrador con su propio link y se abre.
+  const duplicarEstaDinamica = async (nombre: string) => {
+    if (!detalle) return;
+    setDuplicandoDinamica(true);
+    try {
+      const r = await duplicateDinamica({ id: detalle.id, nombre });
+      setDuplicarDinamicaAbierta(false);
+      await cargarLista();
+      setSeleccionada(r.id);
+      toast.success(`Dinámica duplicada: «${r.nombre}» (${r.actividades} ${r.actividades === 1 ? 'actividad' : 'actividades'})`);
+    } catch (e) { falla(e, 'No se pudo duplicar la dinámica'); }
+    setDuplicandoDinamica(false);
+  };
 
   // ── lista de dinámicas ─────────────────────────────────────────────────────
   if (!seleccionada || !detalle) {
@@ -202,6 +246,10 @@ export default function DinamicasDashboardPage({ proyectoId }: { proyectoId?: st
   const actividad = detalle.actividades.find((a) => a.id === actividadId);
   const enlace = `${window.location.origin}/d/${detalle.codigo}`;
   const total = resultado?.resumen?.total ?? 0;
+  const opcionesAgrupar = actividad
+    ? opcionesDeAgrupar({ tipo: actividad.tipo, muestras: actividad.tipo === 'calificar' ? (actividad.config as ConfigCalificar).muestras.length : 0, hermanas: actividad.hermanas ?? 0 })
+    : [];
+  const agruparActual = agrupacionValida(agrupar, opcionesAgrupar);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -212,6 +260,7 @@ export default function DinamicasDashboardPage({ proyectoId }: { proyectoId?: st
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" className="gap-1.5" disabled={!actividad} onClick={() => setProyectando(true)}><Maximize2 className="h-4 w-4" /> Proyectar</Button>
+          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setDuplicarDinamicaAbierta(true)}><CopyPlus className="h-4 w-4" /> Duplicar dinámica</Button>
           {detalle.estado === 'cerrada'
             ? <Button variant="outline" size="sm" onClick={() => cambiarDinamica('en_vivo')}>Reabrir dinámica</Button>
             : <Button variant="outline" size="sm" onClick={() => cambiarDinamica('cerrada')}>Terminar dinámica</Button>}
@@ -228,7 +277,7 @@ export default function DinamicasDashboardPage({ proyectoId }: { proyectoId?: st
         <span className="ml-auto flex items-center gap-1.5 text-[13px] text-muted-foreground"><Users className="h-4 w-4" /> {detalle.participantes} {detalle.participantes === 1 ? 'persona entró' : 'personas entraron'}</span>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
         <section aria-label="Actividades" className="space-y-2">
           {detalle.actividades.length === 0 && (
             <div className="rounded-xl border border-dashed px-4 py-8 text-center text-[13px] text-muted-foreground">Esta dinámica todavía no tiene actividades.</div>
@@ -247,11 +296,12 @@ export default function DinamicasDashboardPage({ proyectoId }: { proyectoId?: st
                     <span>{a.respuestas} {a.respuestas === 1 ? 'respuesta' : 'respuestas'}</span>
                   </span>
                 </button>
-                <div className="mt-2.5 flex items-center gap-1.5">
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                   {a.estado === 'abierta'
                     ? <Button size="sm" variant="outline" className="h-8 gap-1.5" onClick={() => cambiarActividad(a, 'cerrada')}><Square className="h-3.5 w-3.5" /> Cerrar</Button>
                     : <Button size="sm" className="h-8 gap-1.5 text-white hover:opacity-90" style={{ backgroundColor: TEAL }} onClick={() => cambiarActividad(a, 'abierta')}><Play className="h-3.5 w-3.5" /> {a.estado === 'cerrada' ? 'Reabrir' : 'Abrir'}</Button>}
                   <Button size="sm" variant="ghost" className="h-8 gap-1.5" onClick={() => setEditor({ abierto: true, actividad: a })}><Pencil className="h-3.5 w-3.5" /> Editar</Button>
+                  <Button size="sm" variant="ghost" className="h-8 gap-1.5" onClick={() => setPorDuplicar(a)}><CopyPlus className="h-3.5 w-3.5" /> Duplicar</Button>
                   <Button size="sm" variant="ghost" className="ml-auto h-8 text-destructive hover:text-destructive" onClick={() => setPorBorrar({ tipo: 'actividad', id: a.id, nombre: a.titulo })} aria-label={`Borrar ${a.titulo}`}><Trash2 className="h-3.5 w-3.5" /></Button>
                 </div>
               </div>
@@ -272,7 +322,8 @@ export default function DinamicasDashboardPage({ proyectoId }: { proyectoId?: st
                 </div>
                 <p className="text-[13px] tabular-nums text-muted-foreground"><b className="text-foreground">{total}</b>{resultado?.participantes ? ` de ${resultado.participantes}` : ''} {total === 1 ? 'contestó' : 'contestaron'}</p>
               </div>
-              {resultado?.resumen ? <ResultadosActividad resumen={resultado.resumen} /> : <p className="text-sm text-muted-foreground">Cargando…</p>}
+              <div className="mb-4"><SelectorAgrupar key={actividad.id} opciones={opcionesAgrupar} valor={agruparActual} onCambio={setAgrupar} /></div>
+              <ResultadosAgrupados actividadId={actividad.id} agrupar={agruparActual} resumen={resultado?.resumen} onVerPersona={setPersonaAbierta} />
             </>
           )}
         </section>
@@ -287,6 +338,16 @@ export default function DinamicasDashboardPage({ proyectoId }: { proyectoId?: st
       {proyectando && actividad && (
         <ProyeccionDinamica codigo={detalle.codigo} nombre={detalle.nombre} actividades={detalle.actividades} inicialId={actividad.id} onSalir={() => setProyectando(false)} onCambio={refrescar} />
       )}
+
+      <DialogoPersona participanteId={personaAbierta} onCerrar={() => setPersonaAbierta(null)} />
+      <DialogoDuplicarActividad
+        actividad={porDuplicar} otras={sesiones.filter((x) => x.id !== detalle.id).map((x) => ({ id: x.id, nombre: x.nombre }))}
+        duplicando={duplicandoActividad} onCerrar={() => setPorDuplicar(null)} onDuplicar={duplicarActividad}
+      />
+      <DialogoDuplicarDinamica
+        abierto={duplicarDinamicaAbierta} nombreInicial={nombreDeCopia(detalle.nombre, sesiones.map((x) => x.nombre), 120)}
+        duplicando={duplicandoDinamica} onCerrar={() => setDuplicarDinamicaAbierta(false)} onDuplicar={duplicarEstaDinamica}
+      />
 
       <DialogoQr
         abierto={qrAbierto} onCerrar={() => setQrAbierto(false)} enlace={enlace} codigo={detalle.codigo} nombre={detalle.nombre}

@@ -148,9 +148,14 @@ export const createDinamica = (input?: any): Promise<any> => call('createDinamic
 export const createFormularioVersion = (input?: any): Promise<any> => call('createFormularioVersion', input);
 export const deleteDinamica = (input?: any): Promise<any> => call('deleteDinamica', input);
 export const deleteDinamicaActividad = (input?: any): Promise<any> => call('deleteDinamicaActividad', input);
+export const duplicateDinamica = (input?: any): Promise<any> => call('duplicateDinamica', input);
+export const duplicateDinamicaActividad = (input?: any): Promise<any> => call('duplicateDinamicaActividad', input);
 export const getDinamicaDetalle = (input?: any): Promise<any> => call('getDinamicaDetalle', input);
 export const getDinamicaEstado = (input?: any): Promise<any> => call('getDinamicaEstado', input);
+export const getDinamicaRespuestas = (input?: any): Promise<any> => call('getDinamicaRespuestas', input);
+export const getDinamicaRespuestasDePersona = (input?: any): Promise<any> => call('getDinamicaRespuestasDePersona', input);
 export const getDinamicaResultados = (input?: any): Promise<any> => call('getDinamicaResultados', input);
+export const getDinamicaResultadosPorSesion = (input?: any): Promise<any> => call('getDinamicaResultadosPorSesion', input);
 export const getDinamicas = (input?: any): Promise<any> => call('getDinamicas', input);
 export const getFormularioVersion = (input?: any): Promise<any> => call('getFormularioVersion', input);
 export const getFormularioVersiones = (input?: any): Promise<any> => call('getFormularioVersiones', input);
