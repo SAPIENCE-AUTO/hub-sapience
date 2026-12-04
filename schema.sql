@@ -986,6 +986,11 @@ create table collection_processes (
   credit_days                   integer,
   client_id                     uuid references clients(id) on delete set null,
   client_entity_id              uuid references client_entities(id) on delete set null,
+  subtotal                      numeric(14,2),
+  client_po                     text,
+  cfdi_uuid                     text,
+  billing_entity_id             uuid references billing_entities(id) on delete set null,
+  cancelled_at                  timestamptz,
   created_at                    timestamptz not null default now(),
   updated_at                    timestamptz not null default now(),
   constraint collection_processes_currency_chk check ("currency" is null or "currency" in ('MXN', 'USD', 'EUR')),
@@ -1231,6 +1236,11 @@ create unique index pilares_name_uniq on pilares (lower(trim(name)));
 create unique index deal_pilares_deal_pilar_uniq on deal_pilares (deal_id, pilar_id);
 create index on deal_pilares (pilar_id);
 create index on collection_processes (client_entity_id);
+-- facturas por deal (nov 2026): se listan por deal, y un folio fiscal (UUID del
+-- CFDI) identifica UNA sola factura — parcial, para que las que aún no lo tienen
+-- capturado no choquen entre sí.
+create index on collection_processes (deal_id);
+create unique index collection_processes_cfdi_uuid_uniq on collection_processes (lower(cfdi_uuid)) where cfdi_uuid is not null and cfdi_uuid <> '';
 -- meeting_recordings tampoco viene de Zite — único por bot de Recall para
 -- poder hacer upsert (crear la fila al mandar el bot, actualizarla según
 -- avanza vía server/webhooks/recall.ts) sin duplicar la junta.

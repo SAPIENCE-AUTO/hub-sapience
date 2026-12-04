@@ -689,6 +689,11 @@ export interface CollectionProcessesRecordType {
   creditDays?: number;
   clientId?: string[];
   clientEntityId?: string[];
+  subtotal?: number;
+  clientPo?: string;
+  cfdiUuid?: string;
+  billingEntityId?: string[];
+  cancelledAt?: string;
   createdAt?: string;
   updatedAt?: string;
 }

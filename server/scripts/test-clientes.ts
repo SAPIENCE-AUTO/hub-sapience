@@ -150,12 +150,12 @@ await prueba('qué falta: para cobrar solo los días de crédito; para facturar 
 // ── Con base de datos ───────────────────────────────────────────────────────
 const clienteA = await id(`insert into clients (name) values ('Cliente Alfa') returning id`);
 const clienteB = await id(`insert into clients (name) values ('Cliente Beta') returning id`);
-await id(`insert into deals (deal_name, client, client_id) values ('Deal 1', 'Cliente Alfa', $1) returning id`, [clienteA]);
+const deal1 = await id(`insert into deals (deal_name, client, client_id) values ('Deal 1', 'Cliente Alfa', $1) returning id`, [clienteA]);
 await id(`insert into deals (deal_name, client, client_id) values ('Deal 2', 'Cliente Alfa', $1) returning id`, [clienteA]);
-await id(`insert into deals (deal_name, client, client_id) values ('Deal 3', 'Cliente Beta', $1) returning id`, [clienteB]);
-const proyA = await id(`insert into projects (project_code, client, client_id, budget) values ('PRB-1', 'Cliente Alfa', $1, 100000) returning id`, [clienteA]);
-await id(`insert into projects (project_code, client, client_id, budget) values ('PRB-2', '  cliente BETA ', null, 80000) returning id`);
-await id(`insert into projects (project_code, client, client_id, budget) values ('PRB-3', 'Cliente Beta', $1, 60000) returning id`, [clienteB]);
+const deal3 = await id(`insert into deals (deal_name, client, client_id) values ('Deal 3', 'Cliente Beta', $1) returning id`, [clienteB]);
+const proyA = await id(`insert into projects (project_code, client, client_id, budget, deal_vinculado_id) values ('PRB-1', 'Cliente Alfa', $1, 100000, $2) returning id`, [clienteA, deal1]);
+await id(`insert into projects (project_code, client, client_id, budget, deal_vinculado_id) values ('PRB-2', '  cliente BETA ', null, 80000, $1) returning id`, [deal3]);
+await id(`insert into projects (project_code, client, client_id, budget, deal_vinculado_id) values ('PRB-3', 'Cliente Beta', $1, 60000, $2) returning id`, [clienteB, deal3]);
 void proyA;
 
 const nueva = (clientId: string, extra: Record<string, unknown> = {}, ctx = dueno) => ep.entidad.run({ clientId, ...base, ...extra } as any, ctx) as Promise<{ success: boolean; id: string }>;
@@ -288,8 +288,8 @@ const entPortal = await nueva(clienteA, { legalName: 'Alfa Portal SA de CV', rfc
 const ctxProceso = dueno;
 const proceso = async (id: string) => una(`select client_id, client_entity_id, credit_days, applicable_phases, scheduled_payment_date::text as fecha, phase, invoice_number from collection_processes where id = $1`, [id]);
 
-await prueba('iniciar un proceso con razón social: ya no falla (antes tronaba al guardar los días de crédito en clients) y guarda cliente, razón social y los pasos que aplican', async () => {
-  const r = (await ep.iniciar.run({ projectCode: 'PRB-1', invoiceNumber: 'F-1001', invoiceDate: '2026-11-02', creditDays: 60, clientEntityId: entPortal.id }, ctxProceso)) as any;
+await prueba('registrar una factura con razón social: ya no falla (antes tronaba al guardar los días de crédito en clients) y guarda cliente, razón social y los pasos que aplican', async () => {
+  const r = (await ep.iniciar.run({ projectCode: 'PRB-1', invoiceNumber: 'F-1001', invoiceDate: '2026-11-02', creditDays: 60, clientEntityId: entPortal.id, subtotal: 100000, total: 116000 }, ctxProceso)) as any;
   assert.equal(r.success, true);
   const p = await proceso(r.collectionProcessId);
   assert.equal(p.client_id, clienteA);
@@ -301,27 +301,28 @@ await prueba('iniciar un proceso con razón social: ya no falla (antes tronaba a
   assert.equal(bitacora.action, 'Creado');
   assert.ok(bitacora.comments.includes('F-1001') && bitacora.comments.includes('Alfa Portal SA de CV'));
   assert.equal((await una(`select count(*)::int as n from clients`)).n >= 2, true, 'el catálogo de clientes no se tocó');
-  await rechaza(() => ep.iniciar.run({ projectCode: 'PRB-1', invoiceNumber: 'F-1002', invoiceDate: '2026-11-02', creditDays: 30 }, ctxProceso), 'ya tiene un proceso');
+  const segunda = (await ep.iniciar.run({ projectCode: 'PRB-1', invoiceNumber: 'F-1002', invoiceDate: '2026-11-02', creditDays: 30, subtotal: 100000, total: 116000 }, ctxProceso)) as any;
+  assert.equal(segunda.success, true, 'un proyecto puede tener varias facturas: ya no hay tope de una por proyecto');
 });
 await prueba('iniciar un proceso: la razón social tiene que ser del cliente del proyecto y estar activa', async () => {
   const deB = (await ficha(clienteB)).entities.find((e: any) => e.active).id as string;
-  await rechaza(() => ep.iniciar.run({ projectCode: 'PRB-3', invoiceNumber: 'F-2001', invoiceDate: '2026-11-02', creditDays: 30, clientEntityId: entPortal.id }, ctxProceso), 'no es de este cliente');
+  await rechaza(() => ep.iniciar.run({ projectCode: 'PRB-3', invoiceNumber: 'F-2001', invoiceDate: '2026-11-02', creditDays: 30, clientEntityId: entPortal.id, subtotal: 100000, total: 116000 }, ctxProceso), 'no es de este cliente');
   const inactiva = (await ficha(clienteB)).entities.find((e: any) => !e.active).id as string;
-  await rechaza(() => ep.iniciar.run({ projectCode: 'PRB-3', invoiceNumber: 'F-2001', invoiceDate: '2026-11-02', creditDays: 30, clientEntityId: inactiva }, ctxProceso), 'ya no está disponible');
-  await rechaza(() => ep.iniciar.run({ projectCode: 'PRB-3', invoiceNumber: 'F-2001', invoiceDate: '2026-11-02', creditDays: 30, clientEntityId: '00000000-0000-0000-0000-000000000000' }, ctxProceso), 'ya no está disponible');
-  const ok = (await ep.iniciar.run({ projectCode: 'PRB-3', invoiceNumber: 'F-2001', invoiceDate: '2026-11-02', creditDays: 30, clientEntityId: deB }, ctxProceso)) as any;
+  await rechaza(() => ep.iniciar.run({ projectCode: 'PRB-3', invoiceNumber: 'F-2001', invoiceDate: '2026-11-02', creditDays: 30, clientEntityId: inactiva, subtotal: 100000, total: 116000 }, ctxProceso), 'ya no está disponible');
+  await rechaza(() => ep.iniciar.run({ projectCode: 'PRB-3', invoiceNumber: 'F-2001', invoiceDate: '2026-11-02', creditDays: 30, clientEntityId: '00000000-0000-0000-0000-000000000000', subtotal: 100000, total: 116000 }, ctxProceso), 'ya no está disponible');
+  const ok = (await ep.iniciar.run({ projectCode: 'PRB-3', invoiceNumber: 'F-2001', invoiceDate: '2026-11-02', creditDays: 30, clientEntityId: deB, subtotal: 100000, total: 116000 }, ctxProceso)) as any;
   assert.equal((await proceso(ok.collectionProcessId)).client_entity_id, deB);
 });
 await prueba('iniciar un proceso sin razón social sigue funcionando: toma el cliente del proyecto por nombre y muestra todos los pasos', async () => {
-  const r = (await ep.iniciar.run({ projectCode: 'PRB-2', invoiceNumber: 'F-3001', invoiceDate: '2026-11-02', creditDays: 30 }, ctxProceso)) as any;
+  const r = (await ep.iniciar.run({ projectCode: 'PRB-2', invoiceNumber: 'F-3001', invoiceDate: '2026-11-02', creditDays: 30, subtotal: 100000, total: 116000 }, ctxProceso)) as any;
   const p = await proceso(r.collectionProcessId);
-  assert.equal(p.client_id, clienteB, 'PRB-2 no tenía client_id: se resolvió por su nombre');
+  assert.equal(p.client_id, clienteB, 'PRB-2 no tenía client_id: el cliente salió del de su deal');
   assert.equal(p.client_entity_id, null);
   assert.equal(p.applicable_phases, null);
   assert.equal(p.fecha, '2026-12-02');
 });
 await prueba('iniciar un proceso: solo Owner o Finanzas', async () => {
-  await rechaza(() => ep.iniciar.run({ projectCode: 'PRB-1', invoiceNumber: 'F-9', invoiceDate: '2026-11-02', creditDays: 30 }, otro), 'No tienes permisos');
+  await rechaza(() => ep.iniciar.run({ projectCode: 'PRB-1', invoiceNumber: 'F-9', invoiceDate: '2026-11-02', creditDays: 30, subtotal: 100000, total: 116000 }, otro), 'No tienes permisos');
 });
 
 // Un proceso heredado de Zite: sin días de crédito, con fecha de factura.

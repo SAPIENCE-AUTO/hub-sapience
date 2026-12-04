@@ -33,6 +33,19 @@ export function leerFasesGuardadas(v?: string | null): string[] | undefined {
   }
 }
 
+/** Los pasos que muestra un proceso: los que aplican a su cliente (más el actual, por si ya iba en otro); sin lista guardada, todos. */
+export function pasosDelProceso(phase?: string, aplican?: string[]): string[] {
+  if (!aplican?.length) return [...FASES_DE_FLUJO];
+  return FASES_DE_FLUJO.filter(p => aplican.includes(p) || p === phase);
+}
+
+/** El paso que sigue al actual dentro de los que muestra el proceso; undefined si ya va en el último o la fase no está entre ellos. */
+export function siguientePaso(phase?: string, aplican?: string[]): string | undefined {
+  const pasos = pasosDelProceso(phase, aplican);
+  const i = phase ? pasos.indexOf(phase) : -1;
+  return i >= 0 ? pasos[i + 1] : undefined;
+}
+
 export interface DatosDeRazonSocial extends BanderasDeProceso {
   legalName?: string | null;
   rfc?: string | null;

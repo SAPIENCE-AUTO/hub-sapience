@@ -252,7 +252,6 @@ export default function ProjectHubPage() {
                 canSeeBudget={canSeeBudget}
                 canSeeTools={canSeeTools}
                 canSeeCobranza={canSeeCobranza}
-                client={project?.client}
                 onOpenTab={setActiveTab}
                 onOpenActividades={goToActividades}
               />
@@ -274,7 +273,7 @@ export default function ProjectHubPage() {
               </div>
             )}
             {activeTab === 'cobranza'      && (
-              <CollectionProcessTab projectCode={projectId ?? ''} client={project?.client} />
+              <CollectionProcessTab projectCode={projectId ?? ''} />
             )}
             {activeTab === 'chat'          && <ChatPage projectOnly projectChannel={projectId} />}
             {activeTab === 'documentos'    && (

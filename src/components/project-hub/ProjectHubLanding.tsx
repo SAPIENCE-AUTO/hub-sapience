@@ -9,7 +9,6 @@ import { computeGanttSegments, GanttData } from './ganttMath';
 import { TEAL, TEAL_2, GOLD, INFO, EXITO, NEUTRAL, ALERTA, EstadoPill } from '../../lib/toolColors';
 import { fmtCurrency } from '../../lib/format';
 import { Button } from '@/components/ui/button';
-import StartCollectionProcessDialog from '../cobranza/StartCollectionProcessDialog';
 
 // Paleta de acento por tarjeta — mismos 6 tonos del sistema decidido en el
 // moodboard del Hub, sin inventar hues nuevos. El desglose de Reclutamiento
@@ -125,12 +124,12 @@ interface ProjectHubLandingProps {
   canSeeBudget: boolean;
   canSeeTools: boolean;
   canSeeCobranza: boolean;
-  client?: string;
   onOpenTab: (tab: 'reclutamiento' | 'presupuesto' | 'documentos' | 'chat' | 'tools' | 'cobranza' | 'sharpli') => void;
   onOpenActividades: (section: PmSection) => void;
 }
 
-type CollectionSummary = { phase?: string; effectiveStatus?: string; collectionAmount?: number; currency?: string } | null;
+// Las facturas etiquetadas con este proyecto: cuántas son, cuánto falta por cobrar (con IVA) y cuántas van atrasadas.
+type CollectionSummary = { facturas: number; porCobrar: number; atrasadas: number; currency?: string } | null;
 
 type SwipeSesionItem = { id: string; nombre: string; estado: string };
 
@@ -179,7 +178,7 @@ function statusColor(seg: { status?: string; startDate: string; endDate: string 
   return null;
 }
 
-export function ProjectHubLanding({ projectCode, projectId, canSeeBudget, canSeeTools, canSeeCobranza, client, onOpenTab, onOpenActividades }: ProjectHubLandingProps) {
+export function ProjectHubLanding({ projectCode, projectId, canSeeBudget, canSeeTools, canSeeCobranza, onOpenTab, onOpenActividades }: ProjectHubLandingProps) {
   const [recruitment, setRecruitment] = useState<RecruitmentSummary | null>(null);
   // El widget nuevo de Reclutamiento (filtro y participantes contra la muestra), por ahora para quien ve Filtros.
   const { user } = useAuth();
@@ -203,11 +202,21 @@ export function ProjectHubLanding({ projectCode, projectId, canSeeBudget, canSee
   const [messages, setMessages] = useState<MessageItem[] | null>(null);
   const [swipeSesiones, setSwipeSesiones] = useState<SwipeSesionItem[] | null>(null);
   const [collection, setCollection] = useState<CollectionSummary | undefined>(undefined);
-  const [startDialogOpen, setStartDialogOpen] = useState(false);
 
   const loadCollection = () => {
     if (!canSeeCobranza) return;
-    getCollectionProcesses({ projectCode }).then(d => setCollection(d.processes[0] ?? null)).catch(() => setCollection(null));
+    getCollectionProcesses({ projectCode }).then(d => {
+      // Una factura sin iniciar (los procesos heredados en «Por iniciar») todavía no es una factura.
+      const facturas = (d.processes as { phase?: string; effectiveStatus?: string; status?: string; paidAt?: string; collectionAmount?: number; currency?: string }[]).filter(p => p.phase && p.phase !== 'Por iniciar');
+      if (facturas.length === 0) { setCollection(null); return; }
+      const pendientes = facturas.filter(p => !(p.effectiveStatus === 'Pagado' || p.status === 'Pagado' || p.paidAt));
+      setCollection({
+        facturas: facturas.length,
+        porCobrar: pendientes.reduce((s, p) => s + (p.collectionAmount ?? 0), 0),
+        atrasadas: pendientes.filter(p => p.effectiveStatus === 'Atrasado').length,
+        currency: facturas[0].currency,
+      });
+    }).catch(() => setCollection(null));
   };
 
   useEffect(() => {
@@ -466,7 +475,7 @@ export function ProjectHubLanding({ projectCode, projectId, canSeeBudget, canSee
           {/* ── Cobranza ── */}
           {canSeeCobranza && (
             <div
-              onClick={() => { if (collection) onOpenTab('cobranza'); else setStartDialogOpen(true); }}
+              onClick={() => onOpenTab('cobranza')}
               className="rounded-xl border border-border bg-card shadow-sm hover:border-foreground/30 transition-colors cursor-pointer overflow-hidden"
             >
               <ColorHead color={TEAL} icon={<Landmark className="w-3.5 h-3.5" />} label="Cobranza" extra={<BotonPlegar abierto={abierto('cobranza')} onClick={plegar('cobranza')} />} />
@@ -474,19 +483,21 @@ export function ProjectHubLanding({ projectCode, projectId, canSeeBudget, canSee
                 {collection === undefined && <div className="h-4" />}
                 {collection === null && (
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">Aún no se ha iniciado</span>
-                    <Button size="sm" variant="outline" className="h-6 text-[11px] px-2 flex-shrink-0" onClick={e => { e.stopPropagation(); setStartDialogOpen(true); }}>
-                      Iniciar
-                    </Button>
+                    <span className="text-xs text-muted-foreground">Aún sin facturas</span>
+                    <span className="text-xs text-muted-foreground">Ver detalle</span>
                   </div>
                 )}
                 {collection && (
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-xs font-medium text-foreground truncate">{collection.phase ?? 'Por iniciar'}</p>
-                      <p className="text-[11px] text-muted-foreground">{collection.effectiveStatus ?? 'Al día'}</p>
+                      <p className="text-xs font-medium text-foreground truncate">{collection.facturas} {collection.facturas === 1 ? 'factura' : 'facturas'}</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {collection.porCobrar > 0
+                          ? `${collection.atrasadas > 0 ? `${collection.atrasadas} ${collection.atrasadas === 1 ? 'atrasada' : 'atrasadas'}` : 'por cobrar'}`
+                          : 'Todo cobrado'}
+                      </p>
                     </div>
-                    <span className="text-sm font-semibold font-mono flex-shrink-0">{fmtCurrency(collection.collectionAmount, collection.currency)}</span>
+                    {collection.porCobrar > 0 && <span className="text-sm font-semibold font-mono flex-shrink-0">{fmtCurrency(collection.porCobrar, collection.currency)}</span>}
                   </div>
                 )}
               </div>)}
@@ -563,15 +574,6 @@ export function ProjectHubLanding({ projectCode, projectId, canSeeBudget, canSee
         </div>
       </div>
 
-      {canSeeCobranza && (
-        <StartCollectionProcessDialog
-          projectCode={projectCode}
-          client={client}
-          open={startDialogOpen}
-          onClose={() => setStartDialogOpen(false)}
-          onCreated={loadCollection}
-        />
-      )}
     </div>
   );
 }

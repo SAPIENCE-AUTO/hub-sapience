@@ -322,6 +322,7 @@ export const setClientEntityActive = (input?: any): Promise<any> => call('setCli
 export const saveClientContact = (input?: any): Promise<any> => call('saveClientContact', input);
 export const deleteClientContact = (input?: any): Promise<any> => call('deleteClientContact', input);
 export const getClientCollectionTerms = (input?: any): Promise<any> => call('getClientCollectionTerms', input);
+export const getCobranzaDeals = (input?: any): Promise<any> => call('getCobranzaDeals', input);
 export const getCollectionAuditLog = (input?: any): Promise<any> => call('getCollectionAuditLog', input);
 export const getCollectionProcessDetail = (input?: any): Promise<any> => call('getCollectionProcessDetail', input);
 export const getCollectionProcesses = (input?: any): Promise<any> => call('getCollectionProcesses', input);
@@ -683,6 +684,7 @@ export type GetCalendarExcelColumnsOutputType = any;
 export type GetCellValuesOutputType = any;
 export type GetChatConversationsOutputType = any;
 export type GetClientCreditDaysOutputType = any;
+export type GetCobranzaDealsOutputType = any;
 export type GetCollectionAuditLogOutputType = any;
 export type GetCollectionProcessDetailOutputType = any;
 export type GetCollectionProcessesOutputType = any;

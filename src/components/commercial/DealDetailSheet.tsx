@@ -18,6 +18,7 @@ import BriefEditor from './BriefEditor';
 import ApprovalReviewDialog from './ApprovalReviewDialog';
 import MeetingRecordingsSection from '../minutas/MeetingRecordingsSection';
 import PropuestaTab from '../propuestas/PropuestaTab';
+import FacturasDelDeal from '../cobranza/FacturasDelDeal';
 import { useAuth } from 'zite-auth-sdk';
 
 type Deal = GetDealsOutputType['deals'][0];
@@ -49,6 +50,8 @@ export default function DealDetailSheet({ deal, isOpen, onClose, onDealUpdated, 
   // serverUtils/propuestas/acceso.ts). Con la pestaña activa el popup se ensancha.
   const { user } = useAuth();
   const canPropuestas = user?.email === 'sergio@sapience.com.mx';
+  // Facturación del deal: mismo criterio de acceso que Cobranza (Owner o nivel de compra Finanzas; el candado real está en los endpoints).
+  const canFacturacion = user?.role === 'Owner' || user?.purchaseLevel === 'Finanzas';
   const [tab, setTab] = useState('general');
   // Al pasar a "Ganado" por aquí (dropdown del header, ej. arrastrando en el
   // kanban o eligiéndolo directo) — a diferencia del botón "Aprobar Deal" de
@@ -369,13 +372,14 @@ export default function DealDetailSheet({ deal, isOpen, onClose, onDealUpdated, 
             </div>
           ) : (
             <Tabs value={tab} onValueChange={setTab} className="flex-1 min-h-0 flex flex-col overflow-hidden">
-              <TabsList className={`mx-6 mt-3 mb-0 flex-shrink-0 grid ${canPropuestas ? 'grid-cols-7' : 'grid-cols-6'}`}>
+              <TabsList className={`mx-6 mt-3 mb-0 flex-shrink-0 grid ${[canPropuestas, canFacturacion].filter(Boolean).length === 2 ? 'grid-cols-8' : [canPropuestas, canFacturacion].some(Boolean) ? 'grid-cols-7' : 'grid-cols-6'}`}>
                 <TabsTrigger value="general" className="data-[state=active]:text-[#027495]">General</TabsTrigger>
                 <TabsTrigger value="cotizaciones" className="data-[state=active]:text-[#027495]">Cotizaciones</TabsTrigger>
                 <TabsTrigger value="documentos" className="data-[state=active]:text-[#027495]">Documentos</TabsTrigger>
                 <TabsTrigger value="brief" className="data-[state=active]:text-[#027495]">Brief</TabsTrigger>
                 <TabsTrigger value="minutas" className="data-[state=active]:text-[#027495]">Minutas</TabsTrigger>
                 <TabsTrigger value="resumen" className="data-[state=active]:text-[#027495]">Resumen</TabsTrigger>
+                {canFacturacion && <TabsTrigger value="facturacion" className="data-[state=active]:text-[#027495]">Facturación</TabsTrigger>}
                 {canPropuestas && <TabsTrigger value="propuesta" className="data-[state=active]:text-[#027495]">Propuesta</TabsTrigger>}
               </TabsList>
               <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
@@ -405,6 +409,11 @@ export default function DealDetailSheet({ deal, isOpen, onClose, onDealUpdated, 
                 <TabsContent value="resumen" className="mt-0 data-[state=inactive]:hidden" forceMount>
                   <ResumenTab deal={localDeal} />
                 </TabsContent>
+                {canFacturacion && (
+                  <TabsContent value="facturacion" className="mt-0">
+                    <FacturasDelDeal dealId={localDeal.id} />
+                  </TabsContent>
+                )}
                 {canPropuestas && (
                   <TabsContent value="propuesta" className="mt-0">
                     <PropuestaTab dealId={localDeal.id} />

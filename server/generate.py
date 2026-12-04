@@ -84,9 +84,24 @@ EXTRA_COLUMNS = {
     # cobro). `creditDays` del proceso sigue siendo suyo y editable: la razón
     # social solo lo sugiere al arrancar. La migración sobre la tabla ya
     # existente vive en server/scripts/add-clientes-ficha-tables.ts.
+    # Facturas por deal (nov 2026): un proceso de cobranza deja de ser "uno por
+    # proyecto" y pasa a ser UNA FACTURA colgada de un deal (el proyecto es una
+    # etiqueta opcional: hay deals que se parten en varios proyectos). `subtotal`
+    # es el monto sin IVA (lo que se compara contra el precio del deal);
+    # `collectionAmount`, que ya existía, pasa a ser el total con IVA (lo que
+    # paga el cliente, antes de retenciones). `cfdiUuid` es el folio fiscal del
+    # CFDI y no se repite (índice único parcial más abajo). `billingEntityId` es
+    # la empresa operadora que emitió la factura. `cancelledAt` aparta una
+    # factura cancelada sin borrarla: no suma en ningún total. La migración
+    # sobre la tabla ya existente vive en server/scripts/add-facturas-por-deal-columns.ts.
     'CollectionProcesses': [('creditDays', 'credit_days', 'integer', 'number'),
                              ('clientId', 'client_id', 'uuid', 'link', dict(target='clients')),
-                             ('clientEntityId', 'client_entity_id', 'uuid', 'link', dict(target='client_entities'))],
+                             ('clientEntityId', 'client_entity_id', 'uuid', 'link', dict(target='client_entities')),
+                             ('subtotal', 'subtotal', 'numeric(14,2)', 'number'),
+                             ('clientPo', 'client_po', 'text', 'text'),
+                             ('cfdiUuid', 'cfdi_uuid', 'text', 'text'),
+                             ('billingEntityId', 'billing_entity_id', 'uuid', 'link', dict(target='billing_entities')),
+                             ('cancelledAt', 'cancelled_at', 'timestamptz', 'datetime')],
     # Exportar Reclutamiento (sep 2026): alias de columna solo para el encabezado
     # del Excel/CSV exportado — el nombre real de la columna (columnName, lo que
     # se ve en el grid) no cambia. Separado de optionsJson a propósito: esa
@@ -786,6 +801,11 @@ create unique index pilares_name_uniq on pilares (lower(trim(name)));
 create unique index deal_pilares_deal_pilar_uniq on deal_pilares (deal_id, pilar_id);
 create index on deal_pilares (pilar_id);
 create index on collection_processes (client_entity_id);
+-- facturas por deal (nov 2026): se listan por deal, y un folio fiscal (UUID del
+-- CFDI) identifica UNA sola factura — parcial, para que las que aún no lo tienen
+-- capturado no choquen entre sí.
+create index on collection_processes (deal_id);
+create unique index collection_processes_cfdi_uuid_uniq on collection_processes (lower(cfdi_uuid)) where cfdi_uuid is not null and cfdi_uuid <> '';
 -- meeting_recordings tampoco viene de Zite — único por bot de Recall para
 -- poder hacer upsert (crear la fila al mandar el bot, actualizarla según
 -- avanza vía server/webhooks/recall.ts) sin duplicar la junta.

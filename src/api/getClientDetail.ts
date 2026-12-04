@@ -32,7 +32,7 @@ export default createEndpoint({
       pool.query(`select count(*)::int as n from projects where client_id = $1`, [c.id]),
       pool.query(
         `select coalesce(currency, 'MXN') as currency, count(*)::int as processes, coalesce(sum(collection_amount), 0)::float8 as amount
-         from collection_processes where client_id = $1 and coalesce(status, 'Al día') <> 'Pagado' group by 1 order by 1`,
+         from collection_processes where client_id = $1 and cancelled_at is null and coalesce(phase, 'Por iniciar') <> 'Por iniciar' and coalesce(status, 'Al día') <> 'Pagado' group by 1 order by 1`,
         [c.id],
       ),
     ]);

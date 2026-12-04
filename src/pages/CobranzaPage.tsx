@@ -1,233 +1,268 @@
-import { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth } from 'zite-auth-sdk';
-import { getCollectionProcesses, GetCollectionProcessesOutputType } from 'zite-endpoints-sdk';
+import { getCollectionProcesses, getCobranzaDeals } from 'zite-endpoints-sdk';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Search, Landmark } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
-import { fmtCurrency } from '../lib/format';
+import { Landmark, Plus, Search } from 'lucide-react';
+import { toast } from 'sonner';
+import { TEAL } from '@/lib/toolColors';
+import { hoyLocal, ordenarPorUrgencia, resumenPorCobrar, tramoDe, type Moneda } from '@/lib/cobranza/resumen';
+import {
+  agruparPorDeal, cumpleFiltroDeal, ordenarDeals, resumenGlobalDeals, type DealFacturable, type FiltroDeals, type ResumenDeal,
+} from '@/lib/cobranza/porDeal';
+import ResumenPorCobrar from '@/components/cobranza/ResumenPorCobrar';
+import ResumenPorDeal from '@/components/cobranza/ResumenPorDeal';
+import BandaFaltaFacturar from '@/components/cobranza/BandaFaltaFacturar';
+import TablaProcesos, { type ProcesoFila } from '@/components/cobranza/TablaProcesos';
+import TablaPorDeal from '@/components/cobranza/TablaPorDeal';
+import GraficaMensual from '@/components/cobranza/GraficaMensual';
+import FacturaDetalle from '@/components/cobranza/FacturaDetalle';
+import FacturasDelDeal from '@/components/cobranza/FacturasDelDeal';
+import ElegirDealDialog from '@/components/cobranza/ElegirDealDialog';
+import RegistrarFacturaDialog from '@/components/cobranza/RegistrarFacturaDialog';
+import type { FiltroLista } from '@/components/cobranza/tramos';
 
-type CollectionProcess = GetCollectionProcessesOutputType['processes'][0];
+type Vista = 'factura' | 'deal';
 
-const PHASES = [
-  'Por iniciar', 'Proforma creada', 'Proforma enviada', 'Factura creada', 'Factura enviada',
-  'Subida al portal', 'GR / Migo', 'Cobranza programada', 'Pagada', 'Atrasada',
+const FICHAS: { id: FiltroLista; texto: string }[] = [
+  { id: 'todos', texto: 'Todos' },
+  { id: 'atrasado', texto: 'Atrasadas' },
+  { id: 'semana', texto: 'Esta semana' },
+  { id: 'por_vencer', texto: 'Por vencer' },
+  { id: 'sin_fecha', texto: 'Sin fecha' },
+  { id: 'por_iniciar', texto: 'Por iniciar' },
+  { id: 'cobrado', texto: 'Pagadas' },
 ];
-const STATUSES = ['Al día', 'Atrasado', 'Pagado'];
 
-const STATUS_STYLES: Record<string, string> = {
-  'Al día': 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
-  'Atrasado': 'bg-destructive/10 text-destructive',
-  'Pagado': 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
-};
+const FICHAS_DEAL: { id: FiltroDeals; texto: string }[] = [
+  { id: 'todos', texto: 'Todos' },
+  { id: 'falta_facturar', texto: 'Falta facturar' },
+  { id: 'con_atraso', texto: 'Con atraso' },
+  { id: 'completos', texto: 'Completos' },
+];
 
-const PHASE_STYLES: Record<string, string> = {
-  'Por iniciar': 'bg-muted text-muted-foreground',
-  'Pagada': 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
-  'Atrasada': 'bg-destructive/10 text-destructive',
-};
+// Sin acentos ni mayúsculas, para que «Alfa», «alfa» y «Álfa» busquen lo mismo.
+const plano = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
-function fmtDate(d?: string) {
-  if (!d) return '—';
-  return new Date(d.split('T')[0] + 'T12:00:00').toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' });
-}
-
-// Barras por mes de fecha tentativa de pago — solo MXN (mezclar monedas en
-// una sola barra confundiría más de lo que ayudaría; USD queda fuera del
-// alcance de esta vista descriptiva, igual que StatsBar ya lo separa).
-function MonthlyChart({ processes }: { processes: CollectionProcess[] }) {
-  const data = useMemo(() => {
-    const byMonth = new Map<string, number>();
-    for (const p of processes) {
-      if (!p.scheduledPaymentDate || !p.currency?.startsWith('MXN')) continue;
-      const month = p.scheduledPaymentDate.split('T')[0].slice(0, 7);
-      byMonth.set(month, (byMonth.get(month) ?? 0) + (p.collectionAmount ?? 0));
-    }
-    return [...byMonth.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([month, amount]) => ({
-        month,
-        label: new Date(month + '-02T12:00:00').toLocaleDateString('es-MX', { month: 'short', year: '2-digit' }),
-        amount,
-      }));
-  }, [processes]);
-
-  if (data.length === 0) {
-    return (
-      <div className="bg-card border border-border rounded-xl px-5 py-8 mb-6 text-center text-sm text-muted-foreground">
-        Sin fechas de pago capturadas todavía — la gráfica se llena conforme se inician procesos con factura y días de crédito.
-      </div>
-    );
-  }
-
+function Ficha({ activa, onClick, texto, cuenta }: { activa: boolean; onClick: () => void; texto: string; cuenta: number }) {
   return (
-    <div className="bg-card border border-border rounded-xl px-5 py-4 mb-6">
-      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">Cobranza por mes (MXN, según fecha tentativa de pago)</p>
-      <ResponsiveContainer width="100%" height={220}>
-        <BarChart data={data} margin={{ top: 5, right: 10, left: 5, bottom: 5 }}>
-          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
-          <XAxis dataKey="label" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
-          <YAxis tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" tickFormatter={v => fmtCurrency(v, 'MXN')} width={80} />
-          <Tooltip formatter={(v: number) => fmtCurrency(v, 'MXN')} labelFormatter={l => `Mes: ${l}`} />
-          <Bar dataKey="amount" fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} />
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
-
-function StatsBar({ processes }: { processes: CollectionProcess[] }) {
-  const totalMxn = processes.filter(p => p.currency?.startsWith('MXN') && p.effectiveStatus !== 'Pagado').reduce((s, p) => s + (p.collectionAmount ?? 0), 0);
-  const totalUsd = processes.filter(p => p.currency?.startsWith('USD') && p.effectiveStatus !== 'Pagado').reduce((s, p) => s + (p.collectionAmount ?? 0), 0);
-  const atrasados = processes.filter(p => p.effectiveStatus === 'Atrasado');
-  const pagados = processes.filter(p => p.effectiveStatus === 'Pagado').length;
-
-  const stats = [
-    { label: 'Procesos activos', value: processes.filter(p => p.effectiveStatus !== 'Pagado').length, sub: `${pagados} pagados`, color: 'text-foreground' },
-    { label: 'Por cobrar (MXN)', value: fmtCurrency(totalMxn, 'MXN'), sub: totalUsd > 0 ? `+ ${fmtCurrency(totalUsd, 'USD')}` : 'Sin pendientes en USD', color: 'text-primary' },
-    { label: 'Atrasados', value: atrasados.length, sub: atrasados.length > 0 ? 'Requieren atención' : 'Sin atrasos', color: atrasados.length > 0 ? 'text-destructive' : 'text-muted-foreground' },
-  ];
-
-  return (
-    <div className="grid grid-cols-3 gap-4 mb-6">
-      {stats.map(stat => (
-        <div key={stat.label} className="bg-card border border-border rounded-xl px-5 py-4">
-          <p className="text-xs text-muted-foreground mb-1">{stat.label}</p>
-          <p className={`text-xl font-bold ${stat.color}`}>{stat.value}</p>
-          <p className="text-xs text-muted-foreground mt-1">{stat.sub}</p>
-        </div>
-      ))}
-    </div>
+    <button
+      type="button"
+      aria-pressed={activa}
+      onClick={onClick}
+      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${activa ? 'text-white border-transparent' : 'bg-background border-border hover:bg-muted/50'}`}
+      style={activa ? { backgroundColor: TEAL } : undefined}
+    >
+      {texto}<span className={activa ? 'opacity-75' : 'text-muted-foreground'}>{cuenta}</span>
+    </button>
   );
 }
 
 export default function CobranzaPage() {
   const { user } = useAuth();
-  const navigate = useNavigate();
-  const [processes, setProcesses] = useState<CollectionProcess[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [filterPhase, setFilterPhase] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
+  const [vista, setVista] = useState<Vista>('factura');
+  const [procesos, setProcesos] = useState<ProcesoFila[]>([]);
+  const [deals, setDeals] = useState<DealFacturable[]>([]);
+  const [empresas, setEmpresas] = useState<{ id: string; name: string }[]>([]);
+  const [cargando, setCargando] = useState(true);
+  const [busqueda, setBusqueda] = useState('');
+  const [filtro, setFiltro] = useState<FiltroLista>('todos');
+  const [filtroDeal, setFiltroDeal] = useState<FiltroDeals>('todos');
+  const [monedaElegida, setMonedaElegida] = useState<Moneda | null>(null);
+  const [facturaAbierta, setFacturaAbierta] = useState<string | null>(null);
+  const [dealAbierto, setDealAbierto] = useState<string | null>(null);
+  const [eligiendoDeal, setEligiendoDeal] = useState(false);
+  const [registrarDe, setRegistrarDe] = useState<ResumenDeal | null>(null);
+  const hoy = useMemo(() => hoyLocal(), []);
 
-  const load = async () => {
-    setLoading(true);
-    try {
-      const d = await getCollectionProcesses({});
-      setProcesses(d.processes);
-    } catch {
-      setProcesses([]);
-    } finally {
-      setLoading(false);
+  const cargar = useCallback(async () => {
+    const [lista, dl] = await Promise.allSettled([getCollectionProcesses({}), getCobranzaDeals({})]);
+    if (lista.status === 'fulfilled') {
+      setProcesos(lista.value.processes);
+    } else {
+      toast.error((lista.reason as Error)?.message ?? 'No se pudo cargar la cobranza');
+      setProcesos([]);
     }
-  };
+    if (dl.status === 'fulfilled') {
+      setDeals(dl.value.deals);
+      setEmpresas(dl.value.billingEntities);
+    } else {
+      setDeals([]);
+    }
+    setCargando(false);
+  }, []);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { cargar(); }, [cargar]);
 
-  const filtered = useMemo(() => {
-    return processes.filter(p => {
-      if (search.trim()) {
-        const q = search.toLowerCase();
-        const match = p.projectCode?.toLowerCase().includes(q) || p.client?.toLowerCase().includes(q) || p.dealName?.toLowerCase().includes(q);
-        if (!match) return false;
-      }
-      if (filterPhase && p.phase !== filterPhase) return false;
-      if (filterStatus && p.effectiveStatus !== filterStatus) return false;
-      return true;
+  // Si no hay nada por cobrar en pesos pero sí en dólares, se abre en dólares.
+  const moneda: Moneda = monedaElegida ?? (resumenPorCobrar(procesos, hoy, 'MXN').total === 0 && resumenPorCobrar(procesos, hoy, 'USD').total > 0 ? 'USD' : 'MXN');
+
+  // — Por factura —
+  const cuentas = useMemo(() => {
+    const c: Record<string, number> = { todos: procesos.length };
+    for (const p of procesos) { const t = tramoDe(p, hoy).tramo; c[t] = (c[t] ?? 0) + 1; }
+    return c;
+  }, [procesos, hoy]);
+
+  const filtrados = useMemo(() => {
+    const q = plano(busqueda.trim());
+    const visibles = procesos.filter(p => {
+      if (filtro !== 'todos' && tramoDe(p, hoy).tramo !== filtro) return false;
+      return !q || plano(`${p.projectCode ?? ''} ${p.client ?? ''} ${p.legalName ?? ''} ${p.dealName ?? ''} ${p.invoiceNumber ?? ''}`).includes(q);
     });
-  }, [processes, search, filterPhase, filterStatus]);
+    return ordenarPorUrgencia(visibles, hoy);
+  }, [procesos, busqueda, filtro, hoy]);
 
-  // Este módulo solo aparece en el nav para Owner/Finanzas (Layout.tsx), pero
-  // el gate real está en el endpoint — esto es un guard de UI adicional por
-  // si alguien navega directo a la URL.
+  // — Por deal —
+  const resumenes = useMemo(() => ordenarDeals(agruparPorDeal(deals, procesos, hoy)), [deals, procesos, hoy]);
+  const global = useMemo(() => resumenGlobalDeals(resumenes, moneda), [resumenes, moneda]);
+  const globalOtra = useMemo(() => resumenGlobalDeals(resumenes, moneda === 'MXN' ? 'USD' : 'MXN'), [resumenes, moneda]);
+  const terminados = useMemo(
+    () => (['MXN', 'USD'] as Moneda[]).map(m => ({ moneda: m, ...resumenGlobalDeals(resumenes, m).terminadosConFalta })).filter(t => t.cuenta > 0),
+    [resumenes],
+  );
+  const cuentasDeal = useMemo(() => {
+    const c: Record<FiltroDeals, number> = { todos: resumenes.length, falta_facturar: 0, con_atraso: 0, completos: 0 };
+    for (const f of ['falta_facturar', 'con_atraso', 'completos'] as const) c[f] = resumenes.filter(r => cumpleFiltroDeal(r, f)).length;
+    return c;
+  }, [resumenes]);
+  const dealsFiltrados = useMemo(() => {
+    const q = plano(busqueda.trim());
+    return resumenes.filter(r => cumpleFiltroDeal(r, filtroDeal)
+      && (!q || plano(`${r.deal.name ?? ''} ${r.deal.client ?? ''} ${r.deal.projects.map(p => p.projectCode).join(' ')}`).includes(q)));
+  }, [resumenes, busqueda, filtroDeal]);
+  const sinDeal = useMemo(() => procesos.filter(p => !p.dealId && tramoDe(p, hoy).tramo !== 'por_iniciar').length, [procesos, hoy]);
+
+  // Este módulo solo aparece en el menú para Owner o Finanzas (Layout.tsx), pero el candado real está en cada endpoint.
   if (user && user.role !== 'Owner' && user.purchaseLevel !== 'Finanzas') {
-    return (
-      <div className="p-6">
-        <p className="text-sm text-muted-foreground">No tienes permisos para ver este módulo.</p>
-      </div>
-    );
+    return <div className="p-6"><p className="text-sm text-muted-foreground">No tienes permisos para ver este módulo.</p></div>;
   }
+
+  const activos = procesos.length - (cuentas.cobrado ?? 0);
+  const atrasados = cuentas.atrasado ?? 0;
+  const dealSeleccionado = dealAbierto ? resumenes.find(r => r.deal.id === dealAbierto)?.deal : undefined;
 
   return (
     <div className="p-6 space-y-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold flex items-center gap-2"><Landmark className="w-5 h-5 text-primary" /> Cobranza</h2>
-          <p className="text-sm text-muted-foreground">{filtered.length} de {processes.length} procesos</p>
+          <h2 className="text-lg font-bold flex items-center gap-2"><Landmark className="w-5 h-5" style={{ color: TEAL }} /> Cobranza</h2>
+          <p className="text-sm text-muted-foreground">
+            {activos} {activos === 1 ? 'factura activa' : 'facturas activas'} · {atrasados} {atrasados === 1 ? 'atrasada' : 'atrasadas'}
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <div className="inline-flex rounded-lg border border-border p-0.5 text-xs font-medium" role="group" aria-label="Vista">
+            {([['factura', 'Por factura'], ['deal', 'Por deal']] as [Vista, string][]).map(([v, texto]) => (
+              <button
+                key={v}
+                type="button"
+                aria-pressed={vista === v}
+                onClick={() => { setVista(v); setBusqueda(''); }}
+                className={`rounded-md px-3 py-1.5 transition-colors ${vista === v ? 'text-white' : 'text-muted-foreground hover:text-foreground'}`}
+                style={vista === v ? { backgroundColor: TEAL } : undefined}
+              >{texto}</button>
+            ))}
+          </div>
+          <Button className="gap-1.5 text-white hover:opacity-90" style={{ backgroundColor: TEAL }} onClick={() => setEligiendoDeal(true)}>
+            <Plus className="w-4 h-4" />Registrar factura
+          </Button>
         </div>
       </div>
 
-      {!loading && <StatsBar processes={processes} />}
-      {!loading && <MonthlyChart processes={processes} />}
+      {!cargando && (
+        <>
+          {vista === 'factura'
+            ? <ResumenPorCobrar procesos={procesos} hoy={hoy} moneda={moneda} onMoneda={setMonedaElegida} filtro={filtro} onFiltro={setFiltro} />
+            : <ResumenPorDeal resumen={global} otra={globalOtra} moneda={moneda} onMoneda={setMonedaElegida} />}
+          <BandaFaltaFacturar
+            terminados={terminados}
+            heredados={cuentas.por_iniciar ?? 0}
+            onVerDeals={() => { setVista('deal'); setFiltroDeal('falta_facturar'); setBusqueda(''); }}
+            onVerHeredados={() => { setVista('factura'); setFiltro('por_iniciar'); setBusqueda(''); }}
+          />
+        </>
+      )}
 
-      <div className="flex flex-wrap gap-2 items-center">
-        <div className="relative min-w-[200px] flex-1 max-w-xs">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
-          <Input className="pl-9 h-9" placeholder="Buscar por proyecto, cliente..." value={search} onChange={e => setSearch(e.target.value)} />
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-baseline gap-2">
+            <h3 className="text-[15px] font-semibold">{vista === 'factura' ? 'Facturas' : 'Deals'}</h3>
+            <span className="text-xs text-muted-foreground">{vista === 'factura' ? 'ordenadas por urgencia' : 'lo más urgente primero'}</span>
+          </div>
+          <div className="relative min-w-[200px] w-full sm:w-64">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
+            <Input className="pl-9 h-9" placeholder={vista === 'factura' ? 'Buscar deal, cliente o folio...' : 'Buscar deal, cliente o proyecto...'} value={busqueda} onChange={e => setBusqueda(e.target.value)} />
+          </div>
         </div>
-        <Select value={filterPhase || '__all__'} onValueChange={v => setFilterPhase(v === '__all__' ? '' : v)}>
-          <SelectTrigger className="h-9 w-[180px] text-sm"><SelectValue placeholder="Fase" /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="__all__">Todas las fases</SelectItem>
-            {PHASES.map(p => <SelectItem key={p} value={p}>{p}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        <Select value={filterStatus || '__all__'} onValueChange={v => setFilterStatus(v === '__all__' ? '' : v)}>
-          <SelectTrigger className="h-9 w-[150px] text-sm"><SelectValue placeholder="Estatus" /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="__all__">Todos</SelectItem>
-            {STATUSES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
-          </SelectContent>
-        </Select>
-      </div>
 
-      {loading ? (
-        <div className="space-y-2">{[1, 2, 3, 4].map(i => <Skeleton key={i} className="h-12 w-full rounded-lg" />)}</div>
-      ) : filtered.length === 0 ? (
-        <div className="text-center py-16 text-sm text-muted-foreground">Sin procesos de cobranza que coincidan con los filtros.</div>
-      ) : (
-        <div className="border border-border rounded-lg overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/40">
-              <tr>
-                <th className="text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Proyecto</th>
-                <th className="text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Cliente</th>
-                <th className="text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Fase</th>
-                <th className="text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Estatus</th>
-                <th className="text-right px-4 py-2.5 text-xs font-semibold text-muted-foreground">Monto a cobrar</th>
-                <th className="text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Fecha programada</th>
-                <th className="text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Responsable</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {filtered.map(p => (
-                <tr
-                  key={p.id}
-                  className="hover:bg-muted/20 cursor-pointer transition-colors"
-                  onClick={() => p.projectCode && navigate(`/operacion/proyectos/${p.projectCode}?tab=cobranza`)}
-                >
-                  <td className="px-4 py-2.5 whitespace-nowrap font-medium">{p.projectCode ?? '—'}</td>
-                  <td className="px-4 py-2.5 whitespace-nowrap text-muted-foreground">{p.client ?? '—'}</td>
-                  <td className="px-4 py-2.5 whitespace-nowrap">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${PHASE_STYLES[p.phase ?? ''] ?? 'bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300'}`}>
-                      {p.phase ?? 'Por iniciar'}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2.5 whitespace-nowrap">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${STATUS_STYLES[p.effectiveStatus ?? ''] ?? 'bg-muted text-muted-foreground'}`}>
-                      {p.effectiveStatus ?? 'Al día'}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2.5 whitespace-nowrap text-right tabular-nums font-medium">{fmtCurrency(p.collectionAmount, p.currency)}</td>
-                  <td className="px-4 py-2.5 whitespace-nowrap text-muted-foreground">{fmtDate(p.scheduledPaymentDate)}</td>
-                  <td className="px-4 py-2.5 whitespace-nowrap text-muted-foreground">{p.responsibleUserName ?? '—'}</td>
-                </tr>
+        <div className="flex flex-wrap gap-1.5">
+          {vista === 'factura'
+            ? FICHAS.filter(f => f.id === 'todos' || f.id === filtro || (cuentas[f.id] ?? 0) > 0).map(f => (
+                <Ficha key={f.id} activa={filtro === f.id} onClick={() => setFiltro(f.id)} texto={f.texto} cuenta={cuentas[f.id] ?? 0} />
+              ))
+            : FICHAS_DEAL.map(f => (
+                <Ficha key={f.id} activa={filtroDeal === f.id} onClick={() => setFiltroDeal(f.id)} texto={f.texto} cuenta={cuentasDeal[f.id]} />
               ))}
-            </tbody>
-          </table>
         </div>
+
+        {cargando ? (
+          <div className="space-y-2">{[1, 2, 3, 4].map(i => <Skeleton key={i} className="h-14 w-full rounded-lg" />)}</div>
+        ) : vista === 'factura' ? (
+          procesos.length === 0 ? (
+            <div className="text-center py-14 text-sm text-muted-foreground">Todavía no hay facturas. Empieza con «Registrar factura».</div>
+          ) : filtrados.length === 0 ? (
+            <div className="text-center py-14 text-sm text-muted-foreground">Ninguna factura coincide con la búsqueda o el filtro.</div>
+          ) : (
+            <TablaProcesos procesos={filtrados} hoy={hoy} onAbrir={p => setFacturaAbierta(p.id)} />
+          )
+        ) : resumenes.length === 0 ? (
+          <div className="text-center py-14 text-sm text-muted-foreground">Todavía no hay deals ganados desde 2026 ni deals con facturas.</div>
+        ) : dealsFiltrados.length === 0 ? (
+          <div className="text-center py-14 text-sm text-muted-foreground">Ningún deal coincide con la búsqueda o el filtro.</div>
+        ) : (
+          <TablaPorDeal deals={dealsFiltrados} onAbrir={r => setDealAbierto(r.deal.id)} />
+        )}
+
+        {!cargando && vista === 'deal' && sinDeal > 0 && (
+          <p className="text-xs text-muted-foreground">Hay {sinDeal} {sinDeal === 1 ? 'factura' : 'facturas'} sin deal (heredadas): se ven en «Por factura».</p>
+        )}
+      </section>
+
+      {!cargando && vista === 'factura' && <GraficaMensual procesos={procesos} hoy={hoy} moneda={moneda} />}
+
+      <Dialog open={!!facturaAbierta} onOpenChange={v => { if (!v) setFacturaAbierta(null); }}>
+        <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-y-auto" aria-describedby={undefined}>
+          <DialogHeader><DialogTitle className="sr-only">Detalle de la factura</DialogTitle></DialogHeader>
+          {facturaAbierta && <FacturaDetalle processId={facturaAbierta} onChanged={cargar} />}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!dealAbierto} onOpenChange={v => { if (!v) setDealAbierto(null); }}>
+        <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-y-auto" aria-describedby={undefined}>
+          <DialogHeader><DialogTitle className="sr-only">{dealSeleccionado?.name ? `Facturación de ${dealSeleccionado.name}` : 'Facturación del deal'}</DialogTitle></DialogHeader>
+          {dealAbierto && <FacturasDelDeal dealId={dealAbierto} onChanged={cargar} />}
+        </DialogContent>
+      </Dialog>
+
+      <ElegirDealDialog
+        deals={resumenes}
+        open={eligiendoDeal}
+        onClose={() => setEligiendoDeal(false)}
+        onElegir={r => { setEligiendoDeal(false); setRegistrarDe(r); }}
+      />
+      {registrarDe && (
+        <RegistrarFacturaDialog
+          deal={{ id: registrarDe.deal.id, name: registrarDe.deal.name, client: registrarDe.deal.client, clientId: registrarDe.deal.clientId, currency: registrarDe.deal.currency ?? 'MXN' }}
+          proyectos={registrarDe.deal.projects}
+          empresas={empresas}
+          sugerido={registrarDe.porFacturar}
+          open
+          onClose={() => setRegistrarDe(null)}
+          onCreated={cargar}
+        />
       )}
     </div>
   );

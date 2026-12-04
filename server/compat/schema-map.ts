@@ -775,6 +775,11 @@ export const SCHEMA: Record<string, TableDef> = {
       creditDays: { col: 'credit_days', kind: 'number' },
       clientId: { col: 'client_id', kind: 'link', target: 'clients' },
       clientEntityId: { col: 'client_entity_id', kind: 'link', target: 'client_entities' },
+      subtotal: { col: 'subtotal', kind: 'number' },
+      clientPo: { col: 'client_po', kind: 'text' },
+      cfdiUuid: { col: 'cfdi_uuid', kind: 'text' },
+      billingEntityId: { col: 'billing_entity_id', kind: 'link', target: 'billing_entities' },
+      cancelledAt: { col: 'cancelled_at', kind: 'datetime' },
       createdAt: { col: 'created_at', kind: 'datetime' },
       updatedAt: { col: 'updated_at', kind: 'datetime' }
     },

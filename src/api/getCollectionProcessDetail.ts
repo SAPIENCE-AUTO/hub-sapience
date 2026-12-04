@@ -3,6 +3,7 @@ import { createEndpoint, ZiteError, CollectionProcesses, Deals, Users, pool } fr
 import { leerFasesGuardadas } from '../lib/clientes/fases';
 import { COLUMNAS_CONTACTO, COLUMNAS_ENTIDAD, ContactoOut, EntidadOut, contactoDeFila, entidadDeFila } from '../serverUtils/clientes/esquemas';
 import { resolverCliente } from '../serverUtils/clientes/resolver';
+import { proyectosDeDeal } from '../serverUtils/cobranza/facturas';
 
 function firstLinkId(v: unknown): string | undefined {
   if (Array.isArray(v)) return v[0];
@@ -52,7 +53,20 @@ export default createEndpoint({
     client: z.string().optional(),
     currency: z.string().optional(),
     quotedAmount: z.number().optional(),
+    /** Lo que paga el cliente por esta factura (con IVA, antes de retenciones). */
     collectionAmount: z.number().optional(),
+    /** Monto de la factura sin IVA; las heredadas de Zite no lo traen. */
+    subtotal: z.number().optional(),
+    clientPo: z.string().optional(),
+    /** Folio fiscal (UUID) del CFDI. */
+    cfdiUuid: z.string().optional(),
+    billingEntityId: z.string().optional(),
+    /** Si viene, la factura está cancelada. */
+    cancelledAt: z.string().optional(),
+    /** Los proyectos del deal de la factura, para etiquetarla con uno. */
+    dealProjects: z.array(z.object({ projectCode: z.string(), status: z.string().optional(), endDate: z.string().optional() })),
+    /** Las empresas operadoras que pueden emitir facturas. */
+    billingEntities: z.array(z.object({ id: z.string(), name: z.string() })),
     phase: z.string().optional(),
     scheduledPaymentDate: z.string().optional(),
     paidAt: z.string().optional(),
@@ -91,14 +105,14 @@ export default createEndpoint({
     }
 
     const record = await CollectionProcesses.findOne({ id: input.id });
-    if (!record) return { found: false, attachments: [], auditLog: [] };
+    if (!record) return { found: false, attachments: [], auditLog: [], dealProjects: [], billingEntities: [] };
 
     const dealId = firstLinkId(record.deal);
     const responsibleUserId = firstLinkId(record.responsibleUser);
     const clientEntityId = firstLinkId(record.clientEntityId);
     const cliente = await resolverCliente({ clientId: firstLinkId(record.clientId), client: record.client, projectCode: record.projectCode });
 
-    const [deal, responsibleUser, attachmentsRes, auditLogRes, entidadesRes, contactosRes] = await Promise.all([
+    const [deal, responsibleUser, attachmentsRes, auditLogRes, entidadesRes, contactosRes, dealProjects, empresasRes] = await Promise.all([
       dealId ? Deals.findOne({ id: dealId, fields: ['dealName'] }) : Promise.resolve(null),
       responsibleUserId ? Users.findOne({ id: responsibleUserId, fields: ['firstName', 'lastName'] }) : Promise.resolve(null),
       pool.query(
@@ -124,6 +138,8 @@ export default createEndpoint({
       cliente
         ? pool.query(`select ${COLUMNAS_CONTACTO} from client_contacts k where k.client_id = $1 order by k.created_at`, [cliente.id])
         : Promise.resolve({ rows: [] as Record<string, any>[] }),
+      dealId ? proyectosDeDeal(dealId) : Promise.resolve([]),
+      pool.query(`select id, company_name from billing_entities where company_name is not null order by company_name`),
     ]);
 
     return {
@@ -136,6 +152,13 @@ export default createEndpoint({
       currency: record.currency,
       quotedAmount: record.quotedAmount,
       collectionAmount: record.collectionAmount,
+      subtotal: record.subtotal,
+      clientPo: record.clientPo,
+      cfdiUuid: record.cfdiUuid,
+      billingEntityId: firstLinkId(record.billingEntityId),
+      cancelledAt: record.cancelledAt,
+      dealProjects,
+      billingEntities: empresasRes.rows.map(e => ({ id: e.id as string, name: e.company_name as string })),
       phase: record.phase,
       scheduledPaymentDate: record.scheduledPaymentDate,
       paidAt: record.paidAt,
