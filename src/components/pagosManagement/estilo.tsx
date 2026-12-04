@@ -1,5 +1,5 @@
 import { Children, type CSSProperties, type ElementType, type ReactNode } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { GOLD, GRIS, TEAL, TEAL_2 } from '@/lib/toolColors';
 import { normalizarNombre, type EstadoDeal, type EstadoReparto, type Rubro } from '@/lib/pagosManagement/reparto';
@@ -157,10 +157,13 @@ export interface OpcionBanner<V extends string> {
   cuenta?: number;
 }
 
-/** Selector chico sobre el banner (cristal oscuro; la opción activa va en blanco). Funciona igual que `Segmentado`: un grupo de botones, el activo con `aria-pressed`. */
-export function SegmentadoBanner<V extends string>({ opciones, valor, onCambio, etiqueta }: { opciones: ReadonlyArray<OpcionBanner<V>>; valor: V; onCambio: (v: V) => void; etiqueta: string }) {
+/**
+ * Selector chico sobre el banner (cristal oscuro; la opción activa va en blanco). Funciona igual que `Segmentado`: un grupo de botones, el activo con `aria-pressed`.
+ * `valor` null = ninguno está activo (porque manda otro control, el de `extra`). `extra` es un control más que va al final dentro del mismo cristal (ver `SelectBanner`).
+ */
+export function SegmentadoBanner<V extends string>({ opciones, valor, onCambio, etiqueta, extra }: { opciones: ReadonlyArray<OpcionBanner<V>>; valor: V | null; onCambio: (v: V) => void; etiqueta: string; extra?: ReactNode }) {
   return (
-    <div role="group" aria-label={etiqueta} className="inline-flex items-center gap-0.5 rounded-[10px] bg-black/20 p-[3px] ring-1 ring-white/10">
+    <div role="group" aria-label={etiqueta} className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-[10px] bg-black/20 p-[3px] ring-1 ring-white/10">
       {opciones.map((o) => (
         <button
           key={o.valor}
@@ -175,7 +178,35 @@ export function SegmentadoBanner<V extends string>({ opciones, valor, onCambio, 
           {o.etiqueta}
         </button>
       ))}
+      {extra}
     </div>
+  );
+}
+
+/**
+ * Una lista desplegable con el aspecto de un botón de `SegmentadoBanner` (va en su ranura `extra`): en blanco cuando hay algo elegido, y la primera opción (`placeholder`,
+ * valor vacío) la quita. Es un `<select>` de los del navegador, así que se maneja igual con teclado y en el celular.
+ */
+export function SelectBanner({ etiqueta, valor, onCambio, placeholder, opciones }: {
+  etiqueta: string; valor: string; onCambio: (v: string) => void; placeholder: string; opciones: ReadonlyArray<{ valor: string; etiqueta: string }>;
+}) {
+  const puesto = valor !== '';
+  return (
+    <span className="relative inline-flex items-center">
+      <select
+        aria-label={etiqueta}
+        value={valor}
+        onChange={(e) => onCambio(e.target.value)}
+        className={cn(
+          'h-[30px] cursor-pointer appearance-none rounded-[7px] border-0 py-0 pl-2.5 pr-6 text-xs font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-white/70 sm:pl-3',
+          puesto ? 'bg-white text-[#0F3D4D] shadow-sm' : 'bg-transparent text-white/75 hover:bg-white/10 hover:text-white',
+        )}
+      >
+        <option value="" className="bg-white text-black">{placeholder}</option>
+        {opciones.map((o) => <option key={o.valor} value={o.valor} className="bg-white text-black">{o.etiqueta}</option>)}
+      </select>
+      <ChevronDown aria-hidden className={cn('pointer-events-none absolute right-1.5 h-3.5 w-3.5', puesto ? 'text-[#0F3D4D]' : 'text-white/75')} />
+    </span>
   );
 }
 

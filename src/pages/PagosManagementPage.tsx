@@ -6,16 +6,18 @@ import { FolderKanban, FolderOpen, HandCoins, Handshake, Info, Search, SearchX, 
 import { Skeleton } from '@/components/ui/skeleton';
 import { CLASE_BOTON_SUAVE } from '@/components/payments/estilos';
 import { AgregarProyectoDialog, type OpcionProyecto } from '@/components/pagosManagement/AgregarProyectoDialog';
+import { BuscadorSelect } from '@/components/pagosManagement/BuscadorSelect';
 import { RepartoDialog } from '@/components/pagosManagement/RepartoDialog';
 import { TablaDeals } from '@/components/pagosManagement/TablaDeals';
 import { TablaPersonas } from '@/components/pagosManagement/TablaPersonas';
 import { TablaRepartos } from '@/components/pagosManagement/TablaRepartos';
-import { AvisoBanner, FONDO_BANNER, PestanasBanner, SegmentadoBanner, TileBanner, tinte } from '@/components/pagosManagement/estilo';
+import { AvisoBanner, FONDO_BANNER, PestanasBanner, SegmentadoBanner, SelectBanner, TileBanner, tinte } from '@/components/pagosManagement/estilo';
 import { ETIQUETA_ESTADO, ETIQUETA_ESTADO_DEAL, fmtMontos } from '@/components/pagosManagement/formato';
 import { PERIODOS, type Periodo } from '@/lib/indicadores/reclutamiento';
 import { motivoDelError } from '@/lib/payments/errores';
+import { SIN_CLIENTE, SIN_FECHA, TODOS, aniosDe, clientesDe, conPersona, descripcionDelAlcance, enAlcance, haySinCliente, mensajeSinResultados, personasDe } from '@/lib/pagosManagement/filtros';
 import {
-  MONEDAS, acumuladoPorPersona, enPeriodo, estadoDeDeal, estadoReparto, normalizarNombre, resumenDeDeal, rubrosPorOmision, totalesDeDeals, totalesPorMoneda,
+  MONEDAS, acumuladoPorPersona, estadoDeDeal, estadoReparto, normalizarNombre, resumenDeDeal, rubrosPorOmision, totalesDeDeals, totalesPorMoneda,
   type EstadoDeal, type EstadoReparto, type PagosManagement, type ProyectoDisponible, type ProyectoManagement,
 } from '@/lib/pagosManagement/reparto';
 import { cn } from '@/lib/utils';
@@ -37,6 +39,13 @@ const proyectoNuevo = (p: ProyectoDisponible): ProyectoManagement => ({
 const CLASE_FILTRO = 'h-9 rounded-[10px] border bg-background px-2.5 text-xs font-semibold outline-none focus:ring-2 focus:ring-[#0F3D4D]/40';
 /** Un filtro que ya está puesto se ve teñido de teal, para saber de un vistazo qué está recortando la lista. */
 const CLASE_FILTRO_PUESTO = 'border-[#0F3D4D] bg-[#0F3D4D]/10 text-[#0F3D4D]';
+/**
+ * «Todos» en las listas con búsqueda de cliente y de persona: es una opción más de la lista (con su palomita) y se ve con el mismo color que lo demás, en vez del
+ * gris de «nada elegido». Se traduce a TODOS (vacío) antes de guardarlo.
+ */
+const TODOS_EN_LISTA = '__todos__';
+const aLista = (v: string): string => (v === TODOS ? TODOS_EN_LISTA : v);
+const deLista = (v: string): string => (v === TODOS_EN_LISTA ? TODOS : v);
 
 /** Lo que se ve cuando una lista no tiene nada que mostrar. */
 function Vacio({ icono: Icono, children }: { icono: ElementType<{ className?: string }>; children: ReactNode }) {
@@ -56,6 +65,12 @@ export default function PagosManagementPage() {
   const [cargando, setCargando] = useState(true);
   const [vista, setVista] = useState<Vista>('proyectos');
   const [periodo, setPeriodo] = useState<Periodo>('12m');
+  /** Un año elegido (AAAA o SIN_FECHA): manda sobre el periodo. TODOS = manda el periodo. */
+  const [anio, setAnio] = useState<string>(TODOS);
+  /** El cliente elegido (su llave, SIN_CLIENTE o TODOS): recorta todo lo de la pantalla, igual que el año. */
+  const [cliente, setCliente] = useState<string>(TODOS);
+  /** La persona elegida (su llave o TODOS): solo recorta la lista de proyectos. */
+  const [persona, setPersona] = useState<string>(TODOS);
   const [busqueda, setBusqueda] = useState('');
   const [estado, setEstado] = useState<'todos' | EstadoReparto>('todos');
   const [filtroDeal, setFiltroDeal] = useState<'todos' | 'sin'>('todos');
@@ -86,28 +101,51 @@ export default function PagosManagementPage() {
   const asignados = useMemo<Record<string, number>>(() => Object.fromEntries(resumenes.map((r) => [r.deal.dealId, r.asignado])), [resumenes]);
 
   const hoy = hoyLocal();
-  const enElPeriodo = useMemo(() => enPeriodo(todos, periodo, hoy), [todos, periodo, hoy]);
-  const totales = useMemo(() => totalesPorMoneda(enElPeriodo), [enElPeriodo]);
+  // Lo que cuenta en pantalla: lo del año elegido (o, si no hay, lo del periodo) y del cliente elegido. Las cifras, los conteos y los acumulados salen de aquí.
+  const alcance = useMemo(() => ({ periodo, anio, cliente, hoy }), [periodo, anio, cliente, hoy]);
+  const proyectosEnAlcance = useMemo(() => enAlcance(todos, alcance), [todos, alcance]);
+  const totales = useMemo(() => totalesPorMoneda(proyectosEnAlcance), [proyectosEnAlcance]);
   // Un proyecto que se pasó no le resta a lo que falta en otro: se avisa aparte.
   const avisoExcedido = totales.proyectosExcedidos === 0 ? undefined
     : `${totales.proyectosExcedidos} ${totales.proyectosExcedidos === 1 ? 'proyecto se pasa' : 'proyectos se pasan'} de 100 %${MONEDAS.some((m) => totales.excedido[m] > 0.004) ? `: ${fmtMontos(totales.excedido)} de más` : ''}`;
-  const acumulados = useMemo(() => acumuladoPorPersona(enElPeriodo), [enElPeriodo]);
-  // Los deals del periodo (por su fecha de aprobación).
-  const dealsEnElPeriodo = useMemo(() => enPeriodo(resumenes.map((r) => ({ r, inicio: r.deal.inicio })), periodo, hoy).map((x) => x.r), [resumenes, periodo, hoy]);
-  const totalesDeals = useMemo(() => totalesDeDeals(dealsEnElPeriodo), [dealsEnElPeriodo]);
+  const acumulados = useMemo(() => acumuladoPorPersona(proyectosEnAlcance), [proyectosEnAlcance]);
+  // Los deals del alcance (por su fecha de aprobación y su cliente).
+  const dealsEnAlcance = useMemo(() => enAlcance(resumenes.map((r) => ({ r, inicio: r.deal.inicio, cliente: r.deal.cliente })), alcance).map((x) => x.r), [resumenes, alcance]);
+  const totalesDeals = useMemo(() => totalesDeDeals(dealsEnAlcance), [dealsEnAlcance]);
+
+  // Lo que se puede elegir en los filtros: todos los clientes, años y personas que hay (no solo los del alcance), para cambiar de uno a otro sin quitar antes lo elegido.
+  const fuentes = useMemo(() => [...todos, ...(datos?.deals ?? [])], [todos, datos]);
+  const clientes = useMemo(() => clientesDe(fuentes), [fuentes]);
+  const hayDeSinCliente = useMemo(() => haySinCliente(fuentes), [fuentes]);
+  const anios = useMemo(() => aniosDe(fuentes), [fuentes]);
+  const personasConReparto = useMemo(() => personasDe(datos?.proyectos ?? []), [datos]);
+  const opcionesCliente = useMemo(
+    () => [{ valor: TODOS_EN_LISTA, texto: 'Todos los clientes' }, ...clientes.map((c) => ({ valor: c.clave, texto: c.nombre })), ...(hayDeSinCliente ? [{ valor: SIN_CLIENTE, texto: 'Sin cliente' }] : [])],
+    [clientes, hayDeSinCliente],
+  );
+  const opcionesPersona = useMemo(
+    () => [{ valor: TODOS_EN_LISTA, texto: 'Todas las personas' }, ...personasConReparto.map((p) => ({ valor: p.clave, texto: p.nombre, extra: p.externo ? 'Externa' : undefined }))],
+    [personasConReparto],
+  );
+  const opcionesAnio = useMemo(
+    () => [...anios.anios.map((a) => ({ valor: a, etiqueta: a })), ...(anios.haySinFecha ? [{ valor: SIN_FECHA, etiqueta: 'Sin fecha' }] : [])],
+    [anios],
+  );
+  const nombreCliente = cliente === SIN_CLIENTE ? 'Sin cliente' : clientes.find((c) => c.clave === cliente)?.nombre;
+  const nombrePersona = personasConReparto.find((p) => p.clave === persona)?.nombre;
   const avisoDealsExcedidos = totalesDeals.dealsExcedidos === 0 ? undefined
     : `${totalesDeals.dealsExcedidos} ${totalesDeals.dealsExcedidos === 1 ? 'deal se pasa' : 'deals se pasan'} de lo cotizado${MONEDAS.some((m) => totalesDeals.excedido[m] > 0.004) ? `: ${fmtMontos(totalesDeals.excedido)} de más` : ''}`;
 
   const textoBusqueda = normalizarNombre(busqueda);
   const proyectosVisibles = useMemo(
-    () => enElPeriodo.filter((p) => (estado === 'todos' || estadoReparto(p.personas) === estado) && (filtroDeal === 'todos' || (!p.dealId && !p.eliminado))
+    () => proyectosEnAlcance.filter((p) => (estado === 'todos' || estadoReparto(p.personas) === estado) && (filtroDeal === 'todos' || (!p.dealId && !p.eliminado)) && conPersona(p, persona)
       && (!textoBusqueda || normalizarNombre(`${p.codigo} ${p.cliente ?? ''} ${p.nombre ?? ''} ${p.dealNombre ?? ''}`).includes(textoBusqueda))),
-    [enElPeriodo, estado, filtroDeal, textoBusqueda],
+    [proyectosEnAlcance, estado, filtroDeal, persona, textoBusqueda],
   );
   const dealsVisibles = useMemo(
-    () => dealsEnElPeriodo.filter((r) => (estadoDeal === 'todos' || estadoDeDeal(r) === estadoDeal)
+    () => dealsEnAlcance.filter((r) => (estadoDeal === 'todos' || estadoDeDeal(r) === estadoDeal)
       && (!textoBusqueda || normalizarNombre(`${r.deal.nombre} ${r.deal.cliente ?? ''} ${r.proyectos.map((p) => p.codigo).join(' ')}`).includes(textoBusqueda))),
-    [dealsEnElPeriodo, estadoDeal, textoBusqueda],
+    [dealsEnAlcance, estadoDeal, textoBusqueda],
   );
   const personasVisibles = useMemo(() => acumulados.filter((a) => !textoBusqueda || normalizarNombre(a.nombre).includes(textoBusqueda)), [acumulados, textoBusqueda]);
 
@@ -131,16 +169,15 @@ export default function PagosManagementPage() {
   };
 
   const subtitulo = cargando ? 'Cargando…' : !datos ? 'No se pudo cargar'
-    : vista === 'deals' ? `${dealsEnElPeriodo.length} ${dealsEnElPeriodo.length === 1 ? 'deal' : 'deals'} con management cotizado en este periodo`
-      : `${enElPeriodo.length} ${enElPeriodo.length === 1 ? 'proyecto' : 'proyectos'} en este periodo`;
+    : descripcionDelAlcance({ vista, cantidad: vista === 'deals' ? dealsEnAlcance.length : proyectosEnAlcance.length, anio, cliente, nombreCliente });
 
   const aviso = vista === 'deals' ? avisoDealsExcedidos : avisoExcedido;
 
-  // Lo que se ve en la barra de búsqueda: cuántos hay y, si hay algo puesto, cuántos quedan y cómo quitarlo.
-  const hayFiltros = busqueda.trim() !== '' || (vista === 'proyectos' && (estado !== 'todos' || filtroDeal !== 'todos')) || (vista === 'deals' && estadoDeal !== 'todos');
-  const quitarFiltros = () => { setBusqueda(''); setEstado('todos'); setFiltroDeal('todos'); setEstadoDeal('todos'); };
+  // Lo que se ve en la barra de búsqueda: cuántos hay y, si hay algo puesto, cuántos quedan y cómo quitarlo. El año no cuenta aquí: va junto al periodo, arriba.
+  const hayFiltros = busqueda.trim() !== '' || cliente !== TODOS || (vista === 'proyectos' && (estado !== 'todos' || filtroDeal !== 'todos' || persona !== TODOS)) || (vista === 'deals' && estadoDeal !== 'todos');
+  const quitarFiltros = () => { setBusqueda(''); setEstado('todos'); setFiltroDeal('todos'); setEstadoDeal('todos'); setCliente(TODOS); setPersona(TODOS); };
   const [singular, plural] = vista === 'deals' ? ['deal', 'deals'] : vista === 'personas' ? ['persona', 'personas'] : ['proyecto', 'proyectos'];
-  const enLaVista = vista === 'deals' ? dealsEnElPeriodo.length : vista === 'personas' ? acumulados.length : enElPeriodo.length;
+  const enLaVista = vista === 'deals' ? dealsEnAlcance.length : vista === 'personas' ? acumulados.length : proyectosEnAlcance.length;
   const queQuedan = vista === 'deals' ? dealsVisibles.length : vista === 'personas' ? personasVisibles.length : proyectosVisibles.length;
   const textoCuenta = queQuedan === enLaVista ? `${enLaVista} ${enLaVista === 1 ? singular : plural}` : `Mostrando ${queQuedan} de ${enLaVista}`;
 
@@ -157,7 +194,15 @@ export default function PagosManagementPage() {
                 <p className="mt-0.5 text-sm text-white/70">{subtitulo}</p>
               </div>
             </div>
-            {datos && <SegmentadoBanner<Periodo> etiqueta="Periodo" valor={periodo} onCambio={setPeriodo} opciones={PERIODOS.map((p) => ({ valor: p.valor, etiqueta: p.etiqueta }))} />}
+            {datos && (
+              <SegmentadoBanner<Periodo>
+                etiqueta="Periodo"
+                valor={anio === TODOS ? periodo : null}
+                onCambio={(p) => { setPeriodo(p); setAnio(TODOS); }}
+                opciones={PERIODOS.map((p) => ({ valor: p.valor, etiqueta: p.etiqueta }))}
+                extra={opcionesAnio.length > 0 ? <SelectBanner etiqueta="Año" valor={anio} onCambio={setAnio} placeholder="Otro año" opciones={opcionesAnio} /> : undefined}
+              />
+            )}
           </div>
 
           {cargando && (
@@ -193,8 +238,8 @@ export default function PagosManagementPage() {
               valor={vista}
               onCambio={setVista}
               opciones={[
-                { valor: 'proyectos', etiqueta: 'Proyectos', icono: FolderKanban, cuenta: enElPeriodo.length },
-                { valor: 'deals', etiqueta: 'Deals', icono: Handshake, cuenta: dealsEnElPeriodo.length },
+                { valor: 'proyectos', etiqueta: 'Proyectos', icono: FolderKanban, cuenta: proyectosEnAlcance.length },
+                { valor: 'deals', etiqueta: 'Deals', icono: Handshake, cuenta: dealsEnAlcance.length },
                 { valor: 'personas', etiqueta: 'Personas', icono: Users, cuenta: acumulados.length },
               ]}
             />
@@ -232,6 +277,32 @@ export default function PagosManagementPage() {
                 className={cn('h-9 w-full rounded-[10px] border bg-background pl-8 pr-3 text-xs outline-none focus:ring-2 focus:ring-[#0F3D4D]/40', busqueda.trim() !== '' && CLASE_FILTRO_PUESTO)}
               />
             </div>
+            <BuscadorSelect
+              etiqueta="Cliente"
+              valor={aLista(cliente)}
+              textoElegido={cliente === TODOS ? 'Todos los clientes' : nombreCliente ?? 'Cliente'}
+              placeholder="Todos los clientes"
+              placeholderBusqueda="Buscar cliente"
+              sinResultados="Ningún cliente coincide."
+              grupos={[{ opciones: opcionesCliente }]}
+              onElegir={(v) => setCliente(deLista(v))}
+              anchoLista="w-64"
+              className={cn(CLASE_FILTRO, 'w-48', cliente !== TODOS && CLASE_FILTRO_PUESTO)}
+            />
+            {vista === 'proyectos' && personasConReparto.length > 0 && (
+              <BuscadorSelect
+                etiqueta="Persona"
+                valor={aLista(persona)}
+                textoElegido={persona === TODOS ? 'Todas las personas' : nombrePersona ?? 'Persona'}
+                placeholder="Todas las personas"
+                placeholderBusqueda="Buscar persona"
+                sinResultados="Nadie coincide."
+                grupos={[{ opciones: opcionesPersona }]}
+                onElegir={(v) => setPersona(deLista(v))}
+                anchoLista="w-64"
+                className={cn(CLASE_FILTRO, 'w-48', persona !== TODOS && CLASE_FILTRO_PUESTO)}
+              />
+            )}
             {vista === 'proyectos' && (
               <>
                 <select aria-label="Estado del reparto" value={estado} onChange={(e) => setEstado(e.target.value as 'todos' | EstadoReparto)} className={cn(CLASE_FILTRO, estado !== 'todos' && CLASE_FILTRO_PUESTO)}>
@@ -258,8 +329,8 @@ export default function PagosManagementPage() {
 
           {vista === 'proyectos' && (
             proyectosVisibles.length === 0 ? (
-              <Vacio icono={enElPeriodo.length === 0 ? FolderOpen : SearchX}>
-                {enElPeriodo.length === 0 ? 'No hay proyectos en este periodo. Prueba con «Todo».' : 'Ningún proyecto coincide con lo que buscas.'}
+              <Vacio icono={proyectosEnAlcance.length === 0 ? FolderOpen : SearchX}>
+                {proyectosEnAlcance.length === 0 ? mensajeSinResultados({ vista: 'proyectos', anio, cliente }) : 'Ningún proyecto coincide con lo que buscas.'}
               </Vacio>
             ) : (
               <TablaRepartos proyectos={proyectosVisibles} onAbrir={(p) => abrir(p)} />
@@ -268,8 +339,8 @@ export default function PagosManagementPage() {
 
           {vista === 'deals' && (
             dealsVisibles.length === 0 ? (
-              <Vacio icono={dealsEnElPeriodo.length === 0 ? FolderOpen : SearchX}>
-                {dealsEnElPeriodo.length === 0 ? 'No hay deals con management cotizado en este periodo. Prueba con «Todo».' : 'Ningún deal coincide con lo que buscas.'}
+              <Vacio icono={dealsEnAlcance.length === 0 ? FolderOpen : SearchX}>
+                {dealsEnAlcance.length === 0 ? mensajeSinResultados({ vista: 'deals', anio, cliente }) : 'Ningún deal coincide con lo que buscas.'}
               </Vacio>
             ) : (
               <TablaDeals resumenes={dealsVisibles} onAbrirProyecto={abrirPorId} onAgregar={(dealId) => setAgregando({ dealId })} puedeAgregar={!datos.sinTablas} />
@@ -279,7 +350,7 @@ export default function PagosManagementPage() {
           {vista === 'personas' && (
             personasVisibles.length === 0 ? (
               <Vacio icono={acumulados.length === 0 ? FolderOpen : SearchX}>
-                {acumulados.length === 0 ? 'Todavía no hay nadie con reparto en este periodo.' : 'Ninguna persona coincide con lo que buscas.'}
+                {acumulados.length === 0 ? mensajeSinResultados({ vista: 'personas', anio, cliente }) : 'Ninguna persona coincide con lo que buscas.'}
               </Vacio>
             ) : (
               <TablaPersonas personas={personasVisibles} />
@@ -289,7 +360,7 @@ export default function PagosManagementPage() {
           <div className="mt-4 flex gap-3 rounded-xl border px-4 py-3" style={{ backgroundColor: tinte(INFO, 0.06), borderColor: tinte(INFO, 0.25) }}>
             <Info className="mt-0.5 h-4 w-4 shrink-0" style={{ color: INFO }} />
             <p className="text-xs leading-relaxed text-muted-foreground">
-              El presupuesto de un proyecto empieza con el Management de su deal (costo, sin markup); se le pueden sumar otros rubros de la cotización y todos los montos se pueden cambiar proyecto por proyecto. Cada persona lleva un porcentaje de ese presupuesto y su monto se calcula con el presupuesto de hoy. Un deal puede repartirse entre varios proyectos: a cada uno se le asigna su deal y se escribe cuánto se lleva; en Deals se ve qué porcentaje de lo cotizado ya está repartido. El periodo cuenta por la fecha de inicio del proyecto (en Deals, por la de aprobación del deal).
+              El presupuesto de un proyecto empieza con el Management de su deal (costo, sin markup); se le pueden sumar otros rubros de la cotización y todos los montos se pueden cambiar proyecto por proyecto. Cada persona lleva un porcentaje de ese presupuesto y su monto se calcula con el presupuesto de hoy. Un deal puede repartirse entre varios proyectos: a cada uno se le asigna su deal y se escribe cuánto se lleva; en Deals se ve qué porcentaje de lo cotizado ya está repartido. El periodo cuenta por la fecha de inicio del proyecto (en Deals, por la de aprobación del deal). Si eliges un año, manda sobre el periodo; el año y el cliente cambian las cifras de arriba, los conteos y lo que acumula cada persona, y la persona solo recorta la lista de proyectos.
             </p>
           </div>
         </>
