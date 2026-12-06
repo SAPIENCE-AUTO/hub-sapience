@@ -25,12 +25,23 @@ Por deal: facturado, cobrado, por cobrar (= facturado − cobrado), atrasado, **
 ## Pantallas
 
 - **Pantalla general** (`src/pages/CobranzaPage.tsx`): interruptor **Por factura | Por deal**. *Por factura*: franja «Por cobrar» por tramos, lista ordenada por urgencia, gráfica por mes. *Por deal*: franja de montos sin IVA, tabla con barra de avance, fichas Todos / Falta facturar / Con atraso / Completos. La banda dorada avisa «deals terminados con facturación pendiente» (y los procesos heredados en «Por iniciar»). «Registrar factura» pide primero el deal.
-- **Facturación del deal** (`components/cobranza/FacturasDelDeal.tsx`): precio contra facturado / cobrado / por cobrar / falta facturar, barra y lista de facturas; clic en una factura abre su detalle (`FacturaDetalle.tsx`: pasos con «siguiente paso» de un clic, razón social, montos, OC, folio fiscal, empresa operadora, proyecto, documentos, historial, cancelar). Se usa en la pestaña **Facturación** de `DealDetailSheet`, en la pestaña Cobranza del proyecto (toma su deal) y desde la pantalla general.
+- **Facturación del deal** (`components/cobranza/FacturasDelDeal.tsx`): precio contra facturado / cobrado / por cobrar / falta facturar, barra y lista de facturas; clic en una factura abre su detalle (`FacturaDetalle.tsx`: pasos con «siguiente paso» de un clic, razón social, montos, OC, folio fiscal, empresa operadora, proyecto, documentos, historial, cancelar, mover a otro deal). Se usa en la pestaña **Facturación** de `DealDetailSheet`, en la pestaña Cobranza del proyecto (toma su deal) y desde la pantalla general.
 - **Registrar factura** (`RegistrarFacturaDialog.tsx`): el monto con IVA se calcula con 16 % mientras nadie lo toque.
 
 ## Endpoints (`src/api/`)
 
-`getCobranzaDeals` (deals con precio y proyectos; `dealId` o `projectCode` para uno solo), `getCollectionProcesses` (facturas; filtros `projectCode`, `dealId`, `includeCancelled`), `getCollectionProcessDetail`, `startCollectionProcess` (**registra una factura**), `saveCollectionProcess` (editar, avanzar de fase, cancelar), más los adjuntos y la bitácora de siempre. Lo que comparten (acceso, folios, UUID, proyectos del deal) está en `src/serverUtils/cobranza/facturas.ts`.
+`getCobranzaDeals` (deals con precio y proyectos; `dealId` o `projectCode` para uno solo; `todos` para cualquier deal, sin importar fase ni fecha, que es la lista donde se elige a cuál pasar una factura), `getCollectionProcesses` (facturas; filtros `projectCode`, `dealId`, `includeCancelled`), `getCollectionProcessDetail`, `startCollectionProcess` (**registra una factura**), `saveCollectionProcess` (editar, avanzar de fase, cancelar; no cambia el deal), `moveCollectionProcessToDeal` (**pasa una factura a otro deal**: ver abajo), más los adjuntos y la bitácora de siempre. Lo que comparten (acceso, folios, UUID, proyectos del deal) está en `src/serverUtils/cobranza/facturas.ts`.
+
+## Mover una factura a otro deal
+
+Botón **«Mover a otro deal»** en el encabezado del detalle de la factura, junto al deal (solo Owner o nivel de compra Finanzas). Se elige el deal en una lista con buscador (todos los deals, los ganados primero) y, antes de confirmar, el diálogo dice qué cambia. El servidor (`moveCollectionProcessToDeal`) lo hace en UNA transacción: mueve la factura y deja en su bitácora «Movida de deal» con «De «A» a «B»» y los avisos. Qué cambia y qué se avisa es lógica pura que comparten el diálogo y el servidor: `src/lib/cobranza/moverDeDeal.ts` (`planearMovimiento`, `destinosPosibles`); el diálogo es `components/cobranza/MoverFacturaDialog.tsx`.
+
+- **No cambia nunca:** montos (con y sin IVA), folio, folio fiscal, fechas, fase y estatus, moneda, empresa operadora, OC del cliente, días de crédito, documentos e historial.
+- **Cambia siempre:** el deal y el precio de referencia de la factura (`quoted_amount`: el del deal nuevo; vacío si el deal está en otra moneda que la factura).
+- **Sigue al deal, con aviso:** la etiqueta de proyecto (se queda solo si ese proyecto también es del deal nuevo, vinculado o asignado; si no, se quita) y el cliente (si el deal es de otro cliente, la factura pasa a ser de él) y con él la razón social (si era de otro cliente se quita, junto con los pasos que le tocaban). Si el deal no tiene cliente, la factura conserva el suyo.
+- **Moneda distinta a la del deal:** se deja pasar, con aviso de que no suma en lo facturado de ese deal (como cualquier factura en otra moneda).
+- **Dos personas a la vez:** el servidor solo escribe si la factura sigue en el deal que leyó; si otra persona la pasó un instante antes, avisa «La factura cambió de deal mientras se movía» y no pisa nada.
+- Una factura cancelada también se puede pasar y sigue cancelada. Al mismo deal en el que ya está no se puede.
 
 ## Base de datos y despliegue
 
@@ -38,10 +49,9 @@ Las columnas `subtotal`, `client_po`, `cfdi_uuid`, `billing_entity_id`, `cancell
 
 ## Pruebas
 
-`server/scripts/test-facturas-por-deal.ts` (lógica por deal, registrar/editar/cancelar, lista de deals, fecha de pago, ficha del cliente y el script de columnas), `test-cobranza.ts` (tramos, orden, serie mensual, «Pagada») y `test-clientes.ts` (catálogo + razón social). Todas con PGlite y el `schema.sql` real: `node server/node_modules/.bin/tsx server/scripts/<archivo>.ts`.
+`server/scripts/test-facturas-por-deal.ts` (lógica por deal, registrar/editar/cancelar, lista de deals, fecha de pago, ficha del cliente y el script de columnas), `test-cobranza.ts` (tramos, orden, serie mensual, «Pagada»), `test-clientes.ts` (catálogo + razón social) y `test-mover-factura-de-deal.ts` (qué cambia y qué se avisa al pasar una factura de deal, que lo demás quede intacto, la bitácora, la transacción, el choque entre dos personas, los permisos y la lista «todos»). Todas con PGlite y el `schema.sql` real: `node server/node_modules/.bin/tsx server/scripts/<archivo>.ts`.
 
 ## Pendiente
 
 - Cargar el seguimiento comercial (Excel): una fila del Excel = una factura; «Proyecto» del Excel → deal. Lista de revisión primero; completar los 20 procesos heredados en vez de duplicarlos.
-- Mover una factura a otro deal (hoy: cancelar y registrar de nuevo).
 - Facturar por API (Alegra u otro proveedor) y complemento de pago para PPD.

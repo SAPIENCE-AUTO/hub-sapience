@@ -112,7 +112,7 @@ export default function FacturasDelDeal({ dealId, projectCode, onChanged }: Prop
         <button type="button" onClick={() => setAbierta(null)} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="w-4 h-4" />Facturas de {deal.name ?? 'este deal'}
         </button>
-        <FacturaDetalle processId={abierta} onChanged={cambio} />
+        <FacturaDetalle processId={abierta} onChanged={cambio} onMoved={() => setAbierta(null)} />
       </div>
     );
   }

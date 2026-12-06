@@ -4,13 +4,15 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Building2, Check, ExternalLink, History, Loader2, Save, Ban, RotateCcw } from 'lucide-react';
+import { ArrowRightLeft, Building2, Check, ExternalLink, History, Loader2, Save, Ban, RotateCcw } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { getCollectionProcessDetail, saveCollectionProcess, getTeamMembers, GetTeamMembersOutputType } from 'zite-endpoints-sdk';
 import { useAuth } from 'zite-auth-sdk';
 import CollectionAttachmentsSection, { CollectionAttachment } from './CollectionAttachmentsSection';
+import MoverFacturaDialog from './MoverFacturaDialog';
 import { toast } from 'sonner';
 import { fmtCurrency } from '../../lib/format';
+import type { FacturaPorMover } from '@/lib/cobranza/moverDeDeal';
 import { fasesQueAplican, pasosDelProceso, siguientePaso } from '@/lib/clientes/fases';
 import { REGIMENES_FISCALES, etiquetaSat } from '@/lib/clientes/catalogos';
 import type { Contacto, Entidad } from '@/components/clientes/tipos';
@@ -215,11 +217,13 @@ interface Props {
   processId: string;
   /** Se llama después de cualquier cambio guardado, para que la lista de afuera se refresque. */
   onChanged?: () => void;
+  /** Se llama cuando la factura se pasó a otro deal (después de onChanged): la lista del deal de donde salió ya no la trae. */
+  onMoved?: () => void;
 }
 
 // El detalle de UNA factura (un proceso de cobranza): paso en que va, razón social, montos, datos editables, documentos y bitácora.
 // Lo usan la Facturación del deal, la pestaña Cobranza del proyecto y la pantalla general.
-export default function FacturaDetalle({ processId, onChanged }: Props) {
+export default function FacturaDetalle({ processId, onChanged, onMoved }: Props) {
   const { user } = useAuth();
   const canEdit = user?.role === 'Owner' || user?.purchaseLevel === 'Finanzas';
 
@@ -228,6 +232,7 @@ export default function FacturaDetalle({ processId, onChanged }: Props) {
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [saving, setSaving] = useState(false);
   const [confirmarCancelar, setConfirmarCancelar] = useState(false);
+  const [moviendo, setMoviendo] = useState(false);
 
   // Campos editables locales
   const [phase, setPhase] = useState('');
@@ -369,6 +374,14 @@ export default function FacturaDetalle({ processId, onChanged }: Props) {
     setConfirmarCancelar(false);
   };
 
+  // La factura ya quedó en otro deal (lo hizo el diálogo): se vuelve a leer para que muestre el deal nuevo y se avisa a la lista de afuera.
+  const alMover = async (r: { dealId: string; dealName?: string }) => {
+    setMoviendo(false);
+    toast.success(`Factura pasada a «${r.dealName ?? 'otro deal'}»`);
+    try { await refreshDetail(); } catch { /* el movimiento ya se guardó; si no se puede releer, la lista de afuera se refresca al cerrar */ }
+    onMoved?.();
+  };
+
   if (loading) {
     return (
       <div className="space-y-3">
@@ -385,6 +398,19 @@ export default function FacturaDetalle({ processId, onChanged }: Props) {
     ? detail.dealProjects
     : [...detail.dealProjects, { projectCode: proyecto }];
   const estatus = cancelada ? 'Cancelada' : (detail.effectiveStatus ?? detail.status ?? 'Al día');
+  // Lo que el diálogo de «Mover a otro deal» necesita saber de la factura para decir qué cambia.
+  const catalogo = detail.clientCatalog as CatalogoDelCliente | undefined;
+  const razonSocialActual = catalogo?.entities.find(x => x.id === detail.clientEntityId);
+  const facturaPorMover: FacturaPorMover = {
+    invoiceNumber: detail.invoiceNumber,
+    currency: detail.currency,
+    projectCode: detail.projectCode?.trim(),
+    dealId: detail.dealId,
+    dealName: detail.dealName,
+    clientId: catalogo?.clientId,
+    client: detail.client,
+    razonSocial: razonSocialActual ? { id: razonSocialActual.id, name: razonSocialActual.legalName, clientId: razonSocialActual.clientId } : undefined,
+  };
 
   return (
     <div className="space-y-5">
@@ -394,6 +420,11 @@ export default function FacturaDetalle({ processId, onChanged }: Props) {
           <p className="text-xs text-muted-foreground mb-0.5">{[detail.dealName, detail.projectCode?.trim()].filter(Boolean).join(' · ') || 'Sin deal'}</p>
           <h2 className="text-lg font-bold leading-tight">{detail.invoiceNumber ? `Factura ${detail.invoiceNumber}` : 'Factura sin folio'}</h2>
           <p className="text-sm text-muted-foreground mt-0.5">{detail.client ?? 'Sin cliente'} · {fmtCurrency(detail.collectionAmount, detail.currency)} con IVA</p>
+          {canEdit && (
+            <button type="button" onClick={() => setMoviendo(true)} disabled={saving} className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-primary hover:underline disabled:opacity-50">
+              <ArrowRightLeft className="w-3.5 h-3.5" />Mover a otro deal
+            </button>
+          )}
         </div>
         <span className={`inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold flex-shrink-0 ${cancelada ? 'bg-muted text-muted-foreground' : STATUS_STYLES[estatus] ?? 'bg-muted text-muted-foreground'}`}>
           {estatus}
@@ -585,6 +616,17 @@ export default function FacturaDetalle({ processId, onChanged }: Props) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {canEdit && (
+        <MoverFacturaDialog
+          open={moviendo}
+          onClose={() => setMoviendo(false)}
+          processId={processId}
+          factura={facturaPorMover}
+          titulo={`${detail.invoiceNumber ? `Factura ${detail.invoiceNumber}` : 'Factura sin folio'}: ${fmtCurrency(detail.subtotal ?? detail.collectionAmount, detail.currency)}${detail.subtotal != null ? ' sin IVA' : ''}`}
+          onMoved={alMover}
+        />
+      )}
     </div>
   );
 }

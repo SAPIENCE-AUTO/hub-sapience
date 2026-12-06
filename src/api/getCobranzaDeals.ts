@@ -18,11 +18,13 @@ const DealOut = z.object({
 
 export default createEndpoint({
   authenticated: true,
-  description: `Los deals que se facturan en Cobranza, con precio y proyectos: los ganados desde ${APROBADOS_DESDE} y cualquiera que ya tenga facturas; con \`dealId\` o \`projectCode\` solo ese deal — restringido a Owner o Finanzas`,
+  description: `Los deals que se facturan en Cobranza, con precio y proyectos: los ganados desde ${APROBADOS_DESDE} y cualquiera que ya tenga facturas; con \`dealId\` o \`projectCode\` solo ese deal; con \`todos\` cualquier deal, sin importar fase ni fecha (para pasarle una factura) — restringido a Owner o Finanzas`,
   inputSchema: z.object({
     dealId: z.string().optional(),
     /** El deal del proyecto: el asignado y, si no, el vinculado. */
     projectCode: z.string().optional(),
+    /** Todos los deals (cualquier fase y fecha): para elegir a cuál pasar una factura. Si viene `dealId` o `projectCode`, manda ese. */
+    todos: z.boolean().optional(),
   }),
   outputSchema: z.object({
     deals: z.array(DealOut),
@@ -42,6 +44,8 @@ export default createEndpoint({
     } else if (input.projectCode) {
       params.push(input.projectCode.trim());
       donde = `d.id = (select coalesce(p.deal_asignado_id, p.deal_vinculado_id) from projects p where trim(p.project_code) = $1 limit 1)`;
+    } else if (input.todos) {
+      donde = `true`;
     } else {
       params.push(APROBADOS_DESDE);
       donde = `((d.phase = 'Ganado' and d.approval_date >= $1::date)

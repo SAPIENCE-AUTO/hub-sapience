@@ -493,6 +493,7 @@ export const mergeSupplierRecords = (input?: any): Promise<any> => call('mergeSu
 export const migrateAgeColumns = (input?: any): Promise<any> => call('migrateAgeColumns', input);
 export const migrateCellValuesToUUID = (input?: any): Promise<any> => call('migrateCellValuesToUUID', input);
 export const migrateProjectToUUID = (input?: any): Promise<any> => call('migrateProjectToUUID', input);
+export const moveCollectionProcessToDeal = (input?: any): Promise<any> => call('moveCollectionProcessToDeal', input);
 export const moveEjesIdea = (input?: any): Promise<any> => call('moveEjesIdea', input);
 export const moveSwipeIdea = (input?: any): Promise<any> => call('moveSwipeIdea', input);
 export const normalizeSupplierNames = (input?: any): Promise<any> => call('normalizeSupplierNames', input);
