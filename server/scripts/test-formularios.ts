@@ -29,7 +29,8 @@ import Anthropic from '@anthropic-ai/sdk';
 import { errorDeLaIA, systemPrompt } from '../../src/serverUtils/formularios/claude';
 import { conservarLogica, revisarNombres } from '../../src/serverUtils/formularios/generar';
 import { chequeosListo } from '../../src/lib/formularios/listo';
-import { conInicio, SECCION_INICIO } from '../../src/lib/formularios/inicio';
+import { conInicio, conDatosDeInicio, ID_DIRECCION, ID_INVITO, preguntaQuienInvito, SECCION_INICIO } from '../../src/lib/formularios/inicio';
+import { pideDescartar, preguntasConDescarte, sinDescartesNoPedidos } from '../../src/lib/formularios/descartes';
 import { conEstandar } from '../../src/lib/formularios/estandar';
 import { puedeVerFormularios } from '../../src/lib/formularios/acceso';
 import JSZip from 'jszip';
@@ -882,6 +883,17 @@ caso('lo que se le pide a la IA lleva lo necesario y el formato que se espera', 
   assert.ok(seccion.includes('id aroma_bloque') && seccion.includes('repetirPor') && seccion.includes('ya estaba escrita'));
   assert.ok(promptSeccion({ origen: 'insumos', estudio, estructura: e, plan: e.secciones.find((s) => s.id === 'aroma_formatos')! }).includes('solo aparece en este caso: «marcó Aromatizantes'));
   assert.ok(promptLogica({ estudio, estructura: e, definicion: ALONG2 }).includes('"frentes"'));
+  // Nada deja fuera a nadie por defecto: la estructura y cada sección lo dicen; convertir un Word conserva sus «TERMINAR».
+  assert.match(nuevo, /Nada deja fuera a nadie por defecto/);
+  assert.match(ajuste, /Nada deja fuera a nadie por defecto/);
+  assert.match(promptEstructura({ origen: 'filtro', estudio, base: e }), /Nada deja fuera a nadie por defecto/);
+  assert.doesNotMatch(promptEstructura({ origen: 'word', estudio }), /Nada deja fuera a nadie por defecto/);
+  const sinPedido = { ...plan, preguntas: plan.preguntas.map(({ logica: _l, ...q }) => q) };
+  assert.match(promptSeccion({ origen: 'insumos', estudio, estructura: e, plan: sinPedido }), /ninguna pregunta deja fuera a nadie/);
+  const conPedido = { ...plan, preguntas: plan.preguntas.map((q, i) => (i === 0 ? { ...q, logica: 'No califica si marca «Publicidad».' } : { ...q, logica: undefined })) };
+  const promptPedido = promptSeccion({ origen: 'insumos', estudio, estructura: e, plan: conPedido });
+  assert.ok(promptPedido.includes(`Solo estas preguntas llevan «no califica»`) && promptPedido.includes(plan.preguntas[0].id) && !/ninguna pregunta deja fuera a nadie/.test(promptPedido));
+  assert.doesNotMatch(promptSeccion({ origen: 'word', estudio, estructura: e, plan: sinPedido }), /deja fuera a nadie|llevan «no califica»/);
   assert.match(promptCambio({ definicion: ALONG2, alcance: { pregunta: 'giros' }, pedido: 'Agrega comercio' }), /Devuelve esa pregunta completa/);
   assert.match(promptCambio({ definicion: ALONG2, alcance: { seccion: 'compras' }, pedido: 'El orden' }), /"quitarSecciones"/);
 });
@@ -938,6 +950,74 @@ caso('la skill completa va en el prompt del sistema', () => {
   assert.equal(marcasDelCliente.length, 2);
   assert.ok(marcasDelCliente.every((m) => !sistema.toLowerCase().includes(m.toLowerCase())));
   assert.ok(sistema.length < 250_000);
+  // La regla 0: nada deja fuera a nadie salvo el aviso y la identificación; y la dirección la pide el Hub.
+  assert.match(sistema, /Nada deja fuera a nadie por defecto/);
+  assert.match(sistema, /quién lo invitó, la dirección completa e identificación|quién lo invitó, la dirección completa y la identificación oficial/);
+  assert.doesNotMatch(sistema, /si la marca, termina\. Anota/);
+});
+
+caso('«no califica» solo donde el equipo lo pidió: la lógica de la estructura lo autoriza y lo demás que escribió la IA se quita', () => {
+  // Cómo se dice un pedido de dejar fuera y cómo se dice lo que no lo es.
+  for (const pide of ['No califica si marca «Publicidad».', 'Termina si marca publicidad', '«Publicidad»: no califica: trabaja en publicidad', 'Quien marque «Medios» queda fuera.', 'Deja fuera a quien participó hace menos de 6 meses', 'Si contesta menos de 25 o más de 55, no califica y se corta el filtro: Fuera de edad', 'Excluye a quien no acepte']) {
+    assert.ok(pideDescartar(pide), `debió contar como pedido: ${pide}`);
+  }
+  for (const noPide of [undefined, '', '   ', 'Más de 7 marcados: alerta de sobredeclarante.', 'Solo aparece si compra aromatizantes.', 'Alerta si marca la marca trampa (no se descarta).', 'Sin descartar a nadie: queda como alerta.', 'Las opciones son las que marcó en formatos_uso, más «Ninguno».', 'Una marca que no existe: no corta el filtro, solo alerta.']) {
+    assert.ok(!pideDescartar(noPide), `no debió contar como pedido: ${noPide}`);
+  }
+
+  const opciones = [
+    { id: 'a', label: 'Publicidad', termina: 'Trabaja en publicidad', cortar: true },
+    { id: 'b', label: 'Otro giro' },
+    { id: 'c', label: 'Marca del cliente', termina: 'Marca trampa', excluyeGrupos: ['marca_a'] },
+  ];
+  const seccion: Seccion = {
+    id: 'filtros', titulo: 'Filtros',
+    preguntas: [
+      { id: 'giros', tipo: 'multiple', texto: '¿Trabajas en alguno de estos giros?', opciones },
+      { id: 'edad', tipo: 'numero', texto: '¿Cuántos años tienes?', min: 18, max: 99, terminaFuera: { min: 25, max: 55, motivo: 'Fuera de edad', cortar: true } },
+      {
+        id: 'frecuencia', tipo: 'matriz', texto: '¿Con qué frecuencia?', filas: [{ id: 'f1', label: 'Aerosol' }, { id: 'f2', label: 'Vela' }], opciones: [{ id: 'n', label: 'Nunca' }, { id: 's', label: 'Siempre' }],
+        reglasMatriz: [{ fila: 'f1', columnas: ['n'], termina: 'Nunca usa aerosol' }, { fila: 'f2', columnas: ['n'], termina: 'Nunca usa vela', excluyeGrupos: ['marca_b'] }],
+      },
+      { id: 'otra', tipo: 'texto', texto: '¿Qué marca usas?', terminaSi: { si: { pregunta: 'giros', incluye: ['a'] }, motivo: 'Publicidad y marca' } },
+      { id: 'nuevo_p1', tipo: 'unica', texto: 'Una que la IA agregó por su cuenta', opciones: [{ id: 'x', label: 'Sí', termina: 'No me gusta' }, { id: 'y', label: 'No' }] },
+    ],
+  };
+  // La estructura no pide ningún descarte: se quitan los 7 (dos opciones, un rango, dos reglas de matriz, un «termina si» y una opción de la pregunta que agregó la IA), y lo que no es «no califica» (excluyeGrupos) se queda.
+  const sinPedido = { preguntas: seccion.preguntas.map((p) => ({ id: p.id, tipo: p.tipo, texto: p.texto })) };
+  const r = sinDescartesNoPedidos(seccion, sinPedido);
+  assert.equal(r.quitados, 7);
+  const [giros, edad, frecuencia, otra, nueva] = r.seccion.preguntas;
+  assert.ok(giros.opciones!.every((o) => !('termina' in o) && !('cortar' in o)));
+  assert.deepEqual(giros.opciones!.find((o) => o.id === 'c')!.excluyeGrupos, ['marca_a']);
+  assert.ok(!('terminaFuera' in edad) && edad.min === 18 && edad.max === 99); // el rango que acepta no cambia
+  assert.deepEqual(frecuencia.reglasMatriz, [{ fila: 'f2', columnas: ['n'], excluyeGrupos: ['marca_b'] }]);
+  assert.ok(!('terminaSi' in otra));
+  assert.ok(nueva.opciones!.every((o) => !('termina' in o)));
+  assert.deepEqual(revisarDefinicion({ ...ALONG2, secciones: [r.seccion], frentes: [], alertas: [] }).filter((x) => /termina|cortar/i.test(x)), []);
+  // Idempotente: sin nada que quitar devuelve la misma sección.
+  const otraVez = sinDescartesNoPedidos(r.seccion, sinPedido);
+  assert.equal(otraVez.quitados, 0);
+  assert.equal(otraVez.seccion, r.seccion);
+
+  // Donde la estructura sí lo pide, se queda tal cual; en las demás, se quita.
+  const plan = { preguntas: [{ id: 'giros', tipo: 'multiple' as const, texto: '…', logica: '«Publicidad»: no califica: trabaja en publicidad' }, { id: 'edad', tipo: 'numero' as const, texto: '…', logica: 'Más de 55 años: alerta.' }, ...sinPedido.preguntas.slice(2)] };
+  const parcial = sinDescartesNoPedidos(seccion, plan);
+  assert.equal(parcial.seccion.preguntas[0], seccion.preguntas[0]);
+  assert.ok(!('terminaFuera' in parcial.seccion.preguntas[1]));
+  assert.equal(parcial.quitados, 5);
+  assert.deepEqual(preguntasConDescarte(plan), ['giros']);
+
+  // `descarta` (el bloque que no cuenta en una sección que se repite) no es «no califica»: se queda.
+  const repetida: Seccion = { id: 'bloque', titulo: 'Tu {opcion}', repetirPor: 'formatos', preguntas: [{ id: 'usa', tipo: 'unica', texto: '¿Lo usas?', opciones: [{ id: 'si', label: 'Sí' }, { id: 'no', label: 'No', descarta: 'No lo usa' }] }] };
+  const igual = sinDescartesNoPedidos(repetida, { preguntas: [{ id: 'usa', tipo: 'unica', texto: '…' }] });
+  assert.equal(igual.seccion, repetida);
+  assert.equal(igual.quitados, 0);
+
+  // Lo único que descarta de un filtro nuevo es el aviso y la identificación de «Antes de empezar» (los pone el Hub).
+  const nuevoFiltro = conInicio(definicionVacia());
+  const conDescarte = nuevoFiltro.secciones.flatMap((x) => x.preguntas).filter((p) => (p.opciones ?? []).some((o) => o.termina)).map((p) => p.id);
+  assert.deepEqual(conDescarte, ['hub_aviso', 'hub_id_acepta']);
 });
 
 // ── nombres cortos y columnas del tablero ──
@@ -1113,7 +1193,7 @@ caso('el flujo de una estructura (antes de escribir) sale con las mismas ramas q
   assert.ok(filtros && filtros.tipo === 'paso' && filtros.bloque.termina.length > 0);
 });
 
-caso('todo filtro arranca con «Antes de empezar»: aviso, nombre, celular, correo e identificación', () => {
+caso('todo filtro arranca con «Antes de empezar»: aviso, nombre, celular, correo, quién te invitó, dirección e identificación', () => {
   const d = conInicio(ALONG2);
   assert.equal(d.secciones[0].id, SECCION_INICIO);
   assert.equal(d.secciones.flatMap((x) => x.preguntas).filter((p) => p.id === 'aviso' || p.id === 'nombre').length, 0);
@@ -1129,16 +1209,16 @@ caso('todo filtro arranca con «Antes de empezar»: aviso, nombre, celular, corr
   assert.deepEqual(inicio.preguntas.map((p) => p.clave), ['hub_aviso']);
   assert.equal(evaluar(d, { hub_aviso: 'no_acepto' }).terminado?.motivo, 'No aceptó el aviso de privacidad');
   assert.equal(evaluar(d, { hub_aviso: 'acepto', hub_nombre: 'Persona de Prueba', hub_id_acepta: 'no' }).terminado?.motivo, 'No quiso dar su identificación');
-  // ALONG 2 ya pide su celular: solo se agrega el correo, y el celular del panel sigue siendo el suyo.
-  assert.deepEqual(pantallas(d, { hub_aviso: 'acepto' })[0].preguntas.map((p) => p.clave), ['hub_aviso', 'hub_nombre', 'contacto_correo', 'hub_id_acepta']);
-  assert.deepEqual(pantallas(d, { hub_aviso: 'acepto', hub_id_acepta: 'si' })[0].preguntas.map((p) => p.clave), ['hub_aviso', 'hub_nombre', 'contacto_correo', 'hub_id_acepta', 'hub_id_foto']);
+  // ALONG 2 ya pide su celular: se agregan el correo, quién te invitó y la dirección, y el celular del panel sigue siendo el suyo.
+  assert.deepEqual(pantallas(d, { hub_aviso: 'acepto' })[0].preguntas.map((p) => p.clave), ['hub_aviso', 'hub_nombre', 'contacto_correo', 'contacto_invito', 'contacto_direccion', 'hub_id_acepta']);
+  assert.deepEqual(pantallas(d, { hub_aviso: 'acepto', hub_id_acepta: 'si' })[0].preguntas.map((p) => p.clave), ['hub_aviso', 'hub_nombre', 'contacto_correo', 'contacto_invito', 'contacto_direccion', 'hub_id_acepta', 'hub_id_foto']);
   assert.equal(d.claves?.telefono, ALONG2.claves?.telefono);
-  // Un filtro que no los pide: los dos, y el celular es el del panel.
+  // Un filtro que no los pide: los cuatro, y el celular es el del panel.
   const vacio = conInicio(definicionVacia());
-  assert.deepEqual(vacio.secciones[0].preguntas.map((p) => p.id), ['hub_aviso', 'hub_nombre', 'contacto_celular', 'contacto_correo', 'hub_id_acepta', 'hub_id_foto']);
+  assert.deepEqual(vacio.secciones[0].preguntas.map((p) => p.id), ['hub_aviso', 'hub_nombre', 'contacto_celular', 'contacto_correo', 'contacto_invito', 'contacto_direccion', 'hub_id_acepta', 'hub_id_foto']);
   assert.equal(vacio.claves?.telefono, 'contacto_celular');
   // El analista los puede quitar (no son fijos ni cortan), y el filtro sigue sin problemas.
-  assert.ok(!esFija(vacio, 'contacto_celular') && !esFija(vacio, 'contacto_correo'));
+  assert.ok(!esFija(vacio, 'contacto_celular') && !esFija(vacio, 'contacto_correo') && !esFija(vacio, ID_INVITO) && !esFija(vacio, ID_DIRECCION));
   const sinCelular = quitarPregunta(vacio, 'contacto_celular');
   assert.equal(sinCelular.claves?.telefono, undefined);
   assert.equal(sinCelular.claves?.nombre, 'hub_nombre');
@@ -1476,6 +1556,109 @@ caso('la identificación se compara con lo declarado: nombre, edad y lugar; lo q
   assert.deepEqual(compararIdentificacion({ ...leido, ciudad: null, estado: null }, { nombre: 'Persona Ejemplo', estado: 'Jalisco' }, 'MX', hoy).alertas, []);
   const d = conInicio(ALONG2);
   assert.deepEqual(declaradoDe(d, { hub_nombre: 'Persona Ejemplo', edad: 35 }), { nombre: 'Persona Ejemplo', edad: 35, ciudad: undefined, estado: undefined });
+});
+
+caso('«Quién te invitó» va en todo filtro: texto corto, columna «NR», solo después del aviso, sin cortar ni calificar, y se puede quitar', () => {
+  const vacio = conInicio(definicionVacia());
+  const q = vacio.secciones[0].preguntas.find((p) => p.id === ID_INVITO)!;
+  assert.equal(q.tipo, 'texto');
+  assert.equal(q.nombre, 'NR');
+  assert.equal(q.texto, 'Escribe el nombre de la persona que te invitó a llenar este filtro');
+  assert.ok(!q.opcional, 'es obligatoria, como las que ya puso Sergio a mano');
+  assert.deepEqual(q.mostrarSi, { pregunta: 'hub_aviso', incluye: ['acepto'] });
+  // No aparece antes de aceptar el aviso, ni corta, ni cambia quién califica (solo se registra).
+  assert.deepEqual(pantallas(vacio, {})[0].preguntas.map((p) => p.clave), ['hub_aviso']);
+  assert.ok(pantallas(vacio, { hub_aviso: 'acepto' })[0].preguntas.some((p) => p.clave === ID_INVITO));
+  const sin = evaluar(vacio, { hub_aviso: 'acepto', hub_nombre: 'Persona de Prueba' });
+  const con = evaluar(vacio, { hub_aviso: 'acepto', hub_nombre: 'Persona de Prueba', [ID_INVITO]: 'Reclutadora de Prueba' });
+  assert.equal(sin.terminado?.motivo, con.terminado?.motivo);
+  assert.deepEqual(con.noCalifica, sin.noCalifica);
+  // El analista la puede quitar y el filtro sigue sin problemas.
+  const quitada = quitarPregunta(vacio, ID_INVITO);
+  assert.ok(!quitada.secciones[0].preguntas.some((p) => p.id === ID_INVITO));
+  assert.deepEqual(revisarDefinicion(quitada), []);
+  assert.deepEqual(revisarDefinicion(vacio), []);
+  // Cada vía de creación la trae: una plantilla, un filtro de otro tipo y la copia de uno viejo.
+  for (const base of [ALONG2, PRUEBA_TIPOS]) assert.ok(conInicio(base).secciones[0].preguntas.some((p) => p.id === ID_INVITO));
+});
+
+caso('«Quién te invitó» no se repite si el filtro ya lo pregunta, con sus palabras o con el nombre de columna de siempre', () => {
+  const pregunta = (id: string, texto: string, nombre?: string) => ({ id, tipo: 'texto' as const, texto, ...(nombre ? { nombre } : {}) });
+  const conPregunta = (p: ReturnType<typeof pregunta>) => ({ ...ALONG2, secciones: ALONG2.secciones.map((x, i) => (i === 0 ? { ...x, preguntas: [...x.preguntas, p] } : x)) });
+  const ya = [
+    pregunta('p_a', 'Escribe el nombre de la persona que te invitó a llenar este formulario', 'NR'),
+    pregunta('p_b', '¿Quién te invitó a llenar este cuestionario?'),
+    pregunta('p_c', 'Nombre del reclutador'),
+    pregunta('p_d', '¿Quién te refirió al estudio?'),
+    pregunta('p_e', 'Dinos quién te mandó esto', 'Reclutador'),
+    pregunta('p_f', 'Persona que te mandó el enlace'),
+  ];
+  for (const p of ya) {
+    const d = conInicio(conPregunta(p));
+    assert.ok(preguntaQuienInvito(p), `debió reconocer «${p.texto}»`);
+    assert.equal(d.secciones.flatMap((x) => x.preguntas).filter(preguntaQuienInvito).length, 1, `quedó repetida con «${p.texto}»`);
+    assert.ok(!d.secciones[0].preguntas.some((x) => x.id === ID_INVITO));
+  }
+  // Otras preguntas con «invitar» o «recomendar» no son esta: sí se agrega la de siempre.
+  for (const texto of ['¿Te han invitado antes a algún estudio?', '¿Quién te recomendó tu aerosol?', 'Te invitamos a revisar las instrucciones', '¿Con quién vives?']) {
+    assert.ok(!preguntaQuienInvito(pregunta('x', texto)), `no debió reconocer «${texto}»`);
+    assert.ok(conInicio(conPregunta(pregunta('x', texto))).secciones[0].preguntas.some((x) => x.id === ID_INVITO), texto);
+  }
+  // Una de contenido (indicaciones) que lo mencione tampoco cuenta.
+  assert.ok(!preguntaQuienInvito({ id: 'c', tipo: 'contenido', texto: 'Escribe el nombre de la persona que te invitó' }));
+});
+
+caso('una copia de un filtro viejo (con «Antes de empezar» pero sin «quién te invitó» ni dirección) las recibe antes de la identificación; lo que ya tiene queda igual', () => {
+  const viejo = conInicio(definicionVacia());
+  const sinLasDos = quitarPregunta(quitarPregunta(viejo, ID_INVITO), ID_DIRECCION);
+  const copia = conDatosDeInicio(sinLasDos);
+  assert.deepEqual(copia.secciones[0].preguntas.map((p) => p.id), ['hub_aviso', 'hub_nombre', 'contacto_celular', 'contacto_correo', 'contacto_invito', 'contacto_direccion', 'hub_id_acepta', 'hub_id_foto']);
+  assert.equal(conDatosDeInicio(copia), copia, 'no se ponen dos veces');
+  assert.equal(conDatosDeInicio(viejo), viejo);
+  assert.deepEqual(revisarDefinicion(copia), []);
+  // Si solo le falta una, se agrega solo esa y queda antes de la identificación.
+  const sinDireccion = quitarPregunta(viejo, ID_DIRECCION);
+  assert.deepEqual(conDatosDeInicio(sinDireccion).secciones[0].preguntas.map((p) => p.id).slice(-4), ['contacto_invito', 'contacto_direccion', 'hub_id_acepta', 'hub_id_foto']);
+  const sinInvito = quitarPregunta(viejo, ID_INVITO);
+  assert.deepEqual(conDatosDeInicio(sinInvito).secciones[0].preguntas.map((p) => p.id).slice(-4), ['contacto_direccion', 'contacto_invito', 'hub_id_acepta', 'hub_id_foto']);
+  // Sin «Antes de empezar» no hace nada (ese caso lo resuelve conInicio al crear).
+  const sinInicio = definicionVacia();
+  assert.equal(conDatosDeInicio(sinInicio), sinInicio);
+  // El filtro de Sergio que la tiene en «Sobre ti» no recibe otra.
+  const conLaSuya = { ...sinLasDos, secciones: [...sinLasDos.secciones, { id: 'sobre_ti', titulo: 'Sobre ti', preguntas: [{ id: 'p_4mhmzm', tipo: 'texto' as const, nombre: 'Reclutador', texto: '¿Quién te invitó a llenar este cuestionario?' }] }] };
+  const soloDireccion = conDatosDeInicio(conLaSuya);
+  assert.deepEqual(soloDireccion.secciones[0].preguntas.map((p) => p.id), ['hub_aviso', 'hub_nombre', 'contacto_celular', 'contacto_correo', 'contacto_direccion', 'hub_id_acepta', 'hub_id_foto']);
+  assert.equal(conDatosDeInicio(soloDireccion), soloDireccion);
+});
+
+caso('la dirección va en todo filtro: tipo dirección, columna «Dirección», solo después del aviso, sin cortar ni calificar, y se puede quitar', () => {
+  const vacio = conInicio(definicionVacia());
+  const q = vacio.secciones[0].preguntas.find((p) => p.id === ID_DIRECCION)!;
+  assert.equal(q.tipo, 'direccion');
+  assert.equal(q.nombre, 'Dirección');
+  assert.equal(q.texto, 'Por favor escribe tu dirección completa');
+  assert.ok(!q.opcional, 'es obligatoria, como el celular y el correo');
+  assert.deepEqual(q.mostrarSi, { pregunta: 'hub_aviso', incluye: ['acepto'] });
+  // No aparece antes de aceptar el aviso; no corta ni cambia quién califica (solo se registra).
+  assert.deepEqual(pantallas(vacio, {})[0].preguntas.map((p) => p.clave), ['hub_aviso']);
+  assert.ok(pantallas(vacio, { hub_aviso: 'acepto' })[0].preguntas.some((p) => p.clave === ID_DIRECCION));
+  const sin = evaluar(vacio, { hub_aviso: 'acepto', hub_nombre: 'Persona de Prueba' });
+  const con = evaluar(vacio, { hub_aviso: 'acepto', hub_nombre: 'Persona de Prueba', [ID_DIRECCION]: { calle: 'Av. Ejemplo', numero: '100', colonia: 'Centro', ciudad: 'Ciudad de Ejemplo', estado: 'Ciudad de México', cp: '06000' } });
+  assert.equal(sin.terminado?.motivo, con.terminado?.motivo);
+  assert.deepEqual(con.noCalifica, sin.noCalifica);
+  // En el tablero es una sola columna «Dirección» (no «Dirección · Dirección»); las partes, solo en el Excel.
+  const cols = columnas(vacio, [], { completas: true }).filter((c) => c.clave.startsWith(ID_DIRECCION));
+  assert.deepEqual(cols.filter((c) => !c.soloExcel).map((c) => c.titulo), ['Dirección']);
+  assert.equal(cols.filter((c) => c.soloExcel).length, 6);
+  // El analista la puede quitar y el filtro sigue sin problemas.
+  const quitada = quitarPregunta(vacio, ID_DIRECCION);
+  assert.ok(!quitada.secciones[0].preguntas.some((p) => p.id === ID_DIRECCION));
+  assert.deepEqual(revisarDefinicion(quitada), []);
+  assert.deepEqual(revisarDefinicion(vacio), []);
+  // Si el filtro ya pregunta una dirección (como «Prueba de tipos», con su domicilio), no se agrega otra.
+  assert.ok(!conInicio(PRUEBA_TIPOS).secciones[0].preguntas.some((p) => p.id === ID_DIRECCION));
+  assert.equal(conInicio(PRUEBA_TIPOS).secciones.flatMap((x) => x.preguntas).filter((p) => p.tipo === 'direccion').length, 1);
+  for (const base of [ALONG2, definicionVacia()]) assert.ok(conInicio(base).secciones[0].preguntas.some((p) => p.id === ID_DIRECCION));
 });
 
 caso('todo filtro lleva las preguntas de siempre: hijos en «Sobre ti»; ingresos, autos y último viaje después del NSE', () => {

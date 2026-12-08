@@ -9,9 +9,9 @@ Salen de las versiones del screener de ALONG 2 (ejemplo 1) y de cómo trabaja el
 
 ## Orden: un embudo
 
-0. **Nadie se corta por defecto.** Lo que antes «terminaba» el filtro ahora es «no califica»: se registra el motivo y la persona contesta todo, para no enseñarle dónde se corta. Usa `cortar` solo si el pedido lo dice.
+0. **Nada deja fuera a nadie por defecto.** El Hub solo descarta en dos lugares, y los pone él en «Antes de empezar»: quien no acepta el aviso de privacidad y quien no quiere dar su identificación. En todas las demás preguntas (edad, giros, estudios recientes, marcas, condiciones, lo que sea) **no escribas «no califica»**: ni `termina` en una opción, ni `terminaSi`, ni `terminaFuera`, ni `termina` en una regla de matriz, ni `cortar`. Quien arma el filtro lo pide con palabras («deja fuera a quien trabaje en publicidad», en el pedido, en las notas del equipo o comentando una pregunta) o lo marca a mano en el editor. Solo entonces lo escribes, como `termina` (no corta el filtro: la persona contesta todo y el motivo se registra) y con `cortar` únicamente si pidieron cortar. Lo que la propuesta, el kick-off o los criterios del estudio dicen que «no puede ser» no es un pedido: se pregunta igual, sin descartar, y se dice **una sola vez** en `supuestos` qué criterios de este tipo traen los insumos, para que la persona decida cuáles quiere dejar fuera. Quién entra a cada perfil (edad, formato, marca) sigue en la condición de los perfiles: eso no es descartar.
 1. **«Antes de empezar» lo pone el Hub** en todos los filtros: el aviso de privacidad (con «No acepto» que termina), el nombre y la foto de una identificación oficial (quien no quiere darla termina). No los escribas ni los repitas: la estructura empieza en lo que sigue.
-2. **Datos de contacto y perfil básico**: género, edad, código postal o ciudad, cómo es su hogar. El nombre, el celular y el correo ya los pide el Hub en «Antes de empezar»: no los vuelvas a preguntar. Van al inicio para poder recuperar a quien abandona y para cortar pronto por edad o zona. **Si tiene hijos** (cuántos, género y edad de cada uno, escuela pública o privada) lo agrega el Hub al final de esta sección: no lo escribas, salvo que el estudio necesite más detalle para filtrar (edad exacta de cada hijo para un perfil de mamás, por ejemplo); entonces escribe el tuyo y el Hub no agrega el suyo.
+2. **Datos de contacto y perfil básico**: género, edad, ciudad o zona (si un perfil la necesita), cómo es su hogar. El nombre, el celular, el correo, quién lo invitó (el nombre de la persona que le mandó el enlace) y la dirección completa ya los pide el Hub en «Antes de empezar»: no los vuelvas a preguntar. Como la lógica no puede leer la dirección escrita, si un perfil depende de la zona, pregunta ciudad, alcaldía o municipio con opciones; si no, no preguntes el código postal. Van al inicio para poder recuperar a quien abandona y para ver pronto quién cumple la edad o la zona. **Si tiene hijos** (cuántos, género y edad de cada uno, escuela pública o privada) lo agrega el Hub al final de esta sección: no lo escribas, salvo que el estudio necesite más detalle para filtrar (edad exacta de cada hijo para un perfil de mamás, por ejemplo); entonces escribe el tuyo y el Hub no agrega el suyo.
 3. **Filtros de seguridad**: giros y estudios recientes.
 4. **De lo general a lo particular:** primero las categorías que compra o usa, después los formatos o tipos dentro de la categoría que importa, y **solo dentro de cada uno** el detalle (marcas, aroma o variante, lugar de compra, antigüedad, última compra, foto).
 5. **Marcas que no compraría** (rechazo) después de los bloques, para no sugerir marcas antes.
@@ -33,7 +33,7 @@ Salen de las versiones del screener de ALONG 2 (ejemplo 1) y de cómo trabaja el
 
 ## Controles contra quien inventa
 
-- **Una marca que no existe** en la lista de marcas que compra: si la marca, termina. Anota en la nota que hay que confirmar que no exista en el país.
+- **Una marca que no existe** en la lista de marcas que compra: quien la marca va con una **alerta** (en la lógica final, «Marcó una marca que no existe: posible respuesta inventada»), no se descarta. Anota en la nota que hay que confirmar que no exista en el país.
 - **Fotos** del producto donde se vean la marca y el aroma o la variante, o del lugar donde guarda los productos.
 - **Preguntas que se cruzan**: lo que dice en una abierta tiene que coincidir con la foto; la última compra tiene que ser coherente con «lo compró en los últimos 3 meses».
 - **Sobredeclarantes**: quien marca casi todo (más de 7 formatos, por ejemplo) se marca con una **alerta** para revisarlo a mano, no se descarta.
@@ -41,11 +41,11 @@ Salen de las versiones del screener de ALONG 2 (ejemplo 1) y de cómo trabaja el
 
 ## Filtros de seguridad estándar
 
-Van en todos los filtros, salvo que los insumos digan otra cosa:
+Van en todos los filtros como preguntas, salvo que los insumos digan otra cosa. **Preguntan, no descartan** (regla 0): quien arma el filtro decide qué respuesta deja fuera.
 
-- **Giros**: quien trabaja (o su familia o amigos cercanos) en publicidad o marketing, investigación de mercados, medios, o en la fabricación o venta de la categoría del estudio, termina. Otros giros van de disimulo.
-- **Estudios recientes**: quien participó en un estudio de la misma categoría en los últimos 6 meses termina; otros temas no.
-- **Aceptación de las condiciones** del estudio (visita, grabación, cámara, verificación): tiene que aceptarlas todas.
+- **Giros**: si trabaja (o su familia o amigos cercanos) en publicidad o marketing, investigación de mercados, medios, o en la fabricación o venta de la categoría del estudio. Otros giros van de disimulo.
+- **Estudios recientes**: si participó en un estudio de la misma categoría en los últimos 6 meses; otros temas no.
+- **Aceptación de las condiciones** del estudio (visita, grabación, cámara, verificación), con su respuesta de aceptar o no.
 
 ## Perfiles y cuotas
 

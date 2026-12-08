@@ -7,6 +7,7 @@ import {
 } from '../../lib/formularios/generador';
 import { aplicarParche, asentarIds, avisosDeLogica, cambiosEnPalabras, columnasQueCambian, conocidosDe, protegerNse, type Conocidos, type Parche } from '../../lib/formularios/ia';
 import { reglaNse } from '../../lib/formularios/nse';
+import { sinDescartesNoPedidos } from '../../lib/formularios/descartes';
 import { revisarConLugar } from '../../lib/formularios/revisar';
 import { sinNombreCorto } from '../../lib/formularios/tabla';
 import { ID_CELULAR, ID_NOMBRE, SECCION_INICIO } from '../../lib/formularios/inicio';
@@ -296,7 +297,10 @@ export async function escribirSeccion(o: { filtro: Filtro; email: string; stream
       usuario: await contenido(o.filtro, g, texto), esquema: RespuestaSeccionZ, modelo: MODELOS.preguntas, esfuerzo: 'medium', onGasto, aceptarConProblemas: true,
       revisar: (x) => revisarSeccion(sinVacios(x.seccion) as Seccion, plan, anterior, contexto, e).problemas,
     })));
-  const escrita = sinVacios(r.seccion) as Seccion;
+  // Nada deja fuera a nadie salvo que el equipo lo haya pedido (la estructura lo dice en la lógica de esa pregunta):
+  // lo que la IA agregó por su cuenta se quita. Al convertir un screener que ya existe, sus «TERMINAR» son el pedido.
+  const escritaPorIA = sinVacios(r.seccion) as Seccion;
+  const escrita = g.origen === 'word' ? escritaPorIA : sinDescartesNoPedidos(escritaPorIA, plan).seccion;
   const sinTraer = await copiarImagenesExternas(escrita.preguntas);
   const supuestos = [...r.supuestos, ...sinTraer];
   const { asentada, problemas } = revisarSeccion(escrita, plan, anterior, contexto, e);

@@ -14,7 +14,7 @@ Así guarda el Hub un filtro. `assets/ejemplos/hogar.json` es un filtro completo
 }
 ```
 
-`version`, `pais` y la regla de NSE (`nse`) los pone el Hub, igual que la sección `hub_inicio` («Antes de empezar»: aviso de privacidad, nombre, celular, correo e identificación), que va primero en todo filtro y no se toca. También pone las preguntas de siempre: si tiene hijos (ids `familia_hijos…`, al final de la primera sección) y, después del NSE, ingresos, autos y último viaje (`hogar_ingresos`, `hogar_autos`, `hogar_viaje`); si el filtro ya las trae, se quedan donde están y se pueden usar en la lógica. `claves` dice qué pregunta tiene el nombre (`hub_nombre`), el celular (`contacto_celular`), la edad y el género, para mostrarlos en el panel.
+`version`, `pais` y la regla de NSE (`nse`) los pone el Hub, igual que la sección `hub_inicio` («Antes de empezar»: aviso de privacidad, nombre, celular, correo, quién lo invitó, dirección completa e identificación), que va primero en todo filtro y no se toca. También pone las preguntas de siempre: si tiene hijos (ids `familia_hijos…`, al final de la primera sección) y, después del NSE, ingresos, autos y último viaje (`hogar_ingresos`, `hogar_autos`, `hogar_viaje`); si el filtro ya las trae, se quedan donde están y se pueden usar en la lógica. `claves` dice qué pregunta tiene el nombre (`hub_nombre`), el celular (`contacto_celular`), la edad y el género, para mostrarlos en el panel.
 
 ## Secciones
 
@@ -66,6 +66,7 @@ Más campos:
 
 - `aleatorio: true`: las opciones en orden aleatorio (las `fija: true` se quedan en su lugar).
 - `opcionesDe: "idPregunta"`: las opciones son las que marcó en esa pregunta (anterior); `opcionesExtra` agrega opciones al final («Ninguno en los últimos 3 meses»). Dentro de una repetición, toma lo marcado en la misma repetición. No lleva `opciones`.
+- **Los «no califica» (`terminaFuera`, `terminaSi`, `termina` de una opción o de una regla de matriz) solo se escriben si el equipo pidió dejar fuera esa respuesta** (en el pedido, en las notas o en un comentario). Por defecto el único descarte es el aviso y la identificación de «Antes de empezar», que pone el Hub (`reglas.md`, regla 0). El formato, para cuando sí lo piden:
 - `terminaFuera: { "min": 25, "max": 65, "motivo": "…" }`: en número o escala, fuera de ese rango no califica.
 - `terminaSi: { "si": Condicion, "motivo": "…" }`: no califica si se cumple, una vez contestada la pregunta (puede usar la misma pregunta).
 - **«No califica» no corta el filtro**: la persona contesta todo, el motivo se registra y al final ve el mismo mensaje que todos (así nadie aprende dónde se corta y vuelve a llenarlo falseando). Solo si el pedido lo dice explícitamente, agrega `"cortar": true` (en la opción, en `terminaFuera`, en `terminaSi` o en la regla de la matriz) para que el filtro termine ahí.
@@ -76,7 +77,7 @@ Más campos:
 ```
 { "id": "…", "label": "Lo que lee el participante",
   "corto": "nombre corto para {opcion}",   // opcional
-  "termina": "motivo interno",             // si la marca, no califica (contesta todo; se registra)
+  "termina": "motivo interno",             // solo si pidieron dejarla fuera: si la marca, no califica (contesta todo; se registra)
   "descarta": "motivo interno",            // solo en secciones que se repiten: no cuenta ese bloque, el filtro sigue
   "excluyeGrupos": ["grupo"],              // queda fuera de los perfiles de ese grupo (rechazo a la marca)
   "otra": true,                            // pide escribir cuál («Otra, ¿cuál?»)

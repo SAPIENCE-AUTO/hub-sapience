@@ -3,14 +3,14 @@ import { alternarMarca, COLOR_RESALTADO, sinFormato, type Marca } from '@/lib/fo
 import { TextoConFormato } from '../TextoConFormato';
 
 /** «{opcion}» se ve como una marca: ahí va el nombre de cada opción cuando la sección se repite. */
-export function ConMarcador({ texto }: { texto: string }) {
+export function ConMarcador({ texto, enOscuro = false }: { texto: string; /** Sobre el encabezado oscuro de una sección: el chip va claro. */ enOscuro?: boolean }) {
   const partes = texto.split('{opcion}');
   return (
     <>
       {partes.map((p, i) => (
         <span key={i}>
           {p}
-          {i < partes.length - 1 && <span title="Aquí va el nombre de cada opción: la sección se repite por cada una" className="mx-0.5 rounded bg-[#0F3D4D]/10 px-1 py-px text-[0.85em] font-medium text-[#0F3D4D]">opción</span>}
+          {i < partes.length - 1 && <span title="Aquí va el nombre de cada opción: la sección se repite por cada una" className={`mx-0.5 rounded px-1 py-px text-[0.85em] font-medium ${enOscuro ? 'bg-white/20 text-white' : 'bg-[#0F3D4D]/10 text-[#0F3D4D]'}`}>opción</span>}
         </span>
       ))}
     </>
@@ -26,7 +26,7 @@ export function ConMarcador({ texto }: { texto: string }) {
  * negritas (⌘B) y color de resaltar (lib/formularios/formato.ts); en el cuadro
  * se ven las marcas y afuera ya con su formato.
  */
-export function TextoEditable({ valor, onGuardar, etiqueta, placeholder, className = '', linea = false, obligatorio = false, abrir = false, onCerrar, formato = false, enNegrita = false }: {
+export function TextoEditable({ valor, onGuardar, etiqueta, placeholder, className = '', linea = false, obligatorio = false, abrir = false, onCerrar, formato = false, enNegrita = false, enOscuro = false }: {
   valor: string;
   onGuardar: (v: string) => void;
   etiqueta: string;
@@ -40,6 +40,8 @@ export function TextoEditable({ valor, onGuardar, etiqueta, placeholder, classNa
   formato?: boolean;
   /** El texto ya va en negritas (la pregunta): lo marcado en negritas se subraya. */
   enNegrita?: boolean;
+  /** El texto va en blanco sobre un fondo oscuro (el encabezado de una sección): el resaltado al pasar el mouse va claro y el cuadro de edición, con letra oscura. */
+  enOscuro?: boolean;
 }) {
   const [editando, setEditando] = useState(abrir);
   const [borrador, setBorrador] = useState(valor);
@@ -94,7 +96,7 @@ export function TextoEditable({ valor, onGuardar, etiqueta, placeholder, classNa
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || linea)) { e.preventDefault(); guardar(); }
           if (formato && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); marcar('negrita'); }
         }}
-        className={`block w-full resize-none rounded-md border border-[#0F3D4D]/40 bg-white px-1.5 py-0.5 outline-none ring-2 ring-[#0F3D4D]/15 ${className}`}
+        className={`block w-full resize-none rounded-md border border-[#0F3D4D]/40 bg-white px-1.5 py-0.5 outline-none ring-2 ring-[#0F3D4D]/15 ${enOscuro ? 'text-[#1F1F23]' : ''} ${className}`}
       />
     );
     if (!formato) return cuadro;
@@ -120,9 +122,9 @@ export function TextoEditable({ valor, onGuardar, etiqueta, placeholder, classNa
       title="Clic para corregir"
       onClick={(e) => { e.stopPropagation(); empezar(); }}
       onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); empezar(); } }}
-      className={`cursor-text rounded-sm decoration-[#0F3D4D]/30 underline-offset-4 hover:bg-[#0F3D4D]/[0.04] hover:underline hover:decoration-dotted ${valor ? '' : 'italic text-muted-foreground'} ${className}`}
+      className={`cursor-text rounded-sm underline-offset-4 hover:underline hover:decoration-dotted ${enOscuro ? 'decoration-white/60 hover:bg-white/10' : 'decoration-[#0F3D4D]/30 hover:bg-[#0F3D4D]/[0.04]'} ${valor ? '' : `italic ${enOscuro ? 'text-white/70' : 'text-muted-foreground'}`} ${className}`}
     >
-      {!valor ? placeholder : formato ? <TextoConFormato texto={valor} enNegrita={enNegrita} pieza={(t) => <ConMarcador texto={t} />} /> : <ConMarcador texto={valor} />}
+      {!valor ? placeholder : formato ? <TextoConFormato texto={valor} enNegrita={enNegrita} pieza={(t) => <ConMarcador texto={t} enOscuro={enOscuro} />} /> : <ConMarcador texto={valor} enOscuro={enOscuro} />}
     </span>
   );
 }

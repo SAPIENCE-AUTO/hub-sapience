@@ -113,8 +113,10 @@ export function Pill({ color, children }: { color: string; children: ReactNode }
 export const COLOR_FRENTE = EXITO;
 
 /** Botón de icono chico para las herramientas de una pregunta u opción. */
-export function BotonIcono({ titulo, onClick, disabled, children, peligro }: {
+export function BotonIcono({ titulo, onClick, disabled, children, peligro, enOscuro }: {
   titulo: string; onClick: () => void; disabled?: boolean; children: ReactNode; peligro?: boolean;
+  /** Sobre el encabezado oscuro de una tarjeta del documento. */
+  enOscuro?: boolean;
 }) {
   return (
     <button
@@ -123,7 +125,10 @@ export function BotonIcono({ titulo, onClick, disabled, children, peligro }: {
       aria-label={titulo}
       disabled={disabled}
       onClick={(e) => { e.stopPropagation(); onClick(); }}
-      className={`flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-30 ${peligro ? 'hover:text-[#D32222]' : 'hover:text-[#0F3D4D]'}`}
+      className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-30 ${
+        enOscuro ? 'text-white/80 hover:bg-white/15 hover:text-white'
+          : `text-muted-foreground hover:bg-muted ${peligro ? 'hover:text-[#D32222]' : 'hover:text-[#0F3D4D]'}`
+      }`}
     >
       {children}
     </button>

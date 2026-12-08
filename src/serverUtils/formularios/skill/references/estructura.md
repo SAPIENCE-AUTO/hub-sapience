@@ -24,7 +24,7 @@ La estructura se revisa rápido antes de que se escriban las preguntas. Dice qui
       "filas": [{ "id": "…", "label": "…" }],             // solo matrices
       "opcionesDe": "idPregunta",                          // si sus opciones salen de otra
       "soloSi": "Solo si no marcó Ninguno.",               // opcional
-      "logica": "Más de 7 marcados: alerta de sobredeclarante." // opcional, en palabras
+      "logica": "Más de 7 marcados: alerta de sobredeclarante." // opcional, en palabras; solo dice «no califica» si el equipo lo pidió
     }]
   }],
   "supuestos": ["…"]
@@ -40,6 +40,7 @@ La estructura se revisa rápido antes de que se escriban las preguntas. Dice qui
 - `tipo` es el que va a tener (ver `contrato.md`); una o varias decidido por lo que se pregunta.
 - `nombre` es el nombre corto de la columna, de 1 a 3 palabras («Edad», «Marcas que compra»; ver `contrato.md`).
 - La sección del NSE va con `"nse": true` y sin preguntas.
+- **`logica` y los «no califica»:** nada deja fuera a nadie por defecto (`reglas.md`, regla 0). Escribe «No califica si marca X» en la `logica` de una pregunta **solo** si el equipo lo pidió con palabras (en el pedido, en las notas o en un comentario): esa línea es lo que autoriza a la etapa 2 a escribir el descarte. Lo que los insumos dicen que «no puede ser» no va en `logica`: se pregunta, y se dice una sola vez en `supuestos` («Los insumos piden dejar fuera a quien trabaje en publicidad o participó hace menos de 6 meses; no lo puse como «no califica»: pídelo o márcalo en la opción»).
 - **Ids** cortos y que digan qué son (`edad`, `formatos_uso`, `aerosol`). Si la estructura ya trae ids, se conservan.
 - **Minutos**: apunta a 10 o menos por el camino común. Lo que se repite cuenta varias veces.
 

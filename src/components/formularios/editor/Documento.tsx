@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { crearImagenFormulario, traerImagenDeEnlace } from 'zite-endpoints-sdk';
-import { ArrowDown, ArrowUp, Loader2, Lock, MessageSquareText, MoreHorizontal, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, EyeOff, Flag, GitBranch, Loader2, Lock, MessageSquareText, MoreHorizontal, Plus, Repeat, Smartphone, Trash2, Users } from 'lucide-react';
 import { SECCION_INICIO } from '@/lib/formularios/inicio';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -10,7 +10,7 @@ import {
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { ALERTA } from '@/lib/toolColors';
+import { ALERTA, TEAL } from '@/lib/toolColors';
 import { alertaEnPalabras, frenteEnPalabras, logicaDeSeccion, ubicar } from '@/lib/formularios/palabras';
 import {
   GRUPOS_TIPOS, agregarPregunta, agregarSeccion, cambiarFrente, cambiarPregunta, cambiarSeccion, cambiarTextos, moverSeccion, quitarSeccion, usosDeSeccion,
@@ -57,22 +57,67 @@ function conHuecos(def: Definicion, pendientes?: { orden: string[]; titulos: Rec
   return todas.sort((a, b) => (lugar.get(a.id) ?? Infinity) - (lugar.get(b.id) ?? Infinity));
 }
 
-function HuecoSeccion({ titulo, escribiendo }: { titulo: string; escribiendo: boolean }) {
+/**
+ * Cada parte del documento (portada, cada sección, pantalla final, perfiles) es su propia tarjeta:
+ * un encabezado OSCURO que dice qué parte es y se queda fijo arriba mientras se lee, las preguntas
+ * separadas por una rayita y un pie que dice dónde termina. `overflow: clip` (no `hidden`) redondea
+ * las esquinas sin romper el encabezado fijo.
+ */
+const tarjeta = 'rounded-xl border border-[#BFCCD3] bg-white shadow-[0_1px_2px_rgba(15,61,77,0.10),0_6px_16px_-6px_rgba(15,61,77,0.18)] [overflow:clip]';
+const pastilla = 'inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-white/35 bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white';
+const rayita = 'border-[#E8ECEF]';
+
+/**
+ * El encabezado de una tarjeta: un cuadro con el número de la sección (dorado) o un ícono, arriba qué es
+ * («Sección 4 de 12») y abajo su título; a la derecha, pastillas y herramientas. Va en teal oscuro (en gris
+ * azulado el de «Antes de empezar», que es fijo del Hub) y blanco: es lo que más se distingue al recorrer el documento.
+ */
+function Banda({ etiqueta, tamano, titulo, numero, icono, fija, children }: {
+  etiqueta: string;
+  /** Cuánto trae («9 preguntas»), junto a la etiqueta. */
+  tamano?: string;
+  titulo?: ReactNode;
+  /** El número de la sección, en un cuadro dorado. */
+  numero?: number;
+  /** Para las partes sin número (portada, pantalla final, perfiles): un ícono en el mismo cuadro, sin el dorado. */
+  icono?: ReactNode;
+  fija?: boolean;
+  children?: ReactNode;
+}) {
   return (
-    <section className="border-t border-[#E4E4E7] pt-6">
-      <div className="rounded-lg border border-dashed border-[#0F3D4D]/25 bg-[#0F3D4D]/[0.02] px-4 py-5">
-        <p className="text-[16px] font-bold text-[#1F1F23]/50">{titulo.split('{opcion}').join('…')}</p>
-        <p className="mt-1 flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
-          {escribiendo ? <><Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F3D4D]" />La IA está escribiendo esta sección…</> : 'En fila para escribirse'}
+    <header className={`sticky top-0 z-20 flex items-center gap-3 px-4 py-2.5 text-white shadow-[0_2px_5px_rgba(15,61,77,0.25)] sm:px-6 ${fija ? 'bg-[#4A5668]' : 'bg-[#0F3D4D]'}`}>
+      {(numero !== undefined || icono) && (
+        <span className={`flex h-8 min-w-[32px] flex-shrink-0 items-center justify-center rounded-lg px-1.5 text-[15px] font-extrabold leading-none ${numero !== undefined && !fija ? 'bg-[#F4C025] text-[#0F3D4D]' : 'bg-white/20 text-white'}`}>
+          {numero ?? icono}
+        </span>
+      )}
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-baseline gap-x-3 text-[10.5px] font-bold uppercase leading-4 tracking-[0.09em] text-white/80">
+          {etiqueta}
+          {tamano && <span className="text-[11.5px] font-medium normal-case tracking-normal">{tamano}</span>}
         </p>
+        {titulo && <h2 className="text-[17px] font-bold leading-snug text-white">{titulo}</h2>}
       </div>
+      {children}
+    </header>
+  );
+}
+
+function HuecoSeccion({ titulo, escribiendo, n, de }: { titulo: string; escribiendo: boolean; n: number; de: number }) {
+  return (
+    <section className="rounded-xl border border-dashed border-[#0F3D4D]/40 bg-white/70 px-4 py-4 sm:px-6">
+      <p className="text-[10.5px] font-bold uppercase leading-4 tracking-[0.09em]" style={{ color: `${TEAL}99` }}>Sección {n} de {de}</p>
+      <p className="text-[17px] font-bold leading-snug text-[#1F1F23]/50">{titulo.split('{opcion}').join('…')}</p>
+      <p className="mt-1 flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
+        {escribiendo ? <><Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F3D4D]" />La IA está escribiendo esta sección…</> : 'En fila para escribirse'}
+      </p>
     </section>
   );
 }
 
 const botonAgregar = 'flex items-center gap-1 rounded-md px-2 py-1 text-[13px] font-medium text-[#0F3D4D]/80 hover:bg-[#0F3D4D]/5 hover:text-[#0F3D4D]';
 
-function SeccionDoc({ s, i, total, ctx }: { s: Seccion; i: number; total: number; ctx: ContextoDoc }) {
+function SeccionDoc({ s, i, n, de, total, ctx }: { s: Seccion; i: number; /** Su lugar en el documento (con los huecos de lo que la IA aún escribe) y cuántas hay. */ n: number; de: number; total: number; ctx: ContextoDoc }) {
   const { def, aplicar, quitar, nuevo, setNuevo, ia } = ctx;
   const [condicion, setCondicion] = useState(false);
   const [intro, setIntro] = useState(false);
@@ -94,55 +139,77 @@ function SeccionDoc({ s, i, total, ctx }: { s: Seccion; i: number; total: number
     quitar({ que: `la sección «${s.titulo ?? s.id}» con sus ${s.preguntas.length} preguntas`, usos, hacer, confirmar: true });
   };
 
+  const lineas = logicaDeSeccion(def, s);
+  const nPreguntas = s.preguntas.filter((p) => p.tipo !== 'contenido').length;
+  const conEncabezado = !!s.intro || intro || lineas.length > 0 || comentar || condicion;
+
   return (
-    <section id={`filtro-s-${s.id}`} data-parte={s.id} className="scroll-mt-24 border-t border-[#E4E4E7] pt-6">
-      <div className="group/s flex items-start gap-2">
-        <h2 className="min-w-0 flex-1 text-[18px] font-bold leading-snug text-[#1F1F23]">
-          {inicio ? s.titulo : (
-            <TextoEditable
-              valor={s.titulo ?? ''} linea etiqueta="Título de la sección" placeholder="Sección sin título"
-              abrir={nuevo === s.id} onCerrar={() => nuevo === s.id && setNuevo(null)}
-              onGuardar={(v) => aplicar((d) => cambiarSeccion(d, s.id, { titulo: v || undefined }))}
-            />
+    <section id={`filtro-s-${s.id}`} data-parte={s.id} className={`group/s scroll-mt-24 ${tarjeta}`}>
+      <Banda
+        etiqueta={`Sección ${n} de ${de}`}
+        tamano={`${nPreguntas} ${nPreguntas === 1 ? 'pregunta' : 'preguntas'}`}
+        numero={n}
+        fija={inicio}
+        titulo={inicio ? s.titulo : (
+          <TextoEditable
+            enOscuro valor={s.titulo ?? ''} linea etiqueta="Título de la sección" placeholder="Sección sin título"
+            abrir={nuevo === s.id} onCerrar={() => nuevo === s.id && setNuevo(null)}
+            onGuardar={(v) => aplicar((d) => cambiarSeccion(d, s.id, { titulo: v || undefined }))}
+          />
+        )}
+      >
+        <div className="flex flex-shrink-0 items-center gap-1.5">
+          {/* En el celular solo el candado: el texto le quitaría el lugar al título. */}
+          {inicio && <span className={pastilla} title="La pone el Hub en todos los filtros"><Lock className="h-3 w-3" /><span className="hidden sm:inline">En todos los filtros</span></span>}
+          {s.repetirPor && <span className={`${pastilla} hidden sm:inline-flex`} title="Se repite una vez por cada opción marcada (abajo dice en cuál)"><Repeat className="h-3 w-3" />Se repite</span>}
+          {s.mostrarSi && <span className={`${pastilla} hidden sm:inline-flex`} title="Solo aparece si se cumple una condición (abajo dice cuál)"><GitBranch className="h-3 w-3" />Solo si…</span>}
+          {!inicio && <div className="flex items-center transition-opacity sm:opacity-0 sm:group-hover/s:opacity-100 sm:focus-within:opacity-100">
+            {ia && !delNse && <BotonIcono enOscuro titulo="Comentar la lógica de esta sección a la IA" onClick={() => setComentar((x) => !x)}><MessageSquareText className="h-4 w-4" /></BotonIcono>}
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <button type="button" aria-label="Más de esta sección" className="flex h-7 w-7 items-center justify-center rounded-md text-white/80 hover:bg-white/15 hover:text-white">
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60" onCloseAutoFocus={alCerrar}>
+                <DropdownMenuItem disabled={i === 0 || despuesDelInicio} onSelect={() => aplicar((d) => moverSeccion(d, s.id, -1))}><ArrowUp className="mr-2 h-4 w-4" />Subir sección</DropdownMenuItem>
+                <DropdownMenuItem disabled={i === total - 1} onSelect={() => aplicar((d) => moverSeccion(d, s.id, 1))}><ArrowDown className="mr-2 h-4 w-4" />Bajar sección</DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => despues(() => setCondicion(true))}>{s.mostrarSi ? 'Cambiar cuándo aparece…' : 'Mostrar solo si…'}</DropdownMenuItem>
+                {!s.intro && <DropdownMenuItem onSelect={() => despues(() => setIntro(true))}>Agregar texto de entrada</DropdownMenuItem>}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem disabled={total === 1} className="text-[#D32222] focus:text-[#D32222]" onSelect={pedirQuitar}><Trash2 className="mr-2 h-4 w-4" />Quitar sección</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>}
+        </div>
+      </Banda>
+      {conEncabezado && (
+        <div className="px-4 pt-3 sm:px-6">
+          {(s.intro || intro) && (
+            <p className="whitespace-pre-line text-[14px] leading-relaxed text-[#45454D]">
+              <TextoEditable formato valor={s.intro ?? ''} etiqueta="Texto de entrada" placeholder="Texto que se lee al entrar a la sección" abrir={intro} onCerrar={() => setIntro(false)} onGuardar={(v) => aplicar((d) => cambiarSeccion(d, s.id, { intro: v || undefined }))} />
+            </p>
           )}
-          {inicio && <span className="ml-2 inline-flex items-center gap-1 align-middle text-[11px] font-normal text-muted-foreground"><Lock className="h-3 w-3" />va en todos los filtros</span>}
-        </h2>
-        {!inicio && <div className="flex flex-shrink-0 items-center transition-opacity sm:opacity-0 sm:group-hover/s:opacity-100 sm:focus-within:opacity-100">
-          {ia && !delNse && <BotonIcono titulo="Comentar la lógica de esta sección a la IA" onClick={() => setComentar((x) => !x)}><MessageSquareText className="h-4 w-4" /></BotonIcono>}
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <button type="button" aria-label="Más de esta sección" className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-[#0F3D4D]">
-                <MoreHorizontal className="h-4 w-4" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-60" onCloseAutoFocus={alCerrar}>
-              <DropdownMenuItem disabled={i === 0 || despuesDelInicio} onSelect={() => aplicar((d) => moverSeccion(d, s.id, -1))}><ArrowUp className="mr-2 h-4 w-4" />Subir sección</DropdownMenuItem>
-              <DropdownMenuItem disabled={i === total - 1} onSelect={() => aplicar((d) => moverSeccion(d, s.id, 1))}><ArrowDown className="mr-2 h-4 w-4" />Bajar sección</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => despues(() => setCondicion(true))}>{s.mostrarSi ? 'Cambiar cuándo aparece…' : 'Mostrar solo si…'}</DropdownMenuItem>
-              {!s.intro && <DropdownMenuItem onSelect={() => despues(() => setIntro(true))}>Agregar texto de entrada</DropdownMenuItem>}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem disabled={total === 1} className="text-[#D32222] focus:text-[#D32222]" onSelect={pedirQuitar}><Trash2 className="mr-2 h-4 w-4" />Quitar sección</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>}
-      </div>
-      {(s.intro || intro) && (
-        <p className="mt-1 whitespace-pre-line text-[14px] leading-relaxed text-[#45454D]">
-          <TextoEditable formato valor={s.intro ?? ''} etiqueta="Texto de entrada" placeholder="Texto que se lee al entrar a la sección" abrir={intro} onCerrar={() => setIntro(false)} onGuardar={(v) => aplicar((d) => cambiarSeccion(d, s.id, { intro: v || undefined }))} />
-        </p>
+          <Logica lineas={lineas} className={s.intro || intro ? 'mt-1.5' : ''} />
+          {comentar && <PropuestaIA alcance={{ seccion: s.id }} onCerrar={() => setComentar(false)} />}
+          {condicion && (
+            <EditorCondicion lugar={{ seccion: s.id }} actual={s.mostrarSi} onCerrar={() => setCondicion(false)} onGuardar={(c) => aplicar((d) => cambiarSeccion(d, s.id, { mostrarSi: c }))} />
+          )}
+        </div>
       )}
-      <Logica lineas={logicaDeSeccion(def, s)} className="mt-1.5" />
-      {comentar && <PropuestaIA alcance={{ seccion: s.id }} onCerrar={() => setComentar(false)} />}
-      {condicion && (
-        <EditorCondicion lugar={{ seccion: s.id }} actual={s.mostrarSi} onCerrar={() => setCondicion(false)} onGuardar={(c) => aplicar((d) => cambiarSeccion(d, s.id, { mostrarSi: c }))} />
-      )}
-      <div className="mt-2 space-y-1">
-        {s.preguntas.map((p) => <PreguntaDoc key={p.id} s={s} p={p} />)}
+      {/* El espacio de arriba deja ver completa la barra de herramientas de la primera pregunta cuando se elige. */}
+      <div className="px-4 pb-2 pt-5 sm:px-6">
+        {s.preguntas.map((p) => <div key={p.id} className={`border-t first:border-t-0 ${rayita}`}><PreguntaDoc s={s} p={p} /></div>)}
       </div>
-      {!inicio && <MenuTipos onElegir={agregar}>
-        <button type="button" className={`${botonAgregar} mt-1`}><Plus className="h-3.5 w-3.5" />Pregunta</button>
-      </MenuTipos>}
+      <footer className={`flex items-center gap-3 border-t bg-[#F1F5F7] px-4 py-1.5 sm:px-6 ${rayita}`}>
+        {!inicio && (
+          <MenuTipos onElegir={agregar}>
+            <button type="button" className={botonAgregar}><Plus className="h-3.5 w-3.5" />Agregar pregunta</button>
+          </MenuTipos>
+        )}
+        <span className="ml-auto flex-shrink-0 py-1 text-[11.5px] font-semibold text-[#5B687B]">Fin de la sección {n}</span>
+      </footer>
     </section>
   );
 }
@@ -154,16 +221,19 @@ function Frentes({ ctx }: { ctx: ContextoDoc }) {
   const pais = PAISES[def.pais];
   const vigente = reglaVigente(def.pais);
   return (
-    <section id={`filtro-s-${SECCION_PERFILES}`} className="scroll-mt-24 border-t border-[#E4E4E7] pt-6">
-      <div className="flex items-start gap-2">
-        <h2 className="min-w-0 flex-1 text-[18px] font-bold text-[#1F1F23]">Perfiles y cuotas</h2>
-        {ia && <BotonIcono titulo="Comentar los perfiles y cuotas a la IA" onClick={() => setComentar((x) => !x)}><MessageSquareText className="h-4 w-4" /></BotonIcono>}
-      </div>
+    <section id={`filtro-s-${SECCION_PERFILES}`} className={`scroll-mt-24 ${tarjeta}`}>
+      <Banda etiqueta="Solo para el equipo" titulo="Perfiles y cuotas" icono={<Users className="h-4 w-4" />}>
+        <div className="flex flex-shrink-0 items-center gap-1.5">
+          <span className={`${pastilla} hidden sm:inline-flex`}><EyeOff className="h-3 w-3" />El participante no lo ve</span>
+          {ia && <BotonIcono enOscuro titulo="Comentar los perfiles y cuotas a la IA" onClick={() => setComentar((x) => !x)}><MessageSquareText className="h-4 w-4" /></BotonIcono>}
+        </div>
+      </Banda>
+      <div className="px-4 py-4 sm:px-6">
       {comentar && <PropuestaIA alcance={{ frentes: true }} onCerrar={() => setComentar(false)} />}
-      {frentes.length === 0 && <p className="mt-2 text-[13px] text-muted-foreground">Este filtro no tiene perfiles.</p>}
-      <ul className="mt-3 space-y-3">
+      {frentes.length === 0 && <p className="text-[13px] text-muted-foreground">Este filtro no tiene perfiles.</p>}
+      <ul className={`divide-y ${rayita}`}>
         {frentes.map((f) => (
-          <li key={f.id} className="text-[14px]">
+          <li key={f.id} className="py-3 text-[14px] first:pt-0 last:pb-0">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               {/* Los que salen de la Muestra: nombre y cuota se cambian allá (el filtro los toma solo). */}
               <span className="font-semibold text-[#1F1F23]">
@@ -183,17 +253,18 @@ function Frentes({ ctx }: { ctx: ContextoDoc }) {
         ))}
       </ul>
       {(def.alertas?.length ?? 0) > 0 && (
-        <>
-          <h3 className="mt-5 text-[14px] font-bold text-[#1F1F23]">Alertas</h3>
+        <div className={`mt-4 border-t pt-4 ${rayita}`}>
+          <h3 className="text-[14px] font-bold text-[#1F1F23]">Alertas</h3>
           <ul className="mt-1 space-y-0.5">
             {def.alertas!.map((a, i) => <li key={i} className="text-[12.5px]" style={{ color: ALERTA }}>↳ {alertaEnPalabras(def, a)}</li>)}
           </ul>
-        </>
+        </div>
       )}
-      <p className="mt-5 text-[12.5px] text-muted-foreground">
+      <p className={`mt-4 border-t pt-4 text-[12.5px] text-muted-foreground ${rayita}`}>
         {pais?.nombre ?? def.pais}
         {def.nse ? ` · NSE ${def.nse.regla ?? 'propio'}${vigente && def.nse.regla && def.nse.regla !== vigente ? ` (la vigente es ${vigente})` : ''}. El NSE es alerta, nunca descarte.` : ' · sin regla de NSE.'}
       </p>
+      </div>
     </section>
   );
 }
@@ -381,7 +452,8 @@ export function Documento({ editor, ia, pendientes }: {
         onDrop={(e) => { if (traeArchivos(e.dataTransfer)) { e.preventDefault(); toast('Suelta la imagen sobre una opción o una pregunta.'); } }}
       >
         <article
-          className="mx-auto w-full min-w-0 max-w-[780px] flex-1 space-y-6 rounded-xl border border-[#E4E4E7] bg-white px-4 py-6 shadow-sm sm:px-10 sm:py-9"
+          // Un fondo gris suave y una tarjeta blanca por parte: se ve dónde empieza y dónde termina cada una.
+          className="mx-auto w-full min-w-0 max-w-[820px] flex-1 space-y-6 rounded-2xl border border-[#C9D4DA] bg-[#E3EAEE] p-3 sm:p-5"
           // Un clic fuera de toda pregunta la suelta. Lo que abre una pregunta en otra capa (menús, avisos) no cuenta.
           onPointerDown={(e) => {
             const t = e.target as HTMLElement;
@@ -391,23 +463,38 @@ export function Documento({ editor, ia, pendientes }: {
             if (parte) setEnCelular(parte);
           }}
         >
-          <header data-parte={MUESTRA_BIENVENIDA}>
-            <p className="text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">Lo que ve el participante al entrar</p>
-            <h1 className="mt-1 text-[24px] font-bold leading-tight text-[#1F1F23]">{textos('tituloPublico', 'Título', '')}</h1>
-            <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-[#45454D]">{textos('bienvenida', 'Bienvenida', '')}</p>
-          </header>
+          <section data-parte={MUESTRA_BIENVENIDA} className={tarjeta}>
+            <Banda etiqueta="Portada" titulo="Lo que ve el participante al entrar" icono={<Smartphone className="h-4 w-4" />} />
+            <div className="px-4 py-5 sm:px-6">
+              <h1 className="text-[26px] font-bold leading-tight text-[#1F1F23]">{textos('tituloPublico', 'Título', '')}</h1>
+              <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-[#45454D]">{textos('bienvenida', 'Bienvenida', '')}</p>
+            </div>
+          </section>
 
-          {conHuecos(def, pendientes).map((x, i) => (x.seccion
-            ? <div key={x.seccion.id}><SeccionDoc s={x.seccion} i={def.secciones.indexOf(x.seccion)} total={def.secciones.length} ctx={ctx} /></div>
-            : <HuecoSeccion key={`hueco-${x.id}-${i}`} titulo={x.titulo} escribiendo={x.escribiendo} />))}
-          <button type="button" className={botonAgregar} onClick={() => agregarSeccionAl(def.secciones.length)}><Plus className="h-3.5 w-3.5" />Sección</button>
+          {(() => {
+            const partes = conHuecos(def, pendientes);
+            return partes.map((x, i) => (x.seccion
+              ? <div key={x.seccion.id}><SeccionDoc s={x.seccion} i={def.secciones.indexOf(x.seccion)} n={i + 1} de={partes.length} total={def.secciones.length} ctx={ctx} /></div>
+              : <HuecoSeccion key={`hueco-${x.id}-${i}`} titulo={x.titulo} escribiendo={x.escribiendo} n={i + 1} de={partes.length} />));
+          })()}
+          <button
+            type="button"
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#0F3D4D]/35 bg-white/50 py-3 text-[13px] font-medium text-[#0F3D4D]/80 transition-colors hover:border-[#0F3D4D]/60 hover:bg-white hover:text-[#0F3D4D]"
+            onClick={() => agregarSeccionAl(def.secciones.length)}
+          ><Plus className="h-4 w-4" />Agregar sección</button>
 
-          <section data-parte={MUESTRA_FINAL} className="border-t border-[#E4E4E7] pt-6">
-            <h2 className="text-[18px] font-bold text-[#1F1F23]">Al terminar</h2>
-            <p className="mt-2 text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">Si llega al final</p>
-            <p className="mt-0.5 whitespace-pre-line text-[14px] text-[#45454D]">{textos('despedida', 'Despedida', '')}</p>
-            <p className="mt-3 text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">Si queda fuera antes (no se le dice por qué)</p>
-            <p className="mt-0.5 whitespace-pre-line text-[14px] text-[#45454D]">{textos('noCalifica', 'Mensaje de no califica', '')}</p>
+          <section data-parte={MUESTRA_FINAL} className={tarjeta}>
+            <Banda etiqueta="Pantalla final" titulo="Al terminar" icono={<Flag className="h-4 w-4" />} />
+            <div className={`divide-y px-4 sm:px-6 ${rayita}`}>
+              <div className="py-4">
+                <p className="text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">Si llega al final</p>
+                <p className="mt-0.5 whitespace-pre-line text-[14px] text-[#45454D]">{textos('despedida', 'Despedida', '')}</p>
+              </div>
+              <div className="py-4">
+                <p className="text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">Si queda fuera antes (no se le dice por qué)</p>
+                <p className="mt-0.5 whitespace-pre-line text-[14px] text-[#45454D]">{textos('noCalifica', 'Mensaje de no califica', '')}</p>
+              </div>
+            </div>
           </section>
 
           <Frentes ctx={ctx} />

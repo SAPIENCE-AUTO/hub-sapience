@@ -4,6 +4,7 @@
 import { minutosDeEstructura, type Estructura, type OrigenGenerador, type SeccionPlan } from '../../lib/formularios/generador';
 import { TOPE_MINUTOS } from '../../lib/formularios/duracion';
 import { forma, type Definicion, type Seccion } from '../../lib/formularios/tipos';
+import { preguntasConDescarte } from '../../lib/formularios/descartes';
 
 export interface DatosEstudio { titulo: string; proyecto?: string; cliente?: string }
 
@@ -42,6 +43,9 @@ const minutos = (e: Estructura) => {
   return `≈ ${m.tipico} min (hasta ${m.maximo} si le salen todos los bloques), tope ${TOPE_MINUTOS}`;
 };
 
+/** La regla de los descartes para la estructura: nada deja fuera a nadie salvo que el equipo lo pida (la skill, regla 0). */
+const SIN_DESCARTES = 'Nada deja fuera a nadie por defecto (references/reglas.md, regla 0): el único descarte es el aviso de privacidad y la identificación de «Antes de empezar», que pone el Hub. En la "logica" de una pregunta escribe «No califica si …» solo si el equipo lo pidió con palabras (en el pedido de arriba, en las notas o en un comentario); eso es lo que autoriza a escribir el descarte después. Lo que la propuesta, el kick-off o los criterios dicen que «no puede ser» no es un pedido: pregúntalo sin descartar y di en un solo supuesto qué criterios de ese tipo traen los insumos, para que la persona decida cuáles quiere dejar fuera.';
+
 const FORMATO_ESTRUCTURA = 'Responde solo con el JSON de la estructura, con el formato de references/estructura.md: {"pais", "tituloPublico", "perfil", "frentes": [..], "secciones": [..], "supuestos": [..]}.';
 
 /** Etapa 1: proponer, convertir un screener o ajustar una estructura. */
@@ -62,12 +66,14 @@ export function promptEstructura(o: {
       `Esta es la estructura actual del filtro (${minutos(o.base)}), en JSON:\n${JSON.stringify(o.base)}`,
       `Se pide este ajuste:\n"${o.pedido ?? ''}"`,
       'Aplica el ajuste con references/estructura.md → «Ajustar una estructura»: conserva cada id que sigue, lo nuevo con id que empiece con nuevo_, "cambia": false en las secciones que no tocas y "cambia": true en las que cambias o agregas. En "supuestos", solo lo nuevo que decidiste.',
+      `${SIN_DESCARTES} Los «no califica» que la estructura actual ya trae se conservan; el ajuste agrega uno solo si lo pide.`,
     );
   } else if (o.origen === 'filtro' && o.base) {
     partes.push(
       `Se parte de un filtro anterior del equipo. Esta es su estructura (${minutos(o.base)}), en JSON:\n${JSON.stringify(o.base)}`,
       o.pedido?.trim() ? `Lo que cambia para este estudio:\n"${o.pedido.trim()}"` : 'No se dijo qué cambia: ajusta solo lo que los insumos pidan distinto.',
       'Adáptalo a este estudio con los insumos de arriba. Conserva cada id que sigue, lo nuevo con id que empiece con nuevo_, "cambia": false en las secciones que se quedan igual y "cambia": true en las que cambian o son nuevas. En "supuestos", lo que cambiaste y por qué, y lo que conviene confirmar.',
+      `${SIN_DESCARTES} Los «no califica» que ya trae el filtro anterior se conservan; lo nuevo no lleva ninguno si no lo piden.`,
     );
   } else if (o.origen === 'word') {
     partes.push('Los insumos traen un screener que ya existe (en Word o PDF). Conviértelo a la estructura **sin rediseñarlo**: mismo orden, las mismas preguntas con todas sus opciones, la misma lógica y los mismos perfiles y cuotas. Si es para encuestador, vuélvelo autoaplicado. En "supuestos", todo lo que tuviste que interpretar: preguntas de una sola respuesta que venían con casillas (van como "unica"), reglas que no se pueden expresar igual, instrucciones de encuestador, datos que faltan. Si se pasa de 10 minutos, no recortes: dilo en supuestos.');
@@ -75,9 +81,20 @@ export function promptEstructura(o: {
   } else {
     partes.push('Propón la estructura del filtro a partir de los insumos de arriba, con las reglas de references/reglas.md y el formato de references/estructura.md: país, perfil, perfiles (en "frentes") con su cuota y quién entra a cada uno, y las secciones en orden de embudo con sus preguntas en una línea (las de opciones con todas sus opciones). Apunta a 10 minutos o menos por el camino común. En "supuestos", lo que decidiste sin que los insumos lo dijeran, de dónde salió cada dato importante y las reglas que no aplican a este estudio.');
     if (o.pedido?.trim()) partes.push(`Además, el equipo pide:\n"${o.pedido.trim()}"`);
+    partes.push(SIN_DESCARTES);
   }
   partes.push(FORMATO_ESTRUCTURA);
   return partes.join('\n\n');
+}
+
+/** Qué se le dice a la IA de los «no califica» al escribir una sección: solo las preguntas que la estructura marca. */
+function sinDescartes(origen: OrigenGenerador, plan: SeccionPlan): string {
+  // Un screener que se convierte trae sus «TERMINAR»: son el pedido.
+  if (origen === 'word') return '';
+  const pedidas = preguntasConDescarte(plan);
+  return pedidas.length
+    ? `- Solo estas preguntas llevan «no califica» (termina, terminaSi, terminaFuera o termina en una regla de matriz), porque la estructura lo dice en su lógica: ${pedidas.join(', ')}. En las demás no escribas ninguno ni "cortar".`
+    : '- En esta sección ninguna pregunta deja fuera a nadie: no escribas "termina", "terminaSi", "terminaFuera" ni "cortar". Si la propuesta o los criterios dicen que alguna respuesta «no puede ser», pregúntala sin descartar.';
 }
 
 /** Etapa 2: escribir una sección del plan. */
@@ -90,7 +107,7 @@ export function promptSeccion(o: {
   const partes = [
     datos(o.estudio),
     `Estructura aprobada del filtro (${minutos(o.estructura)}), en JSON:\n${JSON.stringify(o.estructura)}`,
-    `Escribe la sección «${o.plan.titulo}» (id ${o.plan.id})${porSeccion ? `, que la estructura estima en ≈ ${porSeccion.tipico} min` : ''}: la redacción final de cada pregunta, todas sus opciones y su lógica (mostrar si, terminar, descartar el bloque, dejar fuera de un grupo, opciones exclusivas, «Otra, ¿cuál?», orden aleatorio, rangos, notas para el equipo).`,
+    `Escribe la sección «${o.plan.titulo}» (id ${o.plan.id})${porSeccion ? `, que la estructura estima en ≈ ${porSeccion.tipico} min` : ''}: la redacción final de cada pregunta, todas sus opciones y su lógica (mostrar si, descartar el bloque, dejar fuera de un grupo, opciones exclusivas, «Otra, ¿cuál?», orden aleatorio, rangos, notas para el equipo).`,
     [
       'Reglas de esta llamada:',
       `- La sección lleva el id ${o.plan.id} y sus preguntas y opciones los ids que trae la estructura, tal cual: otras secciones y los perfiles los usan. Puedes agregar opciones o preguntas que falten, con id que empiece con nuevo_.`,
@@ -99,6 +116,7 @@ export function promptSeccion(o: {
       o.plan.aparece ? `- La sección solo aparece en este caso: «${o.plan.aparece}». Escríbelo como "mostrarSi" de la sección, con ids de preguntas de secciones anteriores.` : '',
       o.plan.repetirPor ? `- La sección se repite por cada opción marcada en ${o.plan.repetirPor}${o.plan.repetirSolo ? ` (solo ${o.plan.repetirSolo.join(', ')})` : ''}: lleva "repetirPor"${o.plan.repetirSolo ? ' y "repetirSolo"' : ''}, usa «{opcion}» donde va el nombre y "descarta" en las opciones que hacen que ese bloque no cuente.` : '',
       '- La lógica solo usa preguntas de esta sección o de secciones anteriores. No escribas perfiles ni alertas: van en la etapa final.',
+      sinDescartes(o.origen, o.plan),
       '- Nunca inventes direcciones de imágenes (ver «Imágenes» en references/contrato.md).',
     ].filter(Boolean).join('\n'),
   ];
