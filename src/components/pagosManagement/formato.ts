@@ -15,6 +15,9 @@ export function fmtMontos(porMoneda: Record<Moneda, number>): string {
   return partes.length ? partes.join(' + ') : fmtMonto(0);
 }
 
+/** La cantidad de una línea de cotización: «200», «0.5» (hasta dos decimales, con coma de miles). */
+export const fmtCantidad = (n: number): string => n.toLocaleString('es-MX', { maximumFractionDigits: 2 });
+
 /** Cómo se cotizó el Management de un deal: «40 × $2,000 + 6 × $12,000». */
 export const fmtUnidades = (unidades: UnidadCotizada[], moneda: Moneda): string =>
   unidades.map((u) => `${u.cantidad.toLocaleString('es-MX', { maximumFractionDigits: 2 })} × ${fmtMonto(u.precio, moneda)}`).join(' + ');

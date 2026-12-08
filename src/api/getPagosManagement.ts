@@ -5,8 +5,10 @@ import { exigirAccesoPagosManagement } from '../serverUtils/pagosManagement/acce
 import { listarPagosManagement } from '../serverUtils/pagosManagement/servicio';
 
 const Moneda = z.enum(MONEDAS);
-/** Lo que el deal dice de cada rubro: solo vienen los rubros que traen monto. */
-const RubrosDeal = z.record(z.string(), z.object({ costo: z.number(), conMarkup: z.number() }));
+/** Una línea de la cotización con la que se arma el monto de un rubro: `cantidad` a `precio` cada una, que suman `costo`. */
+const LineaCotizada = z.object({ nombre: z.string(), cantidad: z.number(), precio: z.number(), costo: z.number() });
+/** Lo que el deal dice de cada rubro: solo vienen los rubros que traen monto, y sus líneas de cotización solo cuando son 2 o más. */
+const RubrosDeal = z.record(z.string(), z.object({ costo: z.number(), conMarkup: z.number(), lineas: z.array(LineaCotizada).optional() }));
 
 /** Pagos de análisis / management: los proyectos con lo que su deal dice de cada rubro y el reparto entre personas — solo Sergio. */
 export default createEndpoint({

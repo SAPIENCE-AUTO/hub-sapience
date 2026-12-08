@@ -3,8 +3,8 @@
 import { pool, ZiteError } from '../../../server/compat';
 import {
   MAX_PERSONAS, MONEDAS, RUBROS, esPorOmision, redondear, rubrosPorOmision, validarReparto, validarRubros,
-  type DealManagement, type Moneda, type PagosManagement, type PersonaReparto, type ProyectoDisponible, type ProyectoManagement, type Rubro, type RubroPresupuesto, type RubrosDeal,
-  type UnidadCotizada, type UsuarioReparto,
+  type DealManagement, type LineaCotizada, type Moneda, type PagosManagement, type PersonaReparto, type ProyectoDisponible, type ProyectoManagement, type Rubro, type RubroPresupuesto,
+  type RubrosDeal, type UnidadCotizada, type UsuarioReparto,
 } from '../../lib/pagosManagement/reparto';
 
 /** Lo único que se necesita del pool: así las pruebas le pasan una base en memoria. */
@@ -25,28 +25,48 @@ const numero = (v: unknown): number => Number(v ?? 0);
 // «costo» es cantidad × componentes × costo unitario. NO se respeta la marca «fuera del presupuesto del proyecto» (included_in_budget) que deja
 // «Aprobar deal»: esa marca solo decide qué líneas ve el equipo en el presupuesto del proyecto (getProjectBudget) y en muchos deals dejó fuera justo el
 // Management (2026-08-10, en bloque); para pagar management cuenta lo cotizado, no lo que se le muestra al equipo.
+// Cuando un rubro sale de 2 o más líneas, el rubro trae también esas líneas (`lineas`: nombre, cantidad, precio y costo, de la mayor a la menor) para que se vea
+// de dónde sale el monto; son las mismas filas que suman `costo` y `conMarkup`, así que esos totales no cambian. Con una sola línea no se manda nada más.
 const RUBROS_DEL_DEAL = `
   with por_rubro as (
     select c.deal_id, li.rubro,
            sum(coalesce(li.cantidad, 1) * coalesce(li.componentes, 1) * coalesce(li.unit_cost, 0)) as costo,
-           sum(coalesce(li.final_price, 0)) as con_markup
+           sum(coalesce(li.final_price, 0)) as con_markup,
+           count(*) as n_lineas,
+           jsonb_agg(jsonb_build_object(
+                       'nombre', coalesce(nullif(btrim(li.sub_rubro), ''), 'Sin nombre'),
+                       'cantidad', coalesce(li.cantidad, 1) * coalesce(li.componentes, 1),
+                       'precio', coalesce(li.unit_cost, 0),
+                       'costo', coalesce(li.cantidad, 1) * coalesce(li.componentes, 1) * coalesce(li.unit_cost, 0))
+                     order by coalesce(li.cantidad, 1) * coalesce(li.componentes, 1) * coalesce(li.unit_cost, 0) desc, li.sub_rubro, li.id) as lineas
       from cotizaciones c
       join cotizacion_line_items li on li.cotizacion_id = c.id
      where c.included is true and li.rubro is not null
        and coalesce(li.cantidad, 1) * coalesce(li.componentes, 1) * coalesce(li.unit_cost, 0) > 0
      group by c.deal_id, li.rubro
   ), rubros_deal as (
-    select deal_id, jsonb_object_agg(rubro, jsonb_build_object('costo', costo, 'conMarkup', con_markup)) as rubros
+    select deal_id,
+           jsonb_object_agg(rubro, jsonb_build_object('costo', costo, 'conMarkup', con_markup)
+                                   || case when n_lineas >= 2 then jsonb_build_object('lineas', lineas) else '{}'::jsonb end) as rubros
       from por_rubro
      group by deal_id
   )`;
+
+const lineasDelRubro = (json: unknown): LineaCotizada[] | undefined => {
+  if (!Array.isArray(json) || json.length < 2) return undefined;
+  return json.map((l: { nombre?: unknown; cantidad?: unknown; precio?: unknown; costo?: unknown } | null) => ({
+    nombre: String(l?.nombre ?? '').trim() || 'Sin nombre', cantidad: numero(l?.cantidad), precio: numero(l?.precio), costo: numero(l?.costo),
+  }));
+};
 
 const rubrosDelDeal = (json: unknown): RubrosDeal => {
   const salida: RubrosDeal = {};
   if (json && typeof json === 'object') {
     for (const rubro of RUBROS) {
-      const v = (json as Record<string, { costo?: unknown; conMarkup?: unknown } | undefined>)[rubro];
-      if (v) salida[rubro] = { costo: numero(v.costo), conMarkup: numero(v.conMarkup) };
+      const v = (json as Record<string, { costo?: unknown; conMarkup?: unknown; lineas?: unknown } | undefined>)[rubro];
+      if (!v) continue;
+      const lineas = lineasDelRubro(v.lineas);
+      salida[rubro] = { costo: numero(v.costo), conMarkup: numero(v.conMarkup), ...(lineas ? { lineas } : {}) };
     }
   }
   return salida;

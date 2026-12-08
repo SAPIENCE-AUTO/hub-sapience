@@ -21,6 +21,7 @@ import {
 } from '@/lib/pagosManagement/filas';
 import { COLOR_ESTADO_REPARTO, fmtMonto, fmtPct, fmtUnidades } from './formato';
 import { BuscadorSelect, type GrupoOpciones } from './BuscadorSelect';
+import { ListaDeLineas } from './LineasCotizadas';
 import { Avatar, BarraProgreso, COLOR_RUBRO, FONDO_BANNER, Pildora, PuntoRubro, Seccion, TileBanner, oscuro, tinte } from './estilo';
 import { ALERTA, EXITO, GOLD, INFO, TEAL } from '@/lib/toolColors';
 
@@ -304,6 +305,7 @@ export function RepartoDialog({ proyecto, deals, asignados, dealInicial, usuario
             >
               {rubroFilas.map((f, i) => {
                 const costo = costoDealDe(rubrosDeal, f.rubro);
+                const lineasDelDeal = rubrosDeal[f.rubro]?.lineas ?? [];
                 const editado = rubroEditado(f, rubrosDeal, moneda, monedaDeal);
                 return (
                   <div key={f.clave} className="space-y-1.5 rounded-lg border bg-background p-3" style={{ borderLeft: `4px solid ${COLOR_RUBRO[f.rubro]}` }}>
@@ -339,6 +341,12 @@ export function RepartoDialog({ proyecto, deals, asignados, dealInicial, usuario
                         </>
                       )}
                     </p>
+                    {costo > 0 && lineasDelDeal.length >= 2 && (
+                      <div className="rounded-md border bg-muted/30 px-2.5 py-1.5">
+                        <p className="mb-0.5 text-[11px] font-semibold text-muted-foreground">Cotizado en {lineasDelDeal.length} líneas</p>
+                        <ListaDeLineas lineas={lineasDelDeal} moneda={monedaDeal} />
+                      </div>
+                    )}
                     {f.rubro === 'Management' && mostrarSaldo && deal && costo <= 0 && (deal.unidades.length > 0 || deal.cotizado - delResto > 0) && (
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         <span className="text-xs text-muted-foreground">Sumar</span>

@@ -3,6 +3,7 @@ import { costoDealDe, esEditado, estadoReparto, etiquetaRubros, montosDe, presup
 import { ALERTA, GRIS, INFO } from '../../lib/toolColors';
 import { COLOR_ESTADO_REPARTO, fmtFecha, fmtMonto, fmtPct } from './formato';
 import { Avatar, BarraProgreso, CLASE_TH, ENCABEZADO_TABLA, Pildora, PildoraEstadoReparto } from './estilo';
+import { PildoraLineas } from './LineasCotizadas';
 
 const PERSONAS_VISIBLES = 3;
 
@@ -74,6 +75,7 @@ export function TablaRepartos({ proyectos, onAbrir }: { proyectos: ProyectoManag
                   <td className="px-4 py-3 text-right tabular-nums">
                     <div className="flex items-center justify-end gap-1.5">
                       {editado && <Pildora color={ALERTA}>Editado</Pildora>}
+                      {!p.eliminado && <PildoraLineas proyecto={p} />}
                       {base > 0 ? (
                         <span className="text-[15px] font-bold" title={editado ? `El deal dice ${fmtMonto(delDeal, p.monedaDeal)}` : undefined}>{fmtMonto(base, p.moneda)}</span>
                       ) : (

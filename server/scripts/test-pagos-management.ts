@@ -9,9 +9,10 @@ import { pool } from '../compat';
 import { ZiteError } from '../compat/errors';
 import { DATE_OID, NUMERIC_OID, TIMESTAMPTZ_OID, parseDate, parseNumeric, parseTimestamptz } from '../compat/datetimeParsers';
 import {
-  MAX_PERSONAS, MAX_PORCENTAJE, RUBROS, acumuladoPorPersona, costoDealDe, enPeriodo, esEditado, esPorOmision, estadoDeDeal, estadoReparto, etiquetaRubros, leerMonto, leerPorcentaje,
-  managementDe, montoDe, montoDeRubro, montosDe, normalizarNombre, partesIguales, porcentajeDeMonto, presupuestoDe, repartirMonto, resumenDeDeal, rubrosPorOmision, sumaPorcentajes,
-  textoNumero, totalesDeDeals, totalesPorMoneda, validarReparto, validarRubros, type DealManagement, type PersonaReparto, type ProyectoDisponible, type ProyectoManagement, type RubrosDeal,
+  MAX_PERSONAS, MAX_PORCENTAJE, RUBROS, acumuladoPorPersona, costoDealDe, cuentaDeLineas, enPeriodo, esEditado, esPorOmision, estadoDeDeal, estadoReparto, etiquetaRubros, leerMonto, leerPorcentaje,
+  managementDe, montoDe, montoDeRubro, montosDe, normalizarNombre, partesIguales, porcentajeDeMonto, presupuestoDe, repartirMonto, resumenDeDeal, rubrosConLineas, rubrosPorOmision, sumaPorcentajes,
+  textoNumero, totalesDeDeals, totalesPorMoneda, validarReparto, validarRubros, type DealManagement, type LineaCotizada, type PersonaReparto, type ProyectoDisponible, type ProyectoManagement,
+  type RubroPresupuesto, type RubrosDeal,
 } from '../../src/lib/pagosManagement/reparto';
 import {
   agregarRubro, conBase, conMonto, conPartesIguales, conPorcentaje, conTextoDeRubro, dealAGuardar, filaVacia, filasDe, personasDe, quitarRubro, recalcular, rubroEditado,
@@ -560,8 +561,15 @@ await prueba('lo que dice el deal de cada rubro es lo cotizado: líneas de cotiz
   const r = await leer();
   assert.equal(r.sinTablas, false);
   const alfa_ = r.proyectos.find((p: any) => p.codigo === 'ALFA');
-  // Management: 25,000 + 2×5,000 (35,000; con markup 37,500 + 15,000); Moderación: 8,000. Sin Back office (costo 0) ni lo de cotizaciones no incluidas.
-  assert.deepEqual(alfa_.rubrosDeal, { Management: { costo: 35000, conMarkup: 52500 }, 'Moderación': { costo: 8000, conMarkup: 12000 } });
+  // Management: 25,000 + 2×5,000 (35,000; con markup 37,500 + 15,000), con sus dos líneas de la mayor a la menor; Moderación: 8,000, de una sola línea (sin `lineas`).
+  // Sin Back office (costo 0) ni lo de cotizaciones no incluidas.
+  assert.deepEqual(alfa_.rubrosDeal, {
+    Management: {
+      costo: 35000, conMarkup: 52500,
+      lineas: [{ nombre: 'Management Cuali', cantidad: 1, precio: 25000, costo: 25000 }, { nombre: 'Management Fase 2', cantidad: 2, precio: 5000, costo: 10000 }],
+    },
+    'Moderación': { costo: 8000, conMarkup: 12000 },
+  });
   assert.deepEqual([alfa_.monedaDeal, alfa_.moneda, alfa_.rubros], ['MXN', 'MXN', [{ rubro: 'Management', monto: null }]]);
   const beta_ = r.proyectos.find((p: any) => p.codigo === 'BETA');
   assert.deepEqual([beta_.rubrosDeal, beta_.monedaDeal, beta_.moneda], [{ Management: { costo: 700, conMarkup: 1050 } }, 'USD', 'USD']);
@@ -948,7 +956,10 @@ await prueba('las líneas marcadas «fuera del presupuesto del proyecto» cuenta
   const p = await enBD('MARCADO');
   assert.ok(p, 'MARCADO debía salir con Management (todas sus líneas están marcadas fuera)');
   assert.deepEqual(p.rubrosDeal, {
-    Management: { costo: 50000, conMarkup: 68600 },
+    Management: {
+      costo: 50000, conMarkup: 68600,
+      lineas: [{ nombre: 'Management etapa dos', cantidad: 1, precio: 32000, costo: 32000 }, { nombre: 'Management etapa uno', cantidad: 1, precio: 18000, costo: 18000 }],
+    },
     'Moderación': { costo: 12000, conMarkup: 15600 },
     'Reclutamiento e incentivos': { costo: 7200, conMarkup: 10800 },
   });
@@ -992,6 +1003,134 @@ await prueba('un deal con cotizaciones con montos pero ninguna «Incluida» lo a
   r = await leer();
   const b = r.proyectos.find((p: any) => p.codigo === 'SIN-INCLUIDA');
   assert.deepEqual([b.rubrosDeal.Management, b.dealSinCotizacionIncluida], [{ costo: 30000, conMarkup: 45000 }, undefined]);
+});
+
+// ── de dónde sale el monto: las líneas de la cotización ──────────────────────
+// Cuando un rubro del deal se arma con 2 o más líneas de cotización, el módulo las muestra (nombre, cantidad × precio y costo) para que se vea de dónde sale
+// el monto: pastilla «N líneas» en la tabla y la lista en el diálogo. Los números de abajo son inventados.
+const L = (nombre: string, cantidad: number, precio: number): LineaCotizada => ({ nombre, cantidad, precio, costo: cantidad * precio });
+const dosDeManagement = [L('Línea uno', 1, 6000), L('Línea dos', 2, 1500)]; // 9,000
+const tresDeModeracion = [L('Primera', 1, 1000), L('Segunda', 1, 800), L('Tercera', 1, 700)]; // 2,500
+const rubrosConVariasLineas: RubrosDeal = {
+  Management: { costo: 9000, conMarkup: 11700, lineas: dosDeManagement },
+  'Moderación': { costo: 2500, conMarkup: 3000, lineas: tresDeModeracion },
+  'Back office': { costo: 900, conMarkup: 1100 }, // una sola línea: no trae `lineas`
+};
+const conLineas = (rubros: RubroPresupuesto[], otros: { moneda?: 'MXN' | 'USD'; monedaDeal?: 'MXN' | 'USD' } = {}) =>
+  rubrosConLineas({ rubros, rubrosDeal: rubrosConVariasLineas, moneda: 'MXN', monedaDeal: 'MXN', ...otros });
+
+await prueba('rubrosConLineas: un rubro que sigue al deal (o con un monto escrito igual al del deal) muestra sus líneas; uno escrito distinto, no', () => {
+  assert.deepEqual(conLineas([{ rubro: 'Management', monto: null }]), [{ rubro: 'Management', lineas: dosDeManagement }]);
+  assert.deepEqual(conLineas([{ rubro: 'Management', monto: 9000 }]), [{ rubro: 'Management', lineas: dosDeManagement }]); // escrito, pero vale lo que dice el deal
+  assert.deepEqual(conLineas([{ rubro: 'Management', monto: 8999.996 }]), [{ rubro: 'Management', lineas: dosDeManagement }]); // unos centavos no cuentan, como en esEditado
+  assert.deepEqual(conLineas([{ rubro: 'Management', monto: 9001 }]), []); // ya no es la suma de esas líneas
+  assert.deepEqual(conLineas([{ rubro: 'Management', monto: 0 }]), []);
+});
+await prueba('rubrosConLineas: una sola línea, un rubro que el deal no trae o que no está en el presupuesto no dicen nada; varios rubros, solo los que se arman con varias líneas', () => {
+  assert.deepEqual(conLineas([{ rubro: 'Back office', monto: null }]), []); // una sola línea
+  assert.deepEqual(conLineas([{ rubro: 'Logística y operación', monto: null }]), []); // el deal no trae ese rubro
+  assert.deepEqual(conLineas([]), []);
+  assert.deepEqual(
+    conLineas([{ rubro: 'Moderación', monto: null }, { rubro: 'Back office', monto: null }, { rubro: 'Management', monto: null }]),
+    [{ rubro: 'Moderación', lineas: tresDeModeracion }, { rubro: 'Management', lineas: dosDeManagement }], // en el orden del presupuesto
+  );
+  // Con uno de los dos rubros cambiado a mano, solo queda el que sigue al deal.
+  assert.deepEqual(conLineas([{ rubro: 'Management', monto: null }, { rubro: 'Moderación', monto: 2000 }]), [{ rubro: 'Management', lineas: dosDeManagement }]);
+});
+await prueba('rubrosConLineas: un monto escrito en otra moneda que la del deal no es lo que dicen sus líneas, aunque el número coincida; sin moneda se compara tal cual', () => {
+  assert.deepEqual(conLineas([{ rubro: 'Management', monto: 9000 }], { moneda: 'USD' }), []);
+  assert.deepEqual(conLineas([{ rubro: 'Management', monto: null }], { moneda: 'USD' }), [{ rubro: 'Management', lineas: dosDeManagement }]); // sigue al deal: vale en su moneda
+  assert.deepEqual(rubrosConLineas({ rubros: [{ rubro: 'Management', monto: 9000 }], rubrosDeal: rubrosConVariasLineas }), [{ rubro: 'Management', lineas: dosDeManagement }]);
+});
+await prueba('rubrosConLineas coincide con esEditado: un rubro editado nunca muestra líneas, y uno sin editar con varias líneas siempre las muestra', () => {
+  for (const monto of [null, 9000, 8999.996, 9001, 100, 0]) {
+    const p = { rubros: [{ rubro: 'Management' as const, monto }], rubrosDeal: rubrosConVariasLineas, moneda: 'MXN' as const, monedaDeal: 'MXN' as const };
+    assert.equal(rubrosConLineas(p).length === 1, !esEditado(p), `monto ${monto}`);
+  }
+});
+await prueba('cuentaDeLineas: suma las líneas de los rubros que se arman con varias; sin rubros, cero', () => {
+  assert.equal(cuentaDeLineas([]), 0);
+  assert.equal(cuentaDeLineas(conLineas([{ rubro: 'Management', monto: null }])), 2);
+  assert.equal(cuentaDeLineas(conLineas([{ rubro: 'Management', monto: null }, { rubro: 'Moderación', monto: null }, { rubro: 'Back office', monto: null }])), 5);
+});
+
+// Un deal con varias líneas por rubro, en dos cotizaciones incluidas, y lo que no cuenta: una cotización que no está incluida y una línea sin costo.
+const dealVarias = await dealGanado('Deal Varias Líneas', 'Ganado');
+const cVarias = await cotizacion(dealVarias, true);
+await linea(cVarias, 'Management', 'Coordinación de campo', 3, 1, 7450, 9685);
+await linea(cVarias, 'Management', 'Sesiones de análisis', 2, 3, 1150, 8970); // 2 × 3 = 6 unidades
+await linea(cVarias, 'Management', 'Informe ejecutivo', 1, 1, 4125, 5362.5);
+await linea(cVarias, 'Management', 'Beta de prueba', 1, 1, 2000, 2600);
+await linea(cVarias, 'Management', 'Alfa de prueba', 1, 1, 2000, 2600); // mismo costo que la anterior: va primero por nombre
+await linea(cVarias, 'Management', 'Línea marcada fuera', 1, 1, 1500, 1950, false); // esa marca no la saca
+await linea(cVarias, 'Management', 'Sin costo', 1, 1, 0, 0); // no cuenta
+await pg.query(
+  `insert into cotizacion_line_items (sub_rubro, cotizacion_id, rubro, cantidad, componentes, unit_cost, final_price) values ('   ', $1, 'Management', null, null, 3300, 4290)`,
+  [cVarias], // sin nombre, sin cantidad ni componentes: vale 1 × 1
+);
+await linea(cVarias, 'Moderación', 'Moderación única', 4, 1, 2100, 10920);
+await linea(cVarias, 'Back office', 'Oficina A', 1, 1, 900, 1170);
+await linea(cVarias, 'Back office', 'Oficina B', 1, 1, 1800, 2340);
+await linea(await cotizacion(dealVarias, true), 'Management', 'Adenda de sesiones', 1, 1, 5000, 6500); // otra cotización incluida: cuenta
+await linea(await cotizacion(dealVarias, false), 'Management', 'Versión vieja', 1, 1, 99999, 99999); // no incluida: no cuenta
+const varias = await proyectoBD('VARIAS', 'Cliente Uno', '2026-06-15', dealVarias);
+
+await prueba('el deal trae las líneas de cada rubro que se arma con 2 o más, de la mayor a la menor, y sumadas dan el costo del rubro', async () => {
+  const p = await enBD('VARIAS');
+  assert.ok(p, 'VARIAS debía salir con Management');
+  const m = p.rubrosDeal.Management;
+  assert.deepEqual(m.lineas.map((l: any) => [l.nombre, l.cantidad, l.precio, l.costo]), [
+    ['Coordinación de campo', 3, 7450, 22350],
+    ['Sesiones de análisis', 6, 1150, 6900],
+    ['Adenda de sesiones', 1, 5000, 5000],
+    ['Informe ejecutivo', 1, 4125, 4125],
+    ['Sin nombre', 1, 3300, 3300],
+    ['Alfa de prueba', 1, 2000, 2000],
+    ['Beta de prueba', 1, 2000, 2000],
+    ['Línea marcada fuera', 1, 1500, 1500],
+  ]);
+  assert.deepEqual([m.costo, m.conMarkup], [47175, 41957.5]); // los totales no cambian: salen de las mismas líneas
+  assert.equal(m.lineas.reduce((suma: number, l: any) => suma + l.costo, 0), m.costo);
+  assert.deepEqual(p.rubrosDeal['Moderación'], { costo: 8400, conMarkup: 10920 }); // una sola línea: no trae `lineas`
+  assert.deepEqual(p.rubrosDeal['Back office'].lineas.map((l: any) => [l.nombre, l.costo]), [['Oficina B', 1800], ['Oficina A', 900]]);
+  assert.equal(p.rubrosDeal['Back office'].costo, 2700);
+  // Lo que ve la tabla: el presupuesto es el Management del deal y sale de las 8 líneas.
+  assert.equal(presupuestoDe(p), 47175);
+  assert.equal(cuentaDeLineas(rubrosConLineas(p)), 8);
+});
+await prueba('las líneas llegan también en lo que se ofrece a mano (otros rubros del deal), y un deal repartido en varios proyectos las esconde junto con el Management', async () => {
+  const dealSolo = await dealGanado('Deal Solo Moderación', 'Ganado');
+  const cSolo = await cotizacion(dealSolo, true);
+  await linea(cSolo, 'Moderación', 'Moderación mañana', 2, 1, 3100, 4030);
+  await linea(cSolo, 'Moderación', 'Moderación tarde', 1, 1, 2400, 3120);
+  await proyectoBD('SOLO-MOD', 'Cliente Uno', '2026-06-20', dealSolo);
+  const d = (await leer()).disponibles.find((x: any) => x.codigo === 'SOLO-MOD');
+  assert.deepEqual(d.rubrosDeal['Moderación'].lineas.map((l: any) => [l.nombre, l.cantidad, l.precio, l.costo]), [['Moderación mañana', 2, 3100, 6200], ['Moderación tarde', 1, 2400, 2400]]);
+
+  const dealFrag = await dealGanado('Deal Fragmentado Con Líneas', 'Ganado');
+  const cFrag = await cotizacion(dealFrag, true);
+  await linea(cFrag, 'Management', 'Fragmento uno', 1, 1, 6200, 8060);
+  await linea(cFrag, 'Management', 'Fragmento dos', 1, 1, 3800, 4940);
+  await linea(cFrag, 'Back office', 'Apoyo A', 1, 1, 700, 910);
+  await linea(cFrag, 'Back office', 'Apoyo B', 1, 1, 500, 650);
+  const frag1 = await proyectoBD('FRAG-1', 'Cliente Uno', '2026-07-01', dealFrag);
+  await proyectoBD('FRAG-2', 'Cliente Uno', '2026-07-02', dealFrag);
+  let r = await leer();
+  for (const codigo of ['FRAG-1', 'FRAG-2']) {
+    const f = r.disponibles.find((x: any) => x.codigo === codigo);
+    assert.ok(f, `${codigo} debía ofrecerse a mano: su deal está repartido en dos proyectos`);
+    assert.equal(f.rubrosDeal.Management, undefined); // sin Management no hay líneas de Management
+    assert.deepEqual(f.rubrosDeal['Back office'].lineas.map((l: any) => l.nombre), ['Apoyo A', 'Apoyo B']);
+  }
+  // Un reparto que sigue al deal conserva su Management y, con él, sus líneas.
+  await guardar({ projectId: frag1, personas: ana100 });
+  const g = await enBD('FRAG-1');
+  assert.deepEqual(g.rubrosDeal.Management.lineas.map((l: any) => [l.nombre, l.costo]), [['Fragmento uno', 6200], ['Fragmento dos', 3800]]);
+  assert.equal(cuentaDeLineas(rubrosConLineas(g)), 2);
+  // Al escribir un monto a mano distinto, la pastilla se va (el monto ya no es la suma de las líneas).
+  await guardar({ projectId: frag1, rubros: [{ rubro: 'Management', monto: 5000 }], moneda: 'MXN', personas: ana100 });
+  r = await leer();
+  assert.equal(cuentaDeLineas(rubrosConLineas(r.proyectos.find((x: any) => x.codigo === 'FRAG-1'))), 0);
 });
 
 console.log(fallas ? `\n${fallas} de ${n} pruebas fallaron` : `\nlas ${n} pruebas pasaron`);

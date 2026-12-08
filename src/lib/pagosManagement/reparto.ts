@@ -35,8 +35,13 @@ export const RUBRO_CORTO: Record<Rubro, string> = {
   Management: 'Management', 'Reclutamiento e incentivos': 'Reclutamiento', 'Moderación': 'Moderación', 'Logística y operación': 'Logística', 'Back office': 'Back office',
 };
 
-/** Lo que dice el deal de un rubro: el costo (cantidad × componentes × costo unitario) de sus líneas en las cotizaciones incluidas, y lo mismo con markup. */
-export interface MontoRubro { costo: number; conMarkup: number }
+/** Una línea de la cotización con la que se arma el monto de un rubro: `cantidad` (cantidad × componentes) a `precio` cada una, que suman `costo`. */
+export interface LineaCotizada { nombre: string; cantidad: number; precio: number; costo: number }
+/**
+ * Lo que dice el deal de un rubro: el costo (cantidad × componentes × costo unitario) de sus líneas en las cotizaciones incluidas, y lo mismo con markup.
+ * `lineas` son las líneas de que sale ese costo, de la mayor a la menor, y solo vienen cuando son 2 o más: una sola línea no dice nada que no diga el rubro.
+ */
+export interface MontoRubro { costo: number; conMarkup: number; lineas?: LineaCotizada[] }
 /** Los rubros del deal que traen monto. */
 export type RubrosDeal = Partial<Record<Rubro, MontoRubro>>;
 /** Un rubro que forma parte del presupuesto de un proyecto; `monto` null = vale el que dice el deal. */
@@ -171,6 +176,28 @@ export const esEditado = (p: Pick<ProyectoManagement, 'rubros' | 'rubrosDeal'> &
 
 /** Los rubros del presupuesto en una línea: «Management + Moderación». */
 export const etiquetaRubros = (rubros: RubroPresupuesto[]): string => rubros.map((r) => RUBRO_CORTO[r.rubro]).join(' + ');
+
+/** Un rubro del presupuesto que se arma con 2 o más líneas de la cotización, con esas líneas. */
+export interface RubroConLineas { rubro: Rubro; lineas: LineaCotizada[] }
+
+/**
+ * Los rubros del presupuesto cuyo monto es lo que dice el deal y sale de 2 o más líneas de la cotización, con sus líneas: de dónde sale lo que se paga. Un monto
+ * escrito que ya no vale lo que dice el deal no es la suma de esas líneas, así que ese rubro no cuenta (uno escrito que vale lo mismo sí).
+ */
+export const rubrosConLineas = (p: Pick<ProyectoManagement, 'rubros' | 'rubrosDeal'> & Partial<Pick<ProyectoManagement, 'moneda' | 'monedaDeal'>>): RubroConLineas[] => {
+  const mismaMoneda = !p.moneda || !p.monedaDeal || p.moneda === p.monedaDeal;
+  const salida: RubroConLineas[] = [];
+  for (const r of p.rubros) {
+    const lineas = p.rubrosDeal[r.rubro]?.lineas;
+    if (!lineas || lineas.length < 2) continue;
+    if (r.monto !== null && !(mismaMoneda && Math.abs(r.monto - costoDealDe(p.rubrosDeal, r.rubro)) < 0.005)) continue;
+    salida.push({ rubro: r.rubro, lineas });
+  }
+  return salida;
+};
+
+/** Cuántas líneas de cotización arman el presupuesto, contando solo los rubros que se arman con 2 o más (lo que muestra la pastilla de la tabla). */
+export const cuentaDeLineas = (rubros: RubroConLineas[]): number => rubros.reduce((suma, r) => suma + r.lineas.length, 0);
 
 /** El primer problema de los rubros del presupuesto, en palabras llanas, o null si están bien. */
 export function validarRubros(rubros: RubroPresupuesto[]): string | null {
