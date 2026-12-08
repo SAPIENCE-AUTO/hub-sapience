@@ -153,8 +153,17 @@ export const montoDeRubro = (rubrosDeal: RubrosDeal, r: RubroPresupuesto): numbe
 /** El presupuesto de hoy: la suma de sus rubros. */
 export const presupuestoDe = (p: Pick<ProyectoManagement, 'rubros' | 'rubrosDeal'>): number => redondear(p.rubros.reduce((s, r) => s + montoDeRubro(p.rubrosDeal, r), 0));
 
-/** ¿Se cambió algún monto respecto al deal? Solo cuenta donde el deal trae un monto con el cual comparar. */
-export const esEditado = (p: Pick<ProyectoManagement, 'rubros' | 'rubrosDeal'>): boolean => p.rubros.some((r) => r.monto !== null && costoDealDe(p.rubrosDeal, r.rubro) > 0);
+/**
+ * ¿Se cambió algún monto respecto al deal? Solo cuenta donde el deal trae un monto con el cual comparar, y un monto escrito que vale lo mismo que dice el deal (en su
+ * misma moneda) no es un cambio: así el histórico cargado con montos a mano no sale marcado como «editado» donde coincide con el deal.
+ */
+export const esEditado = (p: Pick<ProyectoManagement, 'rubros' | 'rubrosDeal'> & Partial<Pick<ProyectoManagement, 'moneda' | 'monedaDeal'>>): boolean => {
+  const mismaMoneda = !p.moneda || !p.monedaDeal || p.moneda === p.monedaDeal;
+  return p.rubros.some((r) => {
+    const costo = costoDealDe(p.rubrosDeal, r.rubro);
+    return r.monto !== null && costo > 0 && !(mismaMoneda && Math.abs(r.monto - costo) < 0.005);
+  });
+};
 
 /** Los rubros del presupuesto en una línea: «Management + Moderación». */
 export const etiquetaRubros = (rubros: RubroPresupuesto[]): string => rubros.map((r) => RUBRO_CORTO[r.rubro]).join(' + ');

@@ -105,6 +105,13 @@ await prueba('esEditado y etiquetaRubros: «editado» solo si cambió un monto q
   assert.equal(esEditado({ rubrosDeal: DEAL, rubros: [{ rubro: 'Management', monto: null }, { rubro: 'Moderación', monto: 5000 }] }), true);
   assert.equal(esEditado({ rubrosDeal: DEAL, rubros: [{ rubro: 'Management', monto: null }, { rubro: 'Back office', monto: 3000 }] }), false); // el deal no trae Back office
   assert.equal(esEditado({ rubrosDeal: {}, rubros: [{ rubro: 'Management', monto: 3000 }] }), false);
+  // Un monto escrito a mano que vale lo mismo que dice el deal (misma moneda) no es un cambio; en otra moneda, aunque el número coincida, sí.
+  assert.equal(esEditado({ rubrosDeal: DEAL, rubros: [{ rubro: 'Management', monto: 25000 }] }), false);
+  assert.equal(esEditado({ rubrosDeal: DEAL, rubros: [{ rubro: 'Management', monto: 25000.004 }] }), false);
+  assert.equal(esEditado({ rubrosDeal: DEAL, rubros: [{ rubro: 'Management', monto: 25000 }], moneda: 'MXN', monedaDeal: 'MXN' }), false);
+  assert.equal(esEditado({ rubrosDeal: DEAL, rubros: [{ rubro: 'Management', monto: 25000 }], moneda: 'MXN', monedaDeal: 'USD' }), true);
+  assert.equal(esEditado({ rubrosDeal: DEAL, rubros: [{ rubro: 'Management', monto: 25000.02 }], moneda: 'MXN', monedaDeal: 'MXN' }), true);
+  assert.equal(esEditado({ rubrosDeal: DEAL, rubros: [{ rubro: 'Management', monto: 25000 }, { rubro: 'Moderación', monto: 100 }] }), true);
   assert.equal(etiquetaRubros([{ rubro: 'Management', monto: null }, { rubro: 'Moderación', monto: null }, { rubro: 'Logística y operación', monto: null }]), 'Management + Moderación + Logística');
   assert.equal(etiquetaRubros([{ rubro: 'Reclutamiento e incentivos', monto: null }]), 'Reclutamiento');
 });
