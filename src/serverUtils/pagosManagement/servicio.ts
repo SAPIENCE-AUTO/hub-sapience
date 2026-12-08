@@ -21,8 +21,10 @@ const monedaDe = (texto?: string | null): Moneda => MONEDAS.find((m) => (texto ?
 const sinNulos = <T>(v: T | null | undefined): T | undefined => v ?? undefined;
 const numero = (v: unknown): number => Number(v ?? 0);
 
-// Lo que un deal dice de cada rubro es lo que sale en la pestaña Presupuesto del proyecto (getProjectBudget): las líneas del rubro en las
-// cotizaciones incluidas, sin las excluidas del presupuesto y con total mayor a cero. «costo» es cantidad × componentes × costo unitario.
+// Lo que un deal dice de cada rubro es lo que se cotizó: las líneas del rubro en las cotizaciones marcadas «Incluida» del deal, con total mayor a cero.
+// «costo» es cantidad × componentes × costo unitario. NO se respeta la marca «fuera del presupuesto del proyecto» (included_in_budget) que deja
+// «Aprobar deal»: esa marca solo decide qué líneas ve el equipo en el presupuesto del proyecto (getProjectBudget) y en muchos deals dejó fuera justo el
+// Management (2026-08-10, en bloque); para pagar management cuenta lo cotizado, no lo que se le muestra al equipo.
 const RUBROS_DEL_DEAL = `
   with por_rubro as (
     select c.deal_id, li.rubro,
@@ -30,7 +32,7 @@ const RUBROS_DEL_DEAL = `
            sum(coalesce(li.final_price, 0)) as con_markup
       from cotizaciones c
       join cotizacion_line_items li on li.cotizacion_id = c.id
-     where c.included is true and li.rubro is not null and li.included_in_budget is not false
+     where c.included is true and li.rubro is not null
        and coalesce(li.cantidad, 1) * coalesce(li.componentes, 1) * coalesce(li.unit_cost, 0) > 0
      group by c.deal_id, li.rubro
   ), rubros_deal as (
@@ -60,15 +62,23 @@ export async function listarPagosManagement(db: Consulta = pool): Promise<PagosM
     : { columnas: `, r.id as reparto_id, r.moneda`, unir: 'left join pagos_management_proyectos r on r.project_id = p.id' };
 
   const [proyectosBD, usuariosBD, dealsBD] = await Promise.all([
-    // El deal de un proyecto, para esto, es el que se le asignó aquí o, si no, el vinculado.
+    // El deal de un proyecto, para esto, es el que se le asignó aquí o, si no, el vinculado. `deal_sin_incluida`: tiene cotizaciones con montos pero
+    // ninguna está marcada «Incluida» (por eso no trae nada); se avisa en el diálogo para que se marque o se escriba el monto.
     db.query(`${RUBROS_DEL_DEAL}
       select p.id as project_id, p.project_code, p.full_name, p.client, p.status, p.start_date::text as start_date,
              p.deal_vinculado_id, p.deal_asignado_id, dv.deal_name as deal_vinculado_nombre, coalesce(p.deal_asignado_id, p.deal_vinculado_id) as deal_id,
-             d.deal_name, d.currency as deal_currency, coalesce(m.rubros, '{}'::jsonb) as rubros_deal${registro.columnas}
+             d.deal_name, d.currency as deal_currency, coalesce(m.rubros, '{}'::jsonb) as rubros_deal,
+             (coalesce(cr.incluidas, 0) = 0 and coalesce(cr.lineas_con_costo, 0) > 0) as deal_sin_incluida${registro.columnas}
         from projects p
         left join deals dv on dv.id = p.deal_vinculado_id
         left join deals d on d.id = coalesce(p.deal_asignado_id, p.deal_vinculado_id)
         left join rubros_deal m on m.deal_id = coalesce(p.deal_asignado_id, p.deal_vinculado_id)
+        left join (
+          select c.deal_id, count(distinct c.id) filter (where c.included is true) as incluidas,
+                 count(li.id) filter (where coalesce(li.cantidad, 1) * coalesce(li.componentes, 1) * coalesce(li.unit_cost, 0) > 0) as lineas_con_costo
+            from cotizaciones c left join cotizacion_line_items li on li.cotizacion_id = c.id
+           group by c.deal_id
+        ) cr on cr.deal_id = coalesce(p.deal_asignado_id, p.deal_vinculado_id)
         ${registro.unir}
        where p.project_code is not null
        order by p.start_date desc nulls last, p.project_code`),
@@ -88,7 +98,7 @@ export async function listarPagosManagement(db: Consulta = pool): Promise<PagosM
     // Cómo se cotizó el Management de esos deals, por precio unitario: «40 × $2,000».
     `select c.deal_id, li.unit_cost as precio, sum(coalesce(li.cantidad, 1) * coalesce(li.componentes, 1)) as cantidad
        from cotizaciones c join cotizacion_line_items li on li.cotizacion_id = c.id
-      where c.deal_id = any($1::uuid[]) and c.included is true and li.rubro = 'Management' and li.included_in_budget is not false
+      where c.deal_id = any($1::uuid[]) and c.included is true and li.rubro = 'Management'
         and coalesce(li.cantidad, 1) * coalesce(li.componentes, 1) * coalesce(li.unit_cost, 0) > 0
       group by c.deal_id, li.unit_cost
       order by c.deal_id, li.unit_cost`,
@@ -142,6 +152,7 @@ export async function listarPagosManagement(db: Consulta = pool): Promise<PagosM
     const delDeal = {
       dealId: f.deal_id ?? null, dealVinculadoId: f.deal_vinculado_id ?? null, dealAsignadoId: f.deal_asignado_id ?? null,
       ...(f.deal_vinculado_nombre ? { dealVinculadoNombre: f.deal_vinculado_nombre as string } : {}), ...(dealFragmentado ? { dealFragmentado: true } : {}),
+      ...(f.deal_sin_incluida ? { dealSinCotizacionIncluida: true } : {}),
     };
     // Sin reparto y sin management en el deal no hay nada que repartir todavía: se puede agregar a mano.
     if (!f.reparto_id && (rubrosDeal.Management?.costo ?? 0) <= 0) {

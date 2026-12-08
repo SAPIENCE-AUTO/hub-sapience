@@ -34,6 +34,7 @@ const proyectoNuevo = (p: ProyectoDisponible): ProyectoManagement => ({
   repartoId: null, projectId: p.projectId, codigo: p.codigo, nombre: p.nombre, cliente: p.cliente, estado: p.estado, inicio: p.inicio, dealNombre: p.dealNombre,
   rubrosDeal: p.rubrosDeal, monedaDeal: p.monedaDeal, rubros: rubrosPorOmision(), moneda: p.monedaDeal, personas: [], eliminado: false,
   dealId: p.dealId, dealVinculadoId: p.dealVinculadoId, dealVinculadoNombre: p.dealVinculadoNombre, dealAsignadoId: p.dealAsignadoId, dealFragmentado: p.dealFragmentado,
+  dealSinCotizacionIncluida: p.dealSinCotizacionIncluida,
 });
 
 const CLASE_FILTRO = 'h-9 rounded-[10px] border bg-background px-2.5 text-xs font-semibold outline-none focus:ring-2 focus:ring-[#0F3D4D]/40';

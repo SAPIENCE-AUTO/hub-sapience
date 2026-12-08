@@ -34,6 +34,7 @@ export default createEndpoint({
       dealVinculadoNombre: z.string().optional(),
       dealAsignadoId: z.string().nullable().optional(),
       dealFragmentado: z.boolean().optional(),
+      dealSinCotizacionIncluida: z.boolean().optional(),
     })),
     disponibles: z.array(z.object({
       projectId: z.string(),
@@ -50,6 +51,7 @@ export default createEndpoint({
       dealVinculadoNombre: z.string().optional(),
       dealAsignadoId: z.string().nullable().optional(),
       dealFragmentado: z.boolean().optional(),
+      dealSinCotizacionIncluida: z.boolean().optional(),
     })),
     /** Los deals con Management cotizado a los que se les asignan proyectos (los ganados y los que ya tienen alguno), con lo que cotizaron y cómo. */
     deals: z.array(z.object({

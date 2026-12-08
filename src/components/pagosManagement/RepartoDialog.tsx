@@ -330,6 +330,7 @@ export function RepartoDialog({ proyecto, deals, asignados, dealInicial, usuario
                       {costo > 0
                         ? <span>Del deal: <span className="font-semibold text-foreground/80">{fmtMonto(costo, monedaDeal)}</span> (con markup {fmtMonto(rubrosDeal[f.rubro]?.conMarkup ?? 0, monedaDeal)})</span>
                         : <span>{f.rubro === 'Management' && mostrarSaldo ? 'Escribe cuánto se lleva de este deal.'
+                          : dealId && !cambiaDeDeal && proyecto.dealSinCotizacionIncluida ? 'Ninguna cotización del deal está marcada «Incluida» (pestaña Cotizaciones del deal): márcala para que traiga el monto, o escríbelo.'
                           : dealId ? `El deal no tiene monto de ${f.rubro}: escríbelo.` : 'El proyecto no tiene deal: escribe el monto.'}</span>}
                       {editado && (
                         <>

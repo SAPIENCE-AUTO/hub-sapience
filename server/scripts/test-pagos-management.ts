@@ -502,13 +502,13 @@ const proyectoBD = (codigo: string, cliente: string, inicio: string | null, deal
   id(`insert into projects (project_code, full_name, client, status, start_date, deal_vinculado_id) values ($1, $2, $3, 'En curso', $4, $5)`, [codigo, `${codigo} completo`, cliente, inicio, dealId]);
 
 // Deal de ALFA (MXN): dos líneas de Management que cuentan (25,000 + 2×5,000), una de Moderación (8,000), una de Back office con costo 0 que no cuenta, y
-// otras que no cuentan: una excluida del presupuesto y toda una cotización no incluida (o sin marcar).
+// otras que no cuentan: toda una cotización no incluida (o sin marcar). (La marca «fuera del presupuesto del proyecto» de una línea NO la saca: ver
+// «la marca fuera del presupuesto del proyecto no cuenta», al final.)
 const dealAlfa = await deal('Deal Alfa', 'MXN 🇲🇽');
 const cAlfa = await cotizacion(dealAlfa, true);
 await linea(cAlfa, 'Management', 'Management Cuali', 1, 1, 25000, 37500);
 await linea(cAlfa, 'Management', 'Management Fase 2', 2, 1, 5000, 15000, true);
 await linea(cAlfa, 'Moderación', 'Moderación', 1, 1, 8000, 12000);
-await linea(cAlfa, 'Management', 'Excluida', 1, 1, 99999, 99999, false);
 await linea(cAlfa, 'Back office', 'Sin costo', 1, 1, 0, 0);
 await linea(await cotizacion(dealAlfa, false), 'Management', 'Otra cotización', 1, 1, 77777, 77777);
 await linea(await cotizacion(dealAlfa, null), 'Management', 'Cotización sin marcar', 1, 1, 66666, 66666);
@@ -556,11 +556,11 @@ await prueba('solo Sergio: otra persona y quien no ha entrado reciben «no autor
     await assert.rejects(() => savePagosManagementReparto.run({ projectId: alfa, rubros: rubrosPorOmision(), moneda: null, personas: [] }, contexto), rechazadoPor(codigo));
   }
 });
-await prueba('lo que dice el deal de cada rubro es lo de la pestaña Presupuesto: líneas de cotizaciones incluidas, con costo y no excluidas', async () => {
+await prueba('lo que dice el deal de cada rubro es lo cotizado: líneas de cotizaciones incluidas y con costo', async () => {
   const r = await leer();
   assert.equal(r.sinTablas, false);
   const alfa_ = r.proyectos.find((p: any) => p.codigo === 'ALFA');
-  // Management: 25,000 + 2×5,000 (35,000; con markup 37,500 + 15,000); Moderación: 8,000. Sin Back office (costo 0), sin lo excluido ni lo de cotizaciones no incluidas.
+  // Management: 25,000 + 2×5,000 (35,000; con markup 37,500 + 15,000); Moderación: 8,000. Sin Back office (costo 0) ni lo de cotizaciones no incluidas.
   assert.deepEqual(alfa_.rubrosDeal, { Management: { costo: 35000, conMarkup: 52500 }, 'Moderación': { costo: 8000, conMarkup: 12000 } });
   assert.deepEqual([alfa_.monedaDeal, alfa_.moneda, alfa_.rubros], ['MXN', 'MXN', [{ rubro: 'Management', monto: null }]]);
   const beta_ = r.proyectos.find((p: any) => p.codigo === 'BETA');
@@ -778,7 +778,7 @@ await prueba('si falta la tabla de rubros (el código nuevo antes que el script)
 });
 
 // ── deals que se fragmentan en proyectos, de punta a punta ───────────────────
-// «Deal Fragmentado»: 40 sesiones a $2,000 y 6 a $12,000 (152,000 de Management); una línea excluida y otra de Moderación no cuentan. «Deal Chico» es chico
+// «Deal Fragmentado»: 40 sesiones a $2,000 y 6 a $12,000 (152,000 de Management); una línea de Moderación no cuenta como Management. «Deal Chico» es chico
 // (2 × 3 × $1,000 = 6,000) para probar que se puede pasar. «Deal Prospecto» no está ganado ni tiene proyectos: no se ofrece. «Deal Gemelo» tiene dos
 // proyectos vinculados (se fragmenta sin que nadie asigne nada).
 const dealGanado = async (nombre: string, fase: string) => {
@@ -790,7 +790,6 @@ const dealUno = await dealGanado('Deal Fragmentado', 'Ganado');
 const cUno = await cotizacion(dealUno, true);
 await linea(cUno, 'Management', 'Management por sesión A', 40, 1, 2000, 120000);
 await linea(cUno, 'Management', 'Management por sesión B', 6, 1, 12000, 108000);
-await linea(cUno, 'Management', 'Excluida', 1, 1, 99999, 99999, false);
 await linea(cUno, 'Moderación', 'Moderación', 1, 1, 8000, 12000);
 const dealDos = await dealGanado('Deal Chico', 'Ganado');
 await linea(await cotizacion(dealDos, true), 'Management', 'Con componentes', 2, 3, 1000, 1500);
@@ -930,6 +929,69 @@ await prueba('«quitar reparto» con el deal en null deja al proyecto como si nu
   const p = r.disponibles.find((x: any) => x.codigo === 'PROG-1');
   assert.deepEqual([p.dealId, p.dealAsignadoId, p.dealNombre], [null, null, undefined]);
   assert.deepEqual((await resumen(dealUno)).proyectos.map((x) => x.codigo), ['MADRE']);
+});
+
+// ── la marca «fuera del presupuesto del proyecto» no saca lo cotizado ─────────
+// «Aprobar deal» marca qué líneas ve el equipo en el presupuesto del proyecto y en muchos deals dejó fuera justo el Management (a veces todo el deal). Para
+// pagar management cuenta lo cotizado en las cotizaciones «Incluida», no esa marca; lo que no cuenta sigue siendo toda cotización que no está incluida.
+const dealMarcado = await dealGanado('Deal Marcado', 'Ganado');
+const cMarcado = await cotizacion(dealMarcado, true);
+await linea(cMarcado, 'Management', 'Management etapa uno', 1, 1, 18000, 27000, false);
+await linea(cMarcado, 'Management', 'Management etapa dos', 1, 1, 32000, 41600, false);
+await linea(cMarcado, 'Moderación', 'Moderación', 5, 1, 2400, 15600, false);
+await linea(cMarcado, 'Reclutamiento e incentivos', 'Reclutamiento', 2, 4, 900, 10800, true);
+await linea(await cotizacion(dealMarcado, false), 'Management', 'Versión descartada', 1, 1, 88888, 88888, false);
+const marcado = await proyectoBD('MARCADO', 'Cliente Uno', '2026-04-06', dealMarcado);
+const enBD = async (codigo: string) => (await leer()).proyectos.find((p: any) => p.codigo === codigo);
+
+await prueba('las líneas marcadas «fuera del presupuesto del proyecto» cuentan: el deal trae todo lo cotizado en sus cotizaciones incluidas', async () => {
+  const p = await enBD('MARCADO');
+  assert.ok(p, 'MARCADO debía salir con Management (todas sus líneas están marcadas fuera)');
+  assert.deepEqual(p.rubrosDeal, {
+    Management: { costo: 50000, conMarkup: 68600 },
+    'Moderación': { costo: 12000, conMarkup: 15600 },
+    'Reclutamiento e incentivos': { costo: 7200, conMarkup: 10800 },
+  });
+  assert.equal(p.dealSinCotizacionIncluida, undefined);
+  const d = (await leer()).deals.find((x: any) => x.nombre === 'Deal Marcado');
+  assert.deepEqual([d.cotizado, d.unidades], [50000, [{ precio: 18000, cantidad: 1 }, { precio: 32000, cantidad: 1 }]]);
+});
+await prueba('un reparto que sigue al deal vale lo cotizado aunque las líneas estén marcadas fuera; y se le puede asignar ese deal a otro proyecto', async () => {
+  await guardar({ projectId: marcado, personas: ana100 });
+  assert.equal(presupuestoDe(await enBD('MARCADO')), 50000);
+  const otro = await proyectoBD('OTRO-MARCADO', 'Cliente Uno', '2026-06-01', null);
+  await guardar({ projectId: otro, dealId: dealMarcado, rubros: [{ rubro: 'Management', monto: 20000 }], moneda: 'MXN', personas: ana100 });
+  const o = await enBD('OTRO-MARCADO');
+  assert.deepEqual([o.dealAsignadoId, managementDe(o)], [dealMarcado, 20000]);
+  assert.equal(presupuestoDe(await enBD('MARCADO')), 50000); // sigue al deal aunque ahora esté repartido en dos proyectos
+});
+await prueba('un deal con cotizaciones con montos pero ninguna «Incluida» lo avisa; al marcarla trae el monto; sin montos o con alguna incluida no avisa', async () => {
+  const dealSin = await dealGanado('Deal Sin Incluida', 'Ganado');
+  const cSin = await cotizacion(dealSin, false);
+  await linea(cSin, 'Management', 'Management', 1, 1, 30000, 45000);
+  await linea(await cotizacion(dealSin, null), 'Moderación', 'Moderación', 1, 1, 8000, 12000);
+  const dealVacio = await dealGanado('Deal Vacío', 'Ganado');
+  await cotizacion(dealVacio, false); // sin líneas: marcarla no traería nada, así que no se avisa
+  const sinIncluida = await proyectoBD('SIN-INCLUIDA', 'Cliente Uno', '2026-05-01', dealSin);
+  await proyectoBD('SIN-LINEAS', 'Cliente Uno', '2026-05-02', dealVacio);
+
+  let r = await leer();
+  const a = r.disponibles.find((p: any) => p.codigo === 'SIN-INCLUIDA');
+  assert.deepEqual([a.rubrosDeal, a.dealSinCotizacionIncluida], [{}, true]);
+  assert.equal(r.disponibles.find((p: any) => p.codigo === 'SIN-LINEAS').dealSinCotizacionIncluida, undefined);
+  assert.equal(r.disponibles.find((p: any) => p.codigo === 'GAMA').dealSinCotizacionIncluida, undefined); // su cotización sí está incluida: solo que no trae Management
+  assert.equal(r.disponibles.find((p: any) => p.codigo === 'DELTA').dealSinCotizacionIncluida, undefined); // sin deal
+  assert.equal(r.proyectos.find((p: any) => p.codigo === 'MARCADO').dealSinCotizacionIncluida, undefined);
+
+  // Con un monto escrito a mano ya está en la lista de repartos, y el aviso sigue ahí.
+  await guardar({ projectId: sinIncluida, rubros: [{ rubro: 'Management', monto: 45000 }], moneda: 'MXN', personas: ana100 });
+  assert.equal((await enBD('SIN-INCLUIDA')).dealSinCotizacionIncluida, true);
+
+  // Al marcar la cotización como incluida, el deal ya trae su Management y el aviso se va.
+  await pg.query(`update cotizaciones set included = true where id = $1`, [cSin]);
+  r = await leer();
+  const b = r.proyectos.find((p: any) => p.codigo === 'SIN-INCLUIDA');
+  assert.deepEqual([b.rubrosDeal.Management, b.dealSinCotizacionIncluida], [{ costo: 30000, conMarkup: 45000 }, undefined]);
 });
 
 console.log(fallas ? `\n${fallas} de ${n} pruebas fallaron` : `\nlas ${n} pruebas pasaron`);

@@ -88,6 +88,8 @@ export interface ProyectoDisponible {
   dealAsignadoId?: string | null;
   /** El deal está repartido entre varios proyectos: su Management no se le ofrece a este como suyo, se escribe lo que se lleva. */
   dealFragmentado?: boolean;
+  /** El deal tiene cotizaciones con montos pero ninguna está marcada «Incluida»: por eso no trae nada (se marca en la pestaña Cotizaciones del deal o se escribe el monto). */
+  dealSinCotizacionIncluida?: boolean;
 }
 
 export interface ProyectoManagement {
@@ -102,7 +104,7 @@ export interface ProyectoManagement {
   /** Inicio del proyecto (AAAA-MM-DD). */
   inicio?: string;
   dealNombre?: string;
-  /** Lo que dice el deal, rubro por rubro: el costo sin markup (el de la pestaña Presupuesto del proyecto) y, de referencia, con markup. */
+  /** Lo que dice el deal, rubro por rubro: lo cotizado en sus cotizaciones «Incluida», el costo sin markup y, de referencia, con markup. */
   rubrosDeal: RubrosDeal;
   monedaDeal: Moneda;
   /** Los rubros que forman el presupuesto, en su orden. Por omisión solo Management; cada uno vale lo del deal salvo que se haya puesto un monto a mano. */
@@ -119,6 +121,8 @@ export interface ProyectoManagement {
   dealAsignadoId?: string | null;
   /** El deal está repartido entre varios proyectos: sin reparto propio, su Management no se le ofrece a este como suyo (se escribe lo que se lleva). */
   dealFragmentado?: boolean;
+  /** El deal tiene cotizaciones con montos pero ninguna está marcada «Incluida»: por eso no trae nada (se marca en la pestaña Cotizaciones del deal o se escribe el monto). */
+  dealSinCotizacionIncluida?: boolean;
 }
 
 export interface PagosManagement {
