@@ -741,6 +741,12 @@ create index on board_columns (column_type);
 create index on cell_values (board_id);
 create index on cell_values (row_id);
 create index on cell_values (board_id, row_id, column_id);
+-- Buscar las celdas de UNA columna sin saber el tablero (deleteBoardColumn.ts al borrar una columna, duplicateGroup.ts al
+-- duplicar un grupo, limpiezas por columna): el índice de arriba solo sirve si se conoce board_id (es su primera parte), así que
+-- Postgres recorría ENTERO ese índice de 1.2 GB: de 20 a 90 s y de 0.4 a 1.2 GB leídos del disco por búsqueda. Fueron ~190 GB en
+-- 4 meses, el mayor gasto vivo del «Disk IO Budget» de Supabase (aviso del 2026-12-08). Se crea en producción con
+-- server/scripts/add-cell-values-column-id-index.ts (create index concurrently: no bloquea escrituras).
+create index on cell_values (column_id);
 -- getDashboardData.ts filtra "¿en qué celdas está asignado este usuario?"
 -- (text_value = user.id) para calcular tareas/eventos asignados por columna
 -- dinámica. Sin índice en text_value, Postgres hacía Parallel Seq Scan sobre
