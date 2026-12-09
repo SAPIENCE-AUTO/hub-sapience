@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { createEndpoint, PurchaseOrders, PoLineItems, PoAuditLog, ZiteError } from '../../server/compat';
+import { createEndpoint, PurchaseOrders, PoLineItems, PoAuditLog, ZiteError, pool } from '../../server/compat';
 import { publishEvent } from '../lib/ably';
+import { patronSqlNumeroOdc, siguienteNumeroOdc } from '../serverUtils/poNumbering';
 
 const lineItemInput = z.object({
   id: z.string().optional(),
@@ -83,27 +84,28 @@ export default createEndpoint({
       };
       const prefix = rest.category ? (categoryPrefixes[rest.category] ?? 'OC') : 'OC';
 
-      const [page1, page2] = await Promise.all([
-        PurchaseOrders.findAll({ limit: 2000, fields: ['poNumber'] }),
-        PurchaseOrders.findAll({ limit: 2000, fields: ['poNumber'], offset: 2000 }),
-      ]);
-      const allPoNumbers = [...page1.records, ...page2.records]
-        .map(r => String(r.poNumber ?? ''))
-        .filter(Boolean);
-
-      // Find the max number among existing POs in the 03xxx series for this prefix
-      const seriesPrefix = `${prefix}-03`;
-      const seriesNums = allPoNumbers
-        .filter(n => n.startsWith(seriesPrefix))
-        .map(n => parseInt(n.slice(prefix.length + 1), 10))
-        .filter(n => !isNaN(n));
-      const maxNum = seriesNums.length > 0 ? Math.max(...seriesNums) : 3000;
-      const nextNum = maxNum + 1;
-      const poNumber = `${prefix}-${String(nextNum).padStart(5, '0')}`;
-
-      const record = await PurchaseOrders.create({
-        record: { ...fields, poNumber, createdBy: context.user!.email, status: 'Borrador', origen: 'Sistema' },
-      });
+      // El número sale del mayor que ya existe de este prefijo, preguntándole a la base (no de una lista de las primeras
+      // 4,000 ODC) y sin tope: ver serverUtils/poNumbering.ts. Escoger el número y guardar la ODC van en una sola
+      // transacción con un candado por prefijo: dos personas que crean una ODC del mismo tipo al mismo tiempo esperan su
+      // turno en vez de leer el mismo último número y repetirlo.
+      const client = await pool.connect();
+      let poNumber: string;
+      let record: Record<string, any>;
+      try {
+        await client.query('begin');
+        await client.query('select pg_advisory_xact_lock(hashtext($1))', [`odc-numero:${prefix}`]);
+        const { rows } = await client.query('select po_number, origen from purchase_orders where po_number ~ $1', [patronSqlNumeroOdc(prefix)]);
+        poNumber = siguienteNumeroOdc(prefix, rows.map((r: { po_number: string; origen: string | null }) => ({ poNumber: String(r.po_number), origen: r.origen })));
+        record = await PurchaseOrders.create({
+          record: { ...fields, poNumber, createdBy: context.user!.email, status: 'Borrador', origen: 'Sistema' },
+        }, client);
+        await client.query('commit');
+      } catch (e) {
+        try { await client.query('rollback'); } catch { /* la conexión ya murió */ }
+        throw e;
+      } finally {
+        client.release();
+      }
       poId = record.id;
 
       await PoAuditLog.create({
