@@ -58,18 +58,6 @@ await prueba('tramo: pagado, por iniciar, sin fecha, atrasado, esta semana y por
   assert.deepEqual(R.tramoDe(p('A', { scheduledPaymentDate: '2026-11-09' }), HOY), { tramo: 'por_vencer', dias: 8 });
   assert.equal(R.tramoDe(p('A', { scheduledPaymentDate: '2026-10-12T00:00:00.000Z' }), HOY).tramo, 'atrasado', 'la fecha con hora también sirve');
 });
-await prueba('texto bajo la pastilla: «hace 20 días», «ayer», «hoy», «mañana», «en 5 días»', () => {
-  const t = (fecha?: string, extra = {}) => R.textoVencimiento(R.tramoDe(p('A', { scheduledPaymentDate: fecha, ...extra }), HOY));
-  assert.equal(t('2026-10-12'), 'hace 20 días');
-  assert.equal(t('2026-10-31'), 'ayer');
-  assert.equal(t('2026-11-01'), 'hoy');
-  assert.equal(t('2026-11-02'), 'mañana');
-  assert.equal(t('2026-11-06'), 'en 5 días');
-  assert.equal(t('2026-12-15'), 'en 44 días');
-  assert.equal(t(undefined), 'falta la fecha');
-  assert.equal(t(undefined, { phase: 'Por iniciar' }), 'sin iniciar');
-  assert.equal(t('2026-10-12', { status: 'Pagado' }), 'cobrado');
-});
 const muestra = [
   p('AURORA', { collectionAmount: 450000, scheduledPaymentDate: '2026-10-12' }),
   p('BRUJULA', { collectionAmount: 380000, scheduledPaymentDate: '2026-10-28' }),
@@ -108,6 +96,113 @@ await prueba('orden por urgencia: atrasados del más viejo, luego esta semana y 
   const antes = muestra.map(x => x.projectCode);
   R.ordenarPorUrgencia(muestra, HOY);
   assert.deepEqual(muestra.map(x => x.projectCode), antes, 'no cambia el arreglo original');
+});
+await prueba('antigüedad del atraso: 1 a 30, 31 a 60, 61 a 90 y más de 90 días, y solo para lo atrasado', () => {
+  assert.equal(R.antiguedadDe(1), 'a1_30');
+  assert.equal(R.antiguedadDe(30), 'a1_30');
+  assert.equal(R.antiguedadDe(31), 'a31_60');
+  assert.equal(R.antiguedadDe(60), 'a31_60');
+  assert.equal(R.antiguedadDe(61), 'a61_90');
+  assert.equal(R.antiguedadDe(90), 'a61_90');
+  assert.equal(R.antiguedadDe(91), 'a91_mas');
+  assert.equal(R.antiguedadDe(447), 'a91_mas');
+  assert.equal(R.antiguedadDeProceso(p('A', { scheduledPaymentDate: '2026-10-12' }), HOY), 'a1_30', '20 días de atraso');
+  assert.equal(R.antiguedadDeProceso(p('A', { scheduledPaymentDate: '2026-08-20' }), HOY), 'a61_90', '73 días de atraso');
+  assert.equal(R.antiguedadDeProceso(p('A', { scheduledPaymentDate: '2026-11-01' }), HOY), undefined, 'vence hoy: no está atrasada');
+  assert.equal(R.antiguedadDeProceso(p('A'), HOY), undefined, 'sin fecha');
+  assert.equal(R.antiguedadDeProceso(p('A', { status: 'Pagado', scheduledPaymentDate: '2026-01-01' }), HOY), undefined, 'cobrada');
+  assert.deepEqual(R.ANTIGUEDADES.map(a => R.TEXTO_ANTIGUEDAD[a]), ['1 a 30 días', '31 a 60 días', '61 a 90 días', 'Más de 90 días']);
+});
+await prueba('por cobrar con y sin IVA, y lo atrasado partido por antigüedad (cada moneda aparte)', () => {
+  const iva = [
+    p('A1', { collectionAmount: 1160, subtotal: 1000, scheduledPaymentDate: '2026-10-12' }),
+    p('A2', { collectionAmount: 2320, subtotal: 2000, scheduledPaymentDate: '2026-09-20' }),
+    p('A3', { collectionAmount: 580, subtotal: 500, scheduledPaymentDate: '2026-08-20' }),
+    p('A4', { collectionAmount: 1160, subtotal: 1000, scheduledPaymentDate: '2026-05-01' }),
+    p('A5', { collectionAmount: 1160, subtotal: 1000, scheduledPaymentDate: '2026-12-01' }),
+    p('A6', { collectionAmount: 700 }),
+    p('A7', { collectionAmount: 5000, subtotal: 5000, currency: 'USD', scheduledPaymentDate: '2026-10-01' }),
+    p('A8', { collectionAmount: 9999, subtotal: 8620, status: 'Pagado', paidAt: '2026-10-05' }),
+    p('A9', { collectionAmount: 4000, subtotal: 3448, phase: 'Por iniciar' }),
+  ];
+  const mxn = R.resumenPorCobrar(iva, HOY, 'MXN');
+  assert.equal(mxn.total, 1160 + 2320 + 580 + 1160 + 1160 + 700, 'con IVA: lo cobrado y lo sin iniciar no cuentan');
+  assert.equal(mxn.totalSinIva, 1000 + 2000 + 500 + 1000 + 1000 + 700, 'sin IVA; la que no trae subtotal usa su monto');
+  assert.deepEqual(mxn.atrasadas.a1_30, { monto: 1160, cuenta: 1 });
+  assert.deepEqual(mxn.atrasadas.a31_60, { monto: 2320, cuenta: 1 });
+  assert.deepEqual(mxn.atrasadas.a61_90, { monto: 580, cuenta: 1 });
+  assert.deepEqual(mxn.atrasadas.a91_mas, { monto: 1160, cuenta: 1 });
+  const suma = R.ANTIGUEDADES.reduce((s, a) => s + mxn.atrasadas[a].monto, 0);
+  assert.equal(suma, mxn.porTramo.atrasado.monto, 'los cuatro grupos suman lo mismo que el tramo «Atrasado»');
+  assert.equal(R.ANTIGUEDADES.reduce((s, a) => s + mxn.atrasadas[a].cuenta, 0), mxn.porTramo.atrasado.cuenta);
+  const usd = R.resumenPorCobrar(iva, HOY, 'USD');
+  assert.equal(usd.total, 5000);
+  assert.equal(usd.totalSinIva, 5000, 'en dólares no hay IVA');
+  assert.deepEqual(usd.atrasadas.a31_60, { monto: 5000, cuenta: 1 }, '31 días: ya es del segundo grupo');
+  assert.deepEqual(usd.atrasadas.a1_30, { monto: 0, cuenta: 0 });
+  assert.equal(R.montoSinIva(p('X', { collectionAmount: 580, subtotal: 500 })), 500);
+  assert.equal(R.montoSinIva(p('X', { collectionAmount: 580 })), 580);
+  assert.equal(R.montoSinIva({}), 0);
+});
+const cli = (cod: string, client: string, extra: Partial<import('../../src/lib/cobranza/resumen').ProcesoOrdenable> = {}) => ({ ...p(cod, extra), client });
+const listaOrden = [
+  cli('P1', 'Zeta', { collectionAmount: 100, scheduledPaymentDate: '2026-11-20' }),
+  cli('P2', 'alfa', { collectionAmount: 300, scheduledPaymentDate: '2026-10-10' }),
+  cli('P3', 'Beta', { collectionAmount: 200 }),
+  cli('P4', 'Álamo', { collectionAmount: 50, currency: 'USD', scheduledPaymentDate: '2026-10-15' }),
+  cli('P5', 'Beta', { collectionAmount: 400, status: 'Pagado', paidAt: '2026-10-05', scheduledPaymentDate: '2026-10-01' }),
+];
+const codigos = (orden: import('../../src/lib/cobranza/resumen').Orden | null) => R.ordenarFacturas(listaOrden, HOY, orden).map(x => x.projectCode);
+await prueba('orden de la lista: sin elegir va por urgencia; por cliente, vencimiento y monto en las dos direcciones, sin mezclar monedas ni perder lo sin fecha', () => {
+  assert.deepEqual(codigos(null), ['P2', 'P4', 'P1', 'P3', 'P5'], 'urgencia: atrasados, por vencer, sin fecha, cobrados');
+  assert.deepEqual(codigos({ col: 'cliente', dir: 'asc' }), ['P4', 'P2', 'P5', 'P3', 'P1'], 'A a Z sin importar acentos ni mayúsculas; el empate («Beta») va por vencimiento');
+  assert.deepEqual(codigos({ col: 'cliente', dir: 'desc' }), ['P1', 'P5', 'P3', 'P2', 'P4']);
+  assert.deepEqual(codigos({ col: 'vencimiento', dir: 'asc' }), ['P5', 'P2', 'P4', 'P1', 'P3'], 'la cobrada cuenta con su fecha de cobro; la sin fecha, al final');
+  assert.deepEqual(codigos({ col: 'vencimiento', dir: 'desc' }), ['P1', 'P4', 'P2', 'P5', 'P3'], 'la sin fecha sigue al final al invertir');
+  assert.deepEqual(codigos({ col: 'monto', dir: 'desc' }), ['P5', 'P2', 'P3', 'P1', 'P4'], 'primero los pesos, de mayor a menor, y al final los dólares');
+  assert.deepEqual(codigos({ col: 'monto', dir: 'asc' }), ['P1', 'P3', 'P2', 'P5', 'P4'], 'los pesos primero también de menor a mayor');
+  const antes = listaOrden.map(x => x.projectCode);
+  R.ordenarFacturas(listaOrden, HOY, { col: 'monto', dir: 'desc' });
+  assert.deepEqual(listaOrden.map(x => x.projectCode), antes, 'no cambia el arreglo original');
+});
+await prueba('encabezados: el primer toque ordena (monto de mayor a menor), el segundo invierte y el tercero vuelve a urgencia; otra columna empieza de nuevo', () => {
+  assert.deepEqual(R.siguienteOrden(null, 'cliente'), { col: 'cliente', dir: 'asc' });
+  assert.deepEqual(R.siguienteOrden({ col: 'cliente', dir: 'asc' }, 'cliente'), { col: 'cliente', dir: 'desc' });
+  assert.equal(R.siguienteOrden({ col: 'cliente', dir: 'desc' }, 'cliente'), null);
+  assert.deepEqual(R.siguienteOrden(null, 'monto'), { col: 'monto', dir: 'desc' });
+  assert.deepEqual(R.siguienteOrden({ col: 'monto', dir: 'desc' }, 'monto'), { col: 'monto', dir: 'asc' });
+  assert.equal(R.siguienteOrden({ col: 'monto', dir: 'asc' }, 'monto'), null);
+  assert.deepEqual(R.siguienteOrden({ col: 'monto', dir: 'asc' }, 'vencimiento'), { col: 'vencimiento', dir: 'asc' });
+  assert.equal(R.descripcionOrden(null), 'por urgencia');
+  assert.equal(R.descripcionOrden({ col: 'monto', dir: 'desc' }), 'por monto, de mayor a menor (pesos primero)');
+  assert.equal(R.descripcionOrden({ col: 'cliente', dir: 'asc' }), 'por cliente, de la A a la Z');
+  assert.equal(R.descripcionOrden({ col: 'vencimiento', dir: 'asc' }), 'por vencimiento, la más antigua primero');
+});
+await prueba('vencimiento en la lista: los días van en la pastilla («20 días de atraso», «Vence en 5 días», «Pagada») y la fecha debajo', () => {
+  const v = (extra: Partial<import('../../src/lib/cobranza/resumen').ProcesoResumen>) => R.vencimientoParaLista(p('A', extra), HOY);
+  assert.deepEqual(v({ scheduledPaymentDate: '2026-10-12' }), { tramo: 'atrasado', texto: '20 días de atraso', fecha: '2026-10-12', verbo: 'venció el' });
+  assert.equal(v({ scheduledPaymentDate: '2026-10-31' }).texto, '1 día de atraso');
+  assert.equal(v({ scheduledPaymentDate: '2026-11-01' }).texto, 'Vence hoy');
+  assert.equal(v({ scheduledPaymentDate: '2026-11-02' }).texto, 'Vence mañana');
+  assert.deepEqual(v({ scheduledPaymentDate: '2026-11-06' }), { tramo: 'semana', texto: 'Vence en 5 días', fecha: '2026-11-06', verbo: 'vence el' });
+  assert.deepEqual(v({ scheduledPaymentDate: '2026-12-15' }), { tramo: 'por_vencer', texto: 'Vence en 44 días', fecha: '2026-12-15', verbo: 'vence el' });
+  assert.deepEqual(v({}), { tramo: 'sin_fecha', texto: 'Sin fecha de pago' });
+  assert.deepEqual(v({ phase: 'Por iniciar' }), { tramo: 'por_iniciar', texto: 'Por iniciar' });
+  assert.deepEqual(v({ status: 'Pagado', paidAt: '2026-10-05', invoiceCreatedAt: '2026-06-15' }), { tramo: 'cobrado', texto: 'Pagada', fecha: '2026-10-05', verbo: 'cobrada el', tardo: 112 });
+  assert.equal(v({ status: 'Pagado', paidAt: '2026-10-05' }).tardo, undefined, 'sin fecha de factura no se sabe cuánto tardó');
+});
+await prueba('lo que tardan en pagar: días de la factura al cobro y su mediana; un cobro anterior a la factura es error de captura y no cuenta', () => {
+  const c = (factura?: string, cobro?: string) => ({ invoiceCreatedAt: factura, paidAt: cobro });
+  assert.equal(R.diasDeCobro(c('2026-06-15', '2026-06-15')), 0, 'el mismo día');
+  assert.equal(R.diasDeCobro(c('2026-06-15', '2026-10-05T18:00:00.000Z')), 112, 'la fecha con hora también sirve');
+  assert.equal(R.diasDeCobro(c('2026-10-05', '2026-06-15')), null, 'cobro antes que la factura');
+  assert.equal(R.diasDeCobro(c(undefined, '2026-06-15')), null);
+  assert.equal(R.diasDeCobro(c('2026-06-15', undefined)), null);
+  assert.deepEqual(R.medianaDiasDeCobro([c('2026-01-01', '2026-01-11'), c('2026-01-01', '2026-01-21'), c('2026-01-01', '2026-01-31')]), { mediana: 20, cuenta: 3 });
+  assert.deepEqual(R.medianaDiasDeCobro([c('2026-01-01', '2026-01-11'), c('2026-01-01', '2026-01-21')]), { mediana: 15, cuenta: 2 }, 'con cantidad par, el punto medio');
+  assert.deepEqual(R.medianaDiasDeCobro([c('2026-01-01', '2026-01-11'), c(undefined, '2026-01-21'), c('2026-02-01', '2026-01-01')]), { mediana: 10, cuenta: 1 }, 'solo cuentan las que traen las dos fechas y bien puestas');
+  assert.equal(R.medianaDiasDeCobro([]), null);
+  assert.equal(R.medianaDiasDeCobro([c(undefined, undefined)]), null);
 });
 await prueba('serie mensual: lo cobrado en su mes de pago, lo demás en el mes de su fecha, sin huecos y con el mes actual', () => {
   const s = R.serieMensual(muestra, HOY, 'MXN');

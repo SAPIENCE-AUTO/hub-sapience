@@ -5,7 +5,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { getCobranzaDeals, getCollectionProcesses } from 'zite-endpoints-sdk';
 import { useAuth } from 'zite-auth-sdk';
 import { fmtCurrency } from '@/lib/format';
-import { hoyLocal, soloFecha, textoVencimiento, tramoDe } from '@/lib/cobranza/resumen';
+import { hoyLocal, soloFecha, vencimientoParaLista } from '@/lib/cobranza/resumen';
 import { montoSinIva, resumenDeDeal, type DealFacturable, type FacturaSuma } from '@/lib/cobranza/porDeal';
 import Pastilla from '@/components/clientes/Pastilla';
 import BarraAvance, { LeyendaBarra } from './BarraAvance';
@@ -167,10 +167,11 @@ export default function FacturasDelDeal({ dealId, projectCode, onChanged }: Prop
             <tbody className="divide-y divide-border">
               {ordenadas.map(f => {
                 const cancelada = !!f.cancelledAt;
-                const t = tramoDe(f, hoy);
-                const ui = TRAMO_UI[t.tramo];
-                const fecha = t.tramo === 'cobrado' ? soloFecha(f.paidAt) : soloFecha(f.scheduledPaymentDate);
-                const detalle = cancelada ? '' : [textoVencimiento(t), fecha && fechaCorta(fecha)].filter(Boolean).join(' · ');
+                // Lo mismo que dice la lista general: los días van dentro de la pastilla y la fecha debajo.
+                const v = vencimientoParaLista(f, hoy);
+                const ui = TRAMO_UI[v.tramo];
+                const tardo = v.tardo != null ? `, tardó ${v.tardo} ${v.tardo === 1 ? 'día' : 'días'}` : '';
+                const detalle = cancelada || !v.fecha || !v.verbo ? '' : `${v.verbo} ${fechaCorta(v.fecha)}${tardo}`;
                 const etiquetaProyecto = f.projectCode?.trim();
                 return (
                   <tr key={f.id} className={`hover:bg-muted/20 cursor-pointer transition-colors ${cancelada ? 'opacity-60' : ''}`} onClick={() => setAbierta(f.id)}>
@@ -188,7 +189,7 @@ export default function FacturasDelDeal({ dealId, projectCode, onChanged }: Prop
                       <p className="text-xs text-muted-foreground tabular-nums">{f.subtotal != null ? `${fmtCurrency(f.collectionAmount, f.currency)} con IVA` : 'sin desglose de IVA'}</p>
                     </td>
                     <td className="px-4 py-2.5 whitespace-nowrap">
-                      {cancelada ? <Pastilla tono="gris">Cancelada</Pastilla> : <Pastilla tono={ui.tono}>{ui.texto}</Pastilla>}
+                      {cancelada ? <Pastilla tono="gris">Cancelada</Pastilla> : <Pastilla tono={ui.tono}>{v.texto}</Pastilla>}
                       {detalle && <p className="text-xs text-muted-foreground mt-1">{detalle}</p>}
                     </td>
                   </tr>

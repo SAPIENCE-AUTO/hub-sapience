@@ -14,10 +14,10 @@ export const TRAMO_UI: Record<Tramo, { texto: string; color: string; tono: TonoP
 
 export type FiltroLista = 'todos' | Tramo;
 
-/** Fecha corta para la lista: «12 oct». */
+/** Fecha corta para la lista: «12 oct». Según el navegador, el mes corto sale como «12-oct» o «12 oct.»: se deja siempre «12 oct». */
 export function fechaCorta(iso?: string): string {
   if (!iso) return '';
-  return new Date(iso.split('T')[0] + 'T12:00:00').toLocaleDateString('es-MX', { day: '2-digit', month: 'short' }).replace('.', '');
+  return new Date(iso.split('T')[0] + 'T12:00:00').toLocaleDateString('es-MX', { day: '2-digit', month: 'short' }).replace(/[.-]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 /** «$7.2 M MXN» / «USD 36 mil»: para los resúmenes cortos. */

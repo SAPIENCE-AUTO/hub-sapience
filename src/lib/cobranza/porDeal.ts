@@ -1,6 +1,9 @@
 // Facturación por deal: cuánto se ha facturado, cobrado y falta por facturar de cada deal, a partir de sus facturas (un proceso de cobranza = una factura).
 // Pura (sin React ni servidor) para probarla con fechas fijas. Todo en montos SIN IVA (el precio del deal es sin IVA); «hoy» llega de fuera, como en resumen.ts.
-import { normalizarMoneda, tramoDe, type Moneda, type ProcesoResumen } from './resumen';
+import { montoSinIva, normalizarMoneda, tramoDe, type Moneda, type ProcesoResumen } from './resumen';
+
+// El monto sin IVA vive en resumen.ts (lo usa también la pantalla general); se sigue exportando de aquí para quien ya lo importa.
+export { montoSinIva };
 
 /** Cobranza arrancó con los deals aprobados desde 2026; los anteriores se facturaron antes de que el Hub llevara este seguimiento y no deben llenar «falta facturar». */
 export const APROBADOS_DESDE = '2026-01-01';
@@ -35,9 +38,6 @@ export interface FacturaSuma extends ProcesoResumen {
 }
 
 const redondear = (n: number) => Math.round(n * 100) / 100;
-
-/** Monto sin IVA de una factura; las heredadas, que solo traen el monto a cobrar, usan ese. */
-export const montoSinIva = (f: FacturaSuma): number => f.subtotal ?? f.collectionAmount ?? 0;
 
 /** Una factura que cuenta: no está cancelada y ya se emitió (un proceso en «Por iniciar» todavía no tiene factura). */
 export function esFacturaVigente(f: FacturaSuma, hoy: string): boolean {

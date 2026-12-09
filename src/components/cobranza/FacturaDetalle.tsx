@@ -6,31 +6,24 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton';
 import { ArrowRightLeft, Building2, Check, ExternalLink, History, Loader2, Save, Ban, RotateCcw } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
-import { getCollectionProcessDetail, saveCollectionProcess, getTeamMembers, GetTeamMembersOutputType } from 'zite-endpoints-sdk';
+import { getCollectionProcessDetail, saveCollectionProcess } from 'zite-endpoints-sdk';
 import { useAuth } from 'zite-auth-sdk';
 import CollectionAttachmentsSection, { CollectionAttachment } from './CollectionAttachmentsSection';
 import MoverFacturaDialog from './MoverFacturaDialog';
 import { toast } from 'sonner';
 import { fmtCurrency } from '../../lib/format';
 import type { FacturaPorMover } from '@/lib/cobranza/moverDeDeal';
+import { hoyLocal, vencimientoParaLista } from '@/lib/cobranza/resumen';
 import { fasesQueAplican, pasosDelProceso, siguientePaso } from '@/lib/clientes/fases';
 import { REGIMENES_FISCALES, etiquetaSat } from '@/lib/clientes/catalogos';
 import type { Contacto, Entidad } from '@/components/clientes/tipos';
-
-type TeamMember = GetTeamMembersOutputType['members'][0];
+import Pastilla from '@/components/clientes/Pastilla';
+import { TRAMO_UI, fechaCorta } from './tramos';
 
 const PHASES = [
   'Por iniciar', 'Proforma creada', 'Proforma enviada', 'Factura creada', 'Factura enviada',
   'Subida al portal', 'GR / Migo', 'Cobranza programada', 'Pagada', 'Atrasada',
 ];
-const STATUSES = ['Al día', 'Atrasado', 'Pagado'];
-
-const STATUS_STYLES: Record<string, string> = {
-  'Al día': 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
-  'Atrasado': 'bg-destructive/10 text-destructive',
-  'Pagado': 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
-};
-
 const ACTION_STYLES: Record<string, string> = {
   'Creado': 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
   'Fase actualizada': 'bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300',
@@ -229,14 +222,12 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
 
   const [detail, setDetail] = useState<Detail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [members, setMembers] = useState<TeamMember[]>([]);
   const [saving, setSaving] = useState(false);
   const [confirmarCancelar, setConfirmarCancelar] = useState(false);
   const [moviendo, setMoviendo] = useState(false);
 
   // Campos editables locales
   const [phase, setPhase] = useState('');
-  const [status, setStatus] = useState('');
   const [scheduledPaymentDate, setScheduledPaymentDate] = useState('');
   // true solo cuando la persona edita el campo a mano en esta sesión — si se
   // manda siempre el valor actual (aunque no se haya tocado), saveCollectionProcess.ts
@@ -254,7 +245,6 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
   const [empresaId, setEmpresaId] = useState('');
   const [proyecto, setProyecto] = useState('');
   const [notes, setNotes] = useState('');
-  const [responsibleUserId, setResponsibleUserId] = useState('');
 
   // Único punto que sincroniza los campos editables con lo que manda el
   // servidor — se usa tanto en la carga inicial como después de guardar, para
@@ -265,7 +255,6 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
   const hydrateFields = (d: Detail) => {
     setDetail(d);
     setPhase(d.phase ?? 'Por iniciar');
-    setStatus(d.status ?? 'Al día');
     setScheduledPaymentDate(d.scheduledPaymentDate ? d.scheduledPaymentDate.split('T')[0] : '');
     setScheduledPaymentDateDirty(false);
     setInvoiceNumber(d.invoiceNumber ?? '');
@@ -278,18 +267,16 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
     setEmpresaId(d.billingEntityId ?? '');
     setProyecto(d.projectCode?.trim() ?? '');
     setNotes(d.notes ?? '');
-    setResponsibleUserId(d.responsibleUserId ?? '');
   };
 
   useEffect(() => {
     let vigente = true;
     setLoading(true);
     setDetail(null);
-    Promise.all([getCollectionProcessDetail({ id: processId }), getTeamMembers({})])
-      .then(([d, teamRes]) => {
+    getCollectionProcessDetail({ id: processId })
+      .then(d => {
         if (!vigente) return;
         if (d.found) hydrateFields(d); else setDetail(null);
-        setMembers(teamRes.members);
       })
       .catch(() => { if (vigente) setDetail(null); })
       .finally(() => { if (vigente) setLoading(false); });
@@ -310,7 +297,6 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
       await saveCollectionProcess({
         id: processId,
         phase,
-        status,
         // Vaciada a propósito («») pide que se calcule sola con factura + días de crédito.
         scheduledPaymentDate: scheduledPaymentDateDirty ? scheduledPaymentDate : undefined,
         invoiceNumber: invoiceNumber || undefined,
@@ -324,7 +310,6 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
         billingEntityId: empresaId,
         projectCode: proyecto,
         notes: notes || undefined,
-        responsibleUser: responsibleUserId || undefined,
       });
       toast.success('Factura actualizada');
       await refreshDetail();
@@ -397,7 +382,9 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
   const proyectosDelDeal: { projectCode: string }[] = detail.dealProjects.some((p: { projectCode: string }) => p.projectCode === proyecto) || !proyecto
     ? detail.dealProjects
     : [...detail.dealProjects, { projectCode: proyecto }];
-  const estatus = cancelada ? 'Cancelada' : (detail.effectiveStatus ?? detail.status ?? 'Al día');
+  // Un solo estado, el mismo que dice la lista: sale de las fechas (días de atraso, cuándo vence, si ya se pagó), no de un campo que se edite a mano.
+  const venc = vencimientoParaLista(detail, hoyLocal());
+  const tardo = venc.tardo != null ? `, tardó ${venc.tardo} ${venc.tardo === 1 ? 'día' : 'días'}` : '';
   // Lo que el diálogo de «Mover a otro deal» necesita saber de la factura para decir qué cambia.
   const catalogo = detail.clientCatalog as CatalogoDelCliente | undefined;
   const razonSocialActual = catalogo?.entities.find(x => x.id === detail.clientEntityId);
@@ -426,9 +413,10 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
             </button>
           )}
         </div>
-        <span className={`inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold flex-shrink-0 ${cancelada ? 'bg-muted text-muted-foreground' : STATUS_STYLES[estatus] ?? 'bg-muted text-muted-foreground'}`}>
-          {estatus}
-        </span>
+        <div className="flex flex-col items-end gap-1 flex-shrink-0">
+          <Pastilla tono={cancelada ? 'gris' : TRAMO_UI[venc.tramo].tono}>{cancelada ? 'Cancelada' : venc.texto}</Pastilla>
+          {!cancelada && venc.fecha && venc.verbo && <p className="text-xs text-muted-foreground">{venc.verbo} {fechaCorta(venc.fecha)}{tardo}</p>}
+        </div>
       </div>
 
       {cancelada && (
@@ -492,14 +480,8 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
             <label className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium">Fase</label>
             <Select value={phase} onValueChange={setPhase} disabled={!canEdit}>
               <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
-              <SelectContent>{PHASES.map(p => <SelectItem key={p} value={p}>{p}</SelectItem>)}</SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium">Estatus</label>
-            <Select value={status} onValueChange={setStatus} disabled={!canEdit}>
-              <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
-              <SelectContent>{STATUSES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
+              {/* «Atrasada» ya no se elige a mano: lo atrasado se calcula de la fecha de pago. Solo se muestra si la factura ya venía con ese valor. */}
+              <SelectContent>{PHASES.filter(p => p !== 'Atrasada' || phase === 'Atrasada').map(p => <SelectItem key={p} value={p}>{p}</SelectItem>)}</SelectContent>
             </Select>
           </div>
           <div className="space-y-1.5">
@@ -541,12 +523,8 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-1.5 col-span-2">
-            <label className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium">Folio fiscal (UUID)</label>
-            <Input className="h-9 text-xs font-mono" value={cfdiUuid} onChange={e => setCfdiUuid(e.target.value)} disabled={!canEdit} />
-          </div>
           {proyectosDelDeal.length > 0 && (
-            <div className="space-y-1.5 col-span-2">
+            <div className="space-y-1.5">
               <label className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium">Proyecto</label>
               <Select value={proyecto || '__none__'} onValueChange={v => setProyecto(v === '__none__' ? '' : v)} disabled={!canEdit}>
                 <SelectTrigger className="h-9 text-sm"><SelectValue placeholder="Sin proyecto" /></SelectTrigger>
@@ -558,16 +536,8 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
             </div>
           )}
           <div className="space-y-1.5 col-span-2">
-            <label className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium">Responsable</label>
-            <Select value={responsibleUserId || '__none__'} onValueChange={v => setResponsibleUserId(v === '__none__' ? '' : v)} disabled={!canEdit}>
-              <SelectTrigger className="h-9 text-sm"><SelectValue placeholder="Sin asignar" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__none__">Sin asignar</SelectItem>
-                {members.map(m => (
-                  <SelectItem key={m.id} value={m.id}>{[m.firstName, m.lastName].filter(Boolean).join(' ') || m.email}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <label className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium">Folio fiscal (UUID)</label>
+            <Input className="h-9 text-xs font-mono" value={cfdiUuid} onChange={e => setCfdiUuid(e.target.value)} disabled={!canEdit} />
           </div>
           <div className="space-y-1.5 col-span-2">
             <label className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium">Notas</label>

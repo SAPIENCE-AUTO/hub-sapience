@@ -16,12 +16,19 @@ export interface ProcesoResumen {
   projectCode?: string;
   phase?: string;
   currency?: string;
+  /** Monto a cobrar, CON IVA. */
   collectionAmount?: number;
+  /** Monto SIN IVA (el precio del deal es sin IVA). */
+  subtotal?: number;
   scheduledPaymentDate?: string;
+  invoiceCreatedAt?: string;
   paidAt?: string;
   status?: string;
   effectiveStatus?: string;
 }
+
+/** Monto sin IVA de una factura; las heredadas, que solo traen el monto a cobrar, usan ese. */
+export const montoSinIva = (p: ProcesoResumen): number => p.subtotal ?? p.collectionAmount ?? 0;
 
 const DIA = 86_400_000;
 
@@ -67,40 +74,118 @@ export function tramoDe(p: ProcesoResumen, hoy: string): TramoInfo {
   return { tramo: 'por_vencer', dias };
 }
 
-/** «hace 20 días», «hoy», «mañana», «en 5 días»: lo que dice la lista bajo la pastilla. */
-export function textoVencimiento(t: TramoInfo): string {
-  switch (t.tramo) {
-    case 'atrasado': return t.dias === -1 ? 'ayer' : `hace ${-(t.dias ?? 0)} días`;
-    case 'semana':
-    case 'por_vencer': return t.dias === 0 ? 'hoy' : t.dias === 1 ? 'mañana' : `en ${t.dias} días`;
-    case 'sin_fecha': return 'falta la fecha';
-    case 'por_iniciar': return 'sin iniciar';
-    case 'cobrado': return 'cobrado';
-  }
+/** Cuánto lleva vencida una factura atrasada: la lista de abajo y la tarjeta de arriba la usan para partir «Atrasado» en cuatro. */
+export type Antiguedad = 'a1_30' | 'a31_60' | 'a61_90' | 'a91_mas';
+
+/** De la más reciente a la más vieja. */
+export const ANTIGUEDADES: Antiguedad[] = ['a1_30', 'a31_60', 'a61_90', 'a91_mas'];
+
+export const TEXTO_ANTIGUEDAD: Record<Antiguedad, string> = {
+  a1_30: '1 a 30 días',
+  a31_60: '31 a 60 días',
+  a61_90: '61 a 90 días',
+  a91_mas: 'Más de 90 días',
+};
+
+/** En qué grupo cae una factura que lleva `diasDeAtraso` (1 o más) días vencida. */
+export function antiguedadDe(diasDeAtraso: number): Antiguedad {
+  if (diasDeAtraso <= 30) return 'a1_30';
+  if (diasDeAtraso <= 60) return 'a31_60';
+  if (diasDeAtraso <= 90) return 'a61_90';
+  return 'a91_mas';
+}
+
+/** El grupo de antigüedad de una factura; undefined si no está atrasada. */
+export function antiguedadDeProceso(p: ProcesoResumen, hoy: string): Antiguedad | undefined {
+  const t = tramoDe(p, hoy);
+  return t.tramo === 'atrasado' && t.dias != null ? antiguedadDe(-t.dias) : undefined;
 }
 
 export interface MontoYCuenta { monto: number; cuenta: number }
 
 export interface ResumenPorCobrar {
-  /** Lo que falta cobrar (atrasado + esta semana + por vencer + sin fecha) en esa moneda. */
+  /** Lo que falta cobrar (atrasado + esta semana + por vencer + sin fecha) en esa moneda, CON IVA. */
   total: number;
+  /** Lo mismo, pero SIN IVA (para compararlo con el precio del deal). */
+  totalSinIva: number;
   cuenta: number;
   porTramo: Record<Tramo, MontoYCuenta>;
+  /** Lo atrasado, partido por cuánto lleva vencido (con IVA); suma lo mismo que `porTramo.atrasado`. */
+  atrasadas: Record<Antiguedad, MontoYCuenta>;
 }
 
 export function resumenPorCobrar(procesos: ProcesoResumen[], hoy: string, moneda: Moneda): ResumenPorCobrar {
   const porTramo = Object.fromEntries(ORDEN.map(t => [t, { monto: 0, cuenta: 0 }])) as Record<Tramo, MontoYCuenta>;
+  const atrasadas = Object.fromEntries(ANTIGUEDADES.map(a => [a, { monto: 0, cuenta: 0 }])) as Record<Antiguedad, MontoYCuenta>;
+  let totalSinIva = 0;
   for (const p of procesos) {
     if (normalizarMoneda(p.currency) !== moneda) continue;
-    const { tramo } = tramoDe(p, hoy);
+    const { tramo, dias } = tramoDe(p, hoy);
     porTramo[tramo].monto += p.collectionAmount ?? 0;
     porTramo[tramo].cuenta += 1;
+    if (TRAMOS_POR_COBRAR.includes(tramo)) totalSinIva += montoSinIva(p);
+    if (tramo === 'atrasado' && dias != null) {
+      const a = atrasadas[antiguedadDe(-dias)];
+      a.monto += p.collectionAmount ?? 0;
+      a.cuenta += 1;
+    }
   }
   return {
     total: TRAMOS_POR_COBRAR.reduce((s, t) => s + porTramo[t].monto, 0),
+    totalSinIva,
     cuenta: TRAMOS_POR_COBRAR.reduce((s, t) => s + porTramo[t].cuenta, 0),
     porTramo,
+    atrasadas,
   };
+}
+
+/** Días de la fecha de la factura al cobro; null si falta alguna de las dos o si el cobro quedó antes que la factura (error de captura: no se cuenta). */
+export function diasDeCobro(p: ProcesoResumen): number | null {
+  const factura = soloFecha(p.invoiceCreatedAt);
+  const cobro = soloFecha(p.paidAt);
+  if (!factura || !cobro) return null;
+  const d = diasEntre(factura, cobro);
+  return d >= 0 ? d : null;
+}
+
+/** La mediana de lo que tardan en pagar (de la factura al cobro) entre las facturas que traen las dos fechas; null si ninguna. */
+export function medianaDiasDeCobro(procesos: ProcesoResumen[]): { mediana: number; cuenta: number } | null {
+  const dias = procesos.map(diasDeCobro).filter((d): d is number => d != null).sort((a, b) => a - b);
+  if (dias.length === 0) return null;
+  const m = Math.floor(dias.length / 2);
+  return { mediana: dias.length % 2 ? dias[m] : Math.round((dias[m - 1] + dias[m]) / 2), cuenta: dias.length };
+}
+
+export interface VencimientoLista {
+  tramo: Tramo;
+  /** Lo que dice la pastilla, con los días: «20 días de atraso», «Vence en 5 días», «Pagada». */
+  texto: string;
+  /** La fecha que va debajo ('YYYY-MM-DD') y con qué palabras. */
+  fecha?: string;
+  verbo?: 'venció el' | 'vence el' | 'cobrada el';
+  /** Solo en lo cobrado: días de la factura al cobro. */
+  tardo?: number;
+}
+
+/** Lo que la lista de facturas dice del vencimiento de cada una: los días van dentro de la pastilla, no en letra chica debajo. */
+export function vencimientoParaLista(p: ProcesoResumen, hoy: string): VencimientoLista {
+  const t = tramoDe(p, hoy);
+  const dias = t.dias ?? 0;
+  switch (t.tramo) {
+    case 'atrasado':
+      return { tramo: t.tramo, texto: dias === -1 ? '1 día de atraso' : `${-dias} días de atraso`, fecha: soloFecha(p.scheduledPaymentDate), verbo: 'venció el' };
+    case 'semana':
+    case 'por_vencer':
+      return { tramo: t.tramo, texto: dias === 0 ? 'Vence hoy' : dias === 1 ? 'Vence mañana' : `Vence en ${dias} días`, fecha: soloFecha(p.scheduledPaymentDate), verbo: 'vence el' };
+    case 'sin_fecha':
+      return { tramo: t.tramo, texto: 'Sin fecha de pago' };
+    case 'por_iniciar':
+      return { tramo: t.tramo, texto: 'Por iniciar' };
+    case 'cobrado': {
+      const tardo = diasDeCobro(p);
+      return { tramo: t.tramo, texto: 'Pagada', fecha: soloFecha(p.paidAt), verbo: 'cobrada el', ...(tardo != null ? { tardo } : {}) };
+    }
+  }
 }
 
 /**
@@ -124,6 +209,63 @@ export function ordenarPorUrgencia<T extends ProcesoResumen>(procesos: T[], hoy:
     }
     return (a.projectCode ?? '').localeCompare(b.projectCode ?? '');
   });
+}
+
+/** Las columnas de la lista por las que se puede reordenar; sin ninguna, va por urgencia. */
+export type ColumnaOrden = 'cliente' | 'vencimiento' | 'monto';
+export interface Orden { col: ColumnaOrden; dir: 'asc' | 'desc' }
+
+export interface ProcesoOrdenable extends ProcesoResumen { client?: string; legalName?: string; dealName?: string }
+
+const nombreDe = (p: ProcesoOrdenable) => p.client ?? p.legalName ?? p.dealName ?? '';
+const comparaTexto = (a: string, b: string) => a.localeCompare(b, 'es', { sensitivity: 'base', numeric: true });
+const rangoMoneda = (c?: string): number => { const m = normalizarMoneda(c); return m === 'MXN' ? 0 : m === 'USD' ? 1 : 2; };
+
+/**
+ * Orden elegido con los encabezados de la lista (null = por urgencia). Por monto van primero los pesos y luego los dólares, para no mezclar cifras de monedas distintas;
+ * por vencimiento, lo cobrado usa su fecha de cobro y lo que no trae fecha queda al final en cualquier dirección. No modifica el arreglo que recibe.
+ */
+export function ordenarFacturas<T extends ProcesoOrdenable>(procesos: T[], hoy: string, orden: Orden | null): T[] {
+  if (!orden) return ordenarPorUrgencia(procesos, hoy);
+  const signo = orden.dir === 'asc' ? 1 : -1;
+  const fechaDe = (p: T) => (tramoDe(p, hoy).tramo === 'cobrado' ? soloFecha(p.paidAt) : soloFecha(p.scheduledPaymentDate));
+  return [...procesos].sort((a, b) => {
+    let r = 0;
+    if (orden.col === 'cliente') {
+      r = signo * comparaTexto(nombreDe(a), nombreDe(b));
+    } else if (orden.col === 'monto') {
+      r = rangoMoneda(a.currency) - rangoMoneda(b.currency) || signo * ((a.collectionAmount ?? 0) - (b.collectionAmount ?? 0));
+    } else {
+      const fa = fechaDe(a), fb = fechaDe(b);
+      if (!fa && fb) return 1;
+      if (fa && !fb) return -1;
+      if (fa && fb) r = signo * fa.localeCompare(fb);
+    }
+    if (r !== 0) return r;
+    // Desempate fijo (vencimiento, nombre, proyecto) para que el orden no baile entre una carga y otra.
+    return (soloFecha(a.scheduledPaymentDate) ?? '9999').localeCompare(soloFecha(b.scheduledPaymentDate) ?? '9999')
+      || comparaTexto(nombreDe(a), nombreDe(b))
+      || (a.projectCode ?? '').localeCompare(b.projectCode ?? '');
+  });
+}
+
+/** Qué pasa al tocar un encabezado: primero ordena (monto de mayor a menor, lo demás de menor a mayor), otro toque lo invierte y el tercero vuelve al orden por urgencia. */
+export function siguienteOrden(actual: Orden | null, col: ColumnaOrden): Orden | null {
+  const primero: Orden['dir'] = col === 'monto' ? 'desc' : 'asc';
+  if (!actual || actual.col !== col) return { col, dir: primero };
+  if (actual.dir === primero) return { col, dir: primero === 'asc' ? 'desc' : 'asc' };
+  return null;
+}
+
+/** Cómo dice la pantalla el orden en que va la lista. */
+export function descripcionOrden(orden: Orden | null): string {
+  if (!orden) return 'por urgencia';
+  const asc = orden.dir === 'asc';
+  switch (orden.col) {
+    case 'cliente': return asc ? 'por cliente, de la A a la Z' : 'por cliente, de la Z a la A';
+    case 'vencimiento': return asc ? 'por vencimiento, la más antigua primero' : 'por vencimiento, la más lejana primero';
+    case 'monto': return asc ? 'por monto, de menor a mayor (pesos primero)' : 'por monto, de mayor a menor (pesos primero)';
+  }
 }
 
 export interface PuntoMensual {

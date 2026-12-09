@@ -32,7 +32,7 @@ export default function ResumenPorDeal({ resumen: r, otra, moneda, onMoneda }: P
     <div className="rounded-xl border border-border bg-card px-5 py-4 space-y-3.5">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-xs text-muted-foreground">{r.deals} {r.deals === 1 ? 'deal ganado' : 'deals ganados'} · montos sin IVA</p>
+          <p className="text-xs text-muted-foreground">{r.deals} {r.deals === 1 ? 'deal ganado' : 'deals ganados'}, montos sin IVA</p>
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 mt-0.5">
             <span className="text-2xl font-semibold tabular-nums">{fmtCurrency(r.precio, moneda)}</span>
             <span className="text-sm text-muted-foreground">{moneda}</span>

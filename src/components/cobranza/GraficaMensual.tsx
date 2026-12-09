@@ -38,16 +38,16 @@ export default function GraficaMensual({ procesos, hoy, moneda }: Props) {
 
   if (datos.length === 0) {
     return (
-      <div className="rounded-xl border border-border bg-card px-5 py-8 text-center text-sm text-muted-foreground">
-        Sin fechas de pago capturadas todavía: la gráfica se llena conforme se inician procesos con factura y días de crédito.
+      <div className="rounded-xl border border-border bg-card px-5 py-8 text-center text-sm text-muted-foreground h-full flex items-center justify-center">
+        Sin fechas de pago capturadas todavía: la gráfica se llena conforme se registran facturas con fecha de pago.
       </div>
     );
   }
 
   return (
-    <div className="rounded-xl border border-border bg-card px-5 py-4">
+    <div className="rounded-xl border border-border bg-card px-5 py-4 h-full">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <p className="text-sm font-semibold">Cobranza por mes <span className="text-xs font-normal text-muted-foreground ml-1">{moneda === 'MXN' ? 'pesos' : 'dólares'}, según fecha programada</span></p>
+        <p className="text-sm font-semibold">Cobranza por mes <span className="text-xs font-normal text-muted-foreground ml-1">{moneda === 'MXN' ? 'pesos' : 'dólares'} con IVA, según fecha programada</span></p>
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
           {SERIES.map(s => <span key={s.clave} className="inline-flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: s.color }} />{s.texto}</span>)}
         </div>
