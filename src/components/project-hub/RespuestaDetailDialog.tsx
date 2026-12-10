@@ -10,27 +10,17 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
 import { X } from 'lucide-react';
+import { textoDeHace, type Entrega } from '@/lib/prework/panel';
+import { EntregaPorPasos } from './prework/EntregaPorPasos';
 
-export interface Respuesta {
-  id: string;
-  misionId: string;
-  misionTitulo: string;
-  misionTipo: string;
-  participanteId: string;
-  participanteNombre: string;
-  participanteEmail: string;
-  contenido: { texto?: string };
-  archivos: { url: string; name?: string; mimeType?: string }[];
-  estado: string;
-  transcripcion?: string;
-  analisisAi?: { resumen: string; sentimiento: string; tagsSugeridos: string[] };
-  tags: { id: string; nombre: string; color?: string }[];
-}
+/** Una entrega como la manda getPreworkRespuestas (el nombre se conserva por los demás componentes del panel). */
+export type Respuesta = Entrega;
 
 const SENTIMIENTO_VARIANT: Record<string, 'default' | 'secondary' | 'destructive'> = {
   positivo: 'default', neutral: 'secondary', negativo: 'destructive',
 };
 
+/** El detalle de una entrega: paso por paso, su estado, tags, transcripción, análisis con IA y un follow-up a la persona. */
 export function RespuestaDetailDialog({
   respuesta, open, onClose, estudioId, onUpdated,
 }: {
@@ -48,13 +38,11 @@ export function RespuestaDetailDialog({
 
   if (!respuesta) return null;
 
-  const tieneArchivoMedia = respuesta.archivos?.some(a => a.mimeType?.startsWith('audio/') || a.mimeType?.startsWith('video/'));
-
   const handleTranscribir = async () => {
     setTranscribiendo(true);
     try {
-      await transcribirPreworkRespuesta({ respuestaId: respuesta.id });
-      toast.success('Transcripción lista');
+      const r = await transcribirPreworkRespuesta({ respuestaId: respuesta.id });
+      toast.success(r.transcritos > 0 ? 'Transcripción lista' : 'No había nada nuevo que transcribir');
       onUpdated();
     } catch (err) {
       toast.error((err as Error).message || 'No se pudo transcribir');
@@ -118,19 +106,22 @@ export function RespuestaDetailDialog({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">
+      <DialogContent className="max-h-[88vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{respuesta.misionTitulo}</DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-sm font-medium">{respuesta.participanteNombre}</p>
-              <p className="text-xs text-muted-foreground">{respuesta.participanteEmail}</p>
+              <p className="text-xs text-muted-foreground">
+                {respuesta.participanteEmail}
+                {respuesta.entregadaAt && ` · entregó ${textoDeHace(respuesta.entregadaAt)}`}
+              </p>
             </div>
             <Select value={respuesta.estado} onValueChange={handleEstadoChange}>
-              <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-8 w-36 text-xs"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="pendiente">Pendiente</SelectItem>
                 <SelectItem value="entregada">Entregada</SelectItem>
@@ -139,35 +130,14 @@ export function RespuestaDetailDialog({
             </Select>
           </div>
 
-          {respuesta.contenido?.texto && (
-            <div className="rounded-md border bg-muted/30 p-3 text-sm whitespace-pre-wrap">{respuesta.contenido.texto}</div>
-          )}
-
-          {respuesta.archivos?.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {respuesta.archivos.map((a, i) => (
-                a.mimeType?.startsWith('image/')
-                  ? <img key={i} src={a.url} alt={a.name ?? 'foto'} className="h-32 w-32 rounded-md object-cover border" />
-                  : a.mimeType?.startsWith('audio/')
-                    ? <audio key={i} src={a.url} controls className="w-full" />
-                    : a.mimeType?.startsWith('video/')
-                      ? <video key={i} src={a.url} controls className="max-h-48 rounded-md border" />
-                      : <a key={i} href={a.url} target="_blank" rel="noreferrer" className="text-sm text-primary underline">{a.name ?? 'archivo'}</a>
-              ))}
-            </div>
-          )}
-
-          <div className="space-y-1.5">
-            <p className="text-xs font-medium text-muted-foreground">Transcripción</p>
-            {respuesta.transcripcion ? (
-              <p className="rounded-md border bg-muted/30 p-3 text-sm whitespace-pre-wrap">{respuesta.transcripcion}</p>
-            ) : tieneArchivoMedia ? (
-              <Button size="sm" variant="outline" onClick={handleTranscribir} disabled={transcribiendo}>
-                {transcribiendo ? 'Transcribiendo…' : 'Transcribir audio/video'}
-              </Button>
-            ) : (
-              <p className="text-xs text-muted-foreground">No aplica (esta respuesta no tiene audio/video).</p>
-            )}
+          <div className="rounded-lg border p-3">
+            <EntregaPorPasos
+              entrega={respuesta}
+              grande
+              onRecargar={onUpdated}
+              onTranscribir={handleTranscribir}
+              transcribiendo={transcribiendo}
+            />
           </div>
 
           <div className="space-y-1.5">
@@ -176,7 +146,7 @@ export function RespuestaDetailDialog({
               {respuesta.tags.map(t => (
                 <Badge key={t.id} variant="secondary" className="gap-1">
                   {t.nombre}
-                  <button onClick={() => handleToggleTag(t.nombre)}><X className="h-3 w-3" /></button>
+                  <button type="button" onClick={() => handleToggleTag(t.nombre)} title="Quitar"><X className="h-3 w-3" /></button>
                 </Badge>
               ))}
               <input
@@ -194,23 +164,21 @@ export function RespuestaDetailDialog({
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-muted-foreground">Análisis IA</p>
+              <p className="text-xs font-medium text-muted-foreground">Análisis con IA</p>
               <Button size="sm" variant="outline" onClick={handleAnalizar} disabled={analizando}>
-                {analizando ? 'Analizando…' : respuesta.analisisAi ? 'Re-analizar' : 'Analizar con IA'}
+                {analizando ? 'Analizando…' : respuesta.analisisAi ? 'Volver a analizar' : 'Analizar con IA'}
               </Button>
             </div>
             {respuesta.analisisAi && (
-              <div className="rounded-md border p-3 space-y-2">
-                <div className="flex items-center gap-2">
-                  <Badge variant={SENTIMIENTO_VARIANT[respuesta.analisisAi.sentimiento] ?? 'secondary'}>
-                    {respuesta.analisisAi.sentimiento}
-                  </Badge>
-                </div>
+              <div className="space-y-2 rounded-md border p-3">
+                <Badge variant={SENTIMIENTO_VARIANT[respuesta.analisisAi.sentimiento] ?? 'secondary'}>
+                  {respuesta.analisisAi.sentimiento}
+                </Badge>
                 <p className="text-sm">{respuesta.analisisAi.resumen}</p>
                 {respuesta.analisisAi.tagsSugeridos?.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {respuesta.analisisAi.tagsSugeridos.map(s => (
-                      <button key={s} onClick={() => handleToggleTag(s)}>
+                      <button type="button" key={s} onClick={() => handleToggleTag(s)}>
                         <Badge variant="outline" className="cursor-pointer hover:bg-muted">+ {s}</Badge>
                       </button>
                     ))}
@@ -221,7 +189,7 @@ export function RespuestaDetailDialog({
           </div>
 
           <div className="space-y-1.5 border-t pt-3">
-            <p className="text-xs font-medium text-muted-foreground">Enviar follow-up al participante</p>
+            <p className="text-xs font-medium text-muted-foreground">Mandarle un follow-up</p>
             <Textarea
               value={seguimiento}
               onChange={(e) => setSeguimiento(e.target.value)}

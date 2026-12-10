@@ -1,0 +1,147 @@
+// Lo que decide el portal del participante (sharpli.mx/prework) sin React: textos de fechas y de estado, cómo se agrupan las
+// misiones de varios estudios, qué formato de grabación usar y cómo leer los errores del servidor. Lo usan las páginas
+// src/pages/Prework*.tsx y los componentes de captura (src/components/prework/captura); se prueba sin navegador en
+// server/scripts/test-prework-portal.ts.
+import { agruparMisiones, minutosDePasos, resumenDePasos, sumarDias, type Estimulo, type Paso, type Programacion, type RespuestaPaso } from './tipos';
+
+/** Una misión como la manda preworkGetMisiones. */
+export interface MisionPortal extends Programacion {
+  id: string;
+  estudioId: string;
+  estudioNombre: string;
+  titulo: string;
+  instruccion: string;
+  estimulo?: Estimulo;
+  /** Liga firmada (10 min) de la imagen del estímulo. */
+  estimuloUrl?: string;
+  pasos: Paso[];
+  permiteVarias: boolean;
+  visibilidad: 'privada' | 'social';
+  dia: number;
+  fechaDisponible?: string;
+  disponible: boolean;
+  entregas: number;
+  ultimaEntregaAt?: string;
+}
+export interface EstudioPortal { id: string; nombre: string; fechaInicio?: string; dia: { hoy?: number | null; total: number } }
+export interface SeguimientoPortal { id: string; misionId?: string; mensaje: string; leido: boolean; respuestaParticipante?: string; createdAt: string }
+export interface CargaPortal { participanteNombre: string; hoy: string; estudios: EstudioPortal[]; misiones: MisionPortal[]; seguimientos: SeguimientoPortal[] }
+
+export const primerNombre = (nombre: string) => nombre.trim().split(/\s+/)[0] ?? '';
+
+const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+
+/** «jue 12 dic» a partir de AAAA-MM-DD (sin tocar la zona horaria del celular). */
+export function fechaCorta(fecha: string): string {
+  const [a, m, d] = fecha.slice(0, 10).split('-').map(Number);
+  if (!a || !m || !d) return fecha;
+  const dt = new Date(Date.UTC(a, m - 1, d));
+  return `${DIAS[dt.getUTCDay()]} ${d} ${MESES[m - 1]}`;
+}
+
+/** Lo que se lee en una misión que todavía no se abre. */
+export function textoSeAbre(m: Pick<MisionPortal, 'fechaDisponible' | 'dia'>, hoy: string): string {
+  if (!m.fechaDisponible) return `Se abre el día ${m.dia}`;
+  if (m.fechaDisponible === sumarDias(hoy, 1)) return 'Se abre mañana';
+  return `Se abre el ${fechaCorta(m.fechaDisponible)}`;
+}
+
+/** «Día 2 de 3» del estudio, o qué pasa si todavía no empieza. */
+export function textoDia(dia: { hoy?: number | null; total: number }): string {
+  if (dia.total === 0) return 'Sin actividades todavía';
+  if (dia.hoy === null || dia.hoy === undefined) return 'Empieza pronto';
+  return `Día ${dia.hoy} de ${dia.total}`;
+}
+
+export type TonoEstado = 'nueva' | 'diario' | 'lista' | 'proxima';
+
+/** La pastilla de una tarjeta. */
+export function estadoTarjeta(m: Pick<MisionPortal, 'entregas' | 'permiteVarias' | 'disponible'>): { texto: string; tono: TonoEstado } {
+  if (m.entregas > 0 && m.permiteVarias) return { texto: m.entregas === 1 ? 'Llevas 1 registro' : `Llevas ${m.entregas} registros`, tono: 'diario' };
+  if (m.entregas > 0) return { texto: 'Entregada', tono: 'lista' };
+  if (!m.disponible) return { texto: 'Próxima', tono: 'proxima' };
+  return { texto: 'Nueva', tono: 'nueva' };
+}
+
+/** «Foto y nota de voz · ~3 min». */
+export const subtituloTarjeta = (pasos: Paso[]) => (pasos.length ? `${resumenDePasos(pasos)} · ~${minutosDePasos(pasos)} min` : 'Sin pasos todavía');
+
+/** Si una misión se puede abrir desde la lista: las de hoy y las pendientes, y un diario aunque ya tenga registros. */
+export const sePuedeAbrir = (m: Pick<MisionPortal, 'disponible' | 'entregas' | 'permiteVarias' | 'pasos'>) =>
+  m.disponible && m.pasos.length > 0 && (m.entregas === 0 || m.permiteVarias);
+
+/** Las misiones de todos los estudios de la persona, en los cuatro grupos de la pantalla de inicio. */
+export function agruparPortal(carga: Pick<CargaPortal, 'estudios' | 'misiones' | 'hoy'>): { hoy: MisionPortal[]; pendientes: MisionPortal[]; proximas: MisionPortal[]; listas: MisionPortal[] } {
+  const g = { hoy: [] as MisionPortal[], pendientes: [] as MisionPortal[], proximas: [] as MisionPortal[], listas: [] as MisionPortal[] };
+  for (const e of carga.estudios) {
+    const propias = carga.misiones.filter((m) => m.estudioId === e.id);
+    const r = agruparMisiones(propias, e.fechaInicio ?? null, carga.hoy);
+    g.hoy.push(...r.hoy);
+    g.pendientes.push(...r.pendientes);
+    g.proximas.push(...r.proximas);
+    g.listas.push(...r.listas);
+  }
+  return g;
+}
+
+/** Cuántos mensajes del equipo no ha leído. */
+export const sinLeer = (seguimientos: Pick<SeguimientoPortal, 'leido'>[]) => seguimientos.filter((s) => !s.leido).length;
+
+/** Con 1 o 2 pasos se contesta todo en una pantalla; con más, un paso por pantalla. */
+export const modoDePasos = (pasos: { length: number }): 'todos' | 'uno' => (pasos.length <= 2 ? 'todos' : 'uno');
+
+/** El formato de grabación que entiende este navegador: webm/opus en Chrome y Android, mp4 en iPhone. */
+export function elegirMimeAudio(soporta: (mime: string) => boolean): { mime?: string; extension: string } {
+  const candidatos: [string, string][] = [
+    ['audio/webm;codecs=opus', 'webm'],
+    ['audio/webm', 'webm'],
+    ['audio/mp4', 'm4a'],
+    ['audio/ogg;codecs=opus', 'ogg'],
+  ];
+  for (const [mime, extension] of candidatos) {
+    try { if (soporta(mime)) return { mime, extension }; } catch { /* un navegador raro: se prueba el siguiente */ }
+  }
+  return { extension: 'webm' };
+}
+
+/** «1:05». */
+export function formatearSegundos(total: number): string {
+  const s = Math.max(0, Math.floor(total));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export const palabras = (t: string) => t.trim().split(/\s+/).filter(Boolean).length;
+
+/** «12 de 40 palabras» debajo de un texto con mínimo. */
+export const textoDePalabras = (t: string, minimo: number) => `${palabras(t)} de ${minimo} palabras`;
+
+export const YA_ENTREGADA = 'Ya entregaste esta actividad.';
+
+/** Un error del servidor que quiere decir «vuelve a entrar»: la sesión del celular venció o no existe. */
+export function esNoAutorizado(e: unknown): boolean {
+  const x = e as { status?: number; code?: string } | null;
+  return !!x && (x.status === 401 || x.code === 'UNAUTHORIZED');
+}
+
+/** El mensaje que se le enseña a la persona: el del servidor si lo hay, si no uno general. */
+export function mensajeDeError(e: unknown, general: string): string {
+  const m = (e as { message?: string } | null)?.message;
+  return m && !/^[a-zA-Z]+ falló \(\d+\)$/.test(m) && !/^Failed to fetch/i.test(m) ? m : general;
+}
+
+/** Cuántas fotos faltan por subir en un paso de foto. */
+export const fotosQueFaltan = (max: number, actuales: number) => Math.max(0, max - actuales);
+
+/** La respuesta de un paso, leída con su forma (para dibujarla en el feed social o en un resumen). */
+export function describirRespuesta(paso: Paso, r: RespuestaPaso | undefined): string {
+  if (!r) return '';
+  if ('fotos' in r) return `${r.fotos.length} foto${r.fotos.length === 1 ? '' : 's'}${r.texto ? ` · ${r.texto}` : ''}`;
+  if ('audio' in r) return 'Nota de voz';
+  if ('video' in r) return 'Video';
+  if ('texto' in r) return r.texto;
+  if ('valor' in r) return `${r.valor} de ${paso.tipo === 'escala' ? paso.config.max : ''}${r.porQue ? ` · ${r.porQue}` : ''}`.trim();
+  if ('elegidas' in r) return [...r.elegidas, ...(r.otro ? [`Otro: ${r.otro}`] : [])].join(', ');
+  if ('orden' in r) return r.orden.map((o, i) => `${i + 1}. ${o}`).join(' · ');
+  return '';
+}

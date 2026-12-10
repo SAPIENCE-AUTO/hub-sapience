@@ -1,80 +1,152 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { preworkLogin } from 'zite-endpoints-sdk';
-
-// Mismo logo/paleta que SwipePage.tsx/ObservationRoomPage.tsx/LoginPage.tsx —
-// identidad real de Sapience. Página pública, hermana de <Layout>, nunca
-// pasa por useAuth() (esa es la sesión del equipo interno vía Supabase).
-const LOGO_URL = 'https://qmqtjfhifzxvnhiyifyh.supabase.co/storage/v1/object/public/publico/logo%20sapience%20blanco%2015%20ene%2026.png';
+import { Loader2 } from 'lucide-react';
+import { preworkEntrarConCodigo, preworkPedirCodigo } from 'zite-endpoints-sdk';
+import { formatearSegundos, mensajeDeError } from '@/lib/prework/portal';
+import { BOTON_PRIMARIO, CAMPO, ENLACE, Marco, TextoError } from '@/components/prework/portal/comun';
 
 export const PREWORK_TOKEN_KEY = 'prework_token';
 export const PREWORK_NOMBRE_KEY = 'prework_nombre';
+export const PREWORK_CORREO_KEY = 'prework_correo';
+
+type Paso = 'correo' | 'codigo';
 
 /**
- * Login del portal de participante de Prework (misiones/diario). Email +
- * contraseña real contra `prework_participantes` — ver src/api/preworkLogin.ts
- * y server/preworkAuth.ts. El token de sesión se guarda en localStorage
- * (igual que el device token de Swipe) y lo consumen el resto de páginas
- * públicas de Prework (`/prework`, `/prework/mision/:id`, fases siguientes).
+ * Entrada del portal del participante (sharpli.mx/prework, ver docs/prework.md): la misma liga para todos. La persona escribe
+ * el correo al que la invitaron, le llega un código de 6 dígitos por correo y lo teclea aquí mismo; no hay contraseña. La
+ * sesión (token firmado, 30 días) se guarda en el celular y la usan /prework y /prework/mision/:id. Página pública, hermana de
+ * <Layout>: nunca pasa por useAuth() (esa es la sesión del equipo).
  */
 export default function PreworkLoginPage() {
   const navigate = useNavigate();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [paso, setPaso] = useState<Paso>('correo');
+  const [email, setEmail] = useState(() => localStorage.getItem(PREWORK_CORREO_KEY) ?? '');
+  const [codigo, setCodigo] = useState('');
+  const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState('');
+  const [aviso, setAviso] = useState('');
+  const [espera, setEspera] = useState(0);
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  useEffect(() => { document.title = 'Tus actividades'; }, []);
+  useEffect(() => { if (localStorage.getItem(PREWORK_TOKEN_KEY)) navigate('/prework', { replace: true }); }, [navigate]);
+
+  // La cuenta regresiva para pedir otro código (el servidor también la cuida: un minuto entre códigos).
+  useEffect(() => {
+    if (espera <= 0) return;
+    const id = window.setInterval(() => setEspera((s) => (s <= 1 ? 0 : s - 1)), 1000);
+    return () => window.clearInterval(id);
+  }, [espera]);
+
+  const pedir = async (e?: FormEvent) => {
+    e?.preventDefault();
+    const correo = email.trim().toLowerCase();
+    if (!correo) { setError('Escribe tu correo.'); return; }
     setError('');
-    setLoading(true);
+    setOcupado(true);
     try {
-      const res = await preworkLogin({ email: email.trim(), password });
-      if (!res.success || !res.token) {
-        setError('Correo o contraseña incorrectos.');
-        setLoading(false);
-        return;
+      const r = await preworkPedirCodigo({ email: correo });
+      if (r.enviado) {
+        setPaso('codigo');
+        setCodigo('');
+        setAviso(`Te mandamos un código a ${correo}. Revisa también el spam.`);
+        setEspera(60);
+      } else if (r.motivo === 'espera') {
+        // Ya tiene un código en su buzón (quizá recargó la página): que lo teclee, y que pueda pedir otro cuando pase el minuto.
+        setPaso('codigo');
+        setAviso(r.mensaje ?? 'Ya te mandamos un código hace un momento.');
+        setEspera(r.esperaSegundos ?? 60);
+      } else {
+        setError(r.mensaje ?? 'No pudimos mandar el código.');
       }
-      localStorage.setItem(PREWORK_TOKEN_KEY, res.token);
-      localStorage.setItem(PREWORK_NOMBRE_KEY, res.participante?.nombre ?? '');
-      navigate('/prework');
     } catch (err) {
-      setError((err as Error)?.message || 'No se pudo iniciar sesión.');
-      setLoading(false);
+      setError(mensajeDeError(err, 'No pudimos mandar el código. Revisa tu conexión e inténtalo de nuevo.'));
     }
+    setOcupado(false);
+  };
+
+  const entrar = async (e: FormEvent) => {
+    e.preventDefault();
+    const digitos = codigo.replace(/\D/g, '');
+    if (digitos.length !== 6) { setError('Escribe los 6 dígitos del correo.'); return; }
+    setError('');
+    setOcupado(true);
+    try {
+      const r = await preworkEntrarConCodigo({ email: email.trim().toLowerCase(), codigo: digitos });
+      localStorage.setItem(PREWORK_TOKEN_KEY, r.token);
+      localStorage.setItem(PREWORK_NOMBRE_KEY, r.participante?.nombre ?? '');
+      localStorage.setItem(PREWORK_CORREO_KEY, email.trim().toLowerCase());
+      navigate('/prework', { replace: true });
+      return;
+    } catch (err) {
+      setError(mensajeDeError(err, 'No pudimos entrar. Inténtalo de nuevo.'));
+    }
+    setOcupado(false);
   };
 
   return (
-    <div className="flex min-h-dvh flex-col bg-[#0F3D4C] px-6 pb-10 pt-14 text-white">
-      <img src={LOGO_URL} alt="Sapience" className="h-7 w-auto self-start" />
-      <div className="flex flex-1 flex-col justify-center">
-        <p className="mb-1 text-[13px] font-semibold uppercase tracking-[0.14em] text-[#6FC2DA]">Sapience</p>
-        <h1 className="mb-2 text-[26px] font-bold leading-tight">Tus actividades</h1>
-        <p className="mb-8 text-[15px] text-[#8FB6C0]">Entra con el correo y la contraseña que te compartimos.</p>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <input
-            required autoFocus type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="Correo"
-            className="w-full rounded-[10px] border-[1.5px] border-white/15 bg-white/5 px-4 py-3.5 text-[16px] text-white outline-none placeholder:text-white/40 focus:border-[#3FA9C4]"
-          />
-          <input
-            required type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Contraseña"
-            className="w-full rounded-[10px] border-[1.5px] border-white/15 bg-white/5 px-4 py-3.5 text-[16px] text-white outline-none placeholder:text-white/40 focus:border-[#3FA9C4]"
-          />
-          {error && <p className="text-[13px] text-[#F2A19B]">{error}</p>}
-          <button
-            type="submit" disabled={loading}
-            className="w-full rounded-[10px] bg-[#027495] px-5 py-3.5 text-[15px] font-semibold text-white transition-colors hover:enabled:bg-[#025F7A] disabled:opacity-60"
-          >
-            {loading ? 'Entrando…' : 'Entrar'}
-          </button>
-        </form>
+    <Marco
+      arriba={
+        <div className="pt-6">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-[#F4C025]">Sapience</p>
+          <h1 className="mt-1 text-[26px] font-bold leading-tight">Tus actividades</h1>
+          <p className="mt-2 text-[15px] text-white/75">Entra con el correo al que te invitaron. Te mandamos un código, sin contraseña.</p>
+        </div>
+      }
+    >
+      <div className="rounded-2xl border border-[#E4EAEE] bg-white p-5 shadow-sm">
+        {paso === 'correo' ? (
+          <form onSubmit={pedir} className="space-y-4" noValidate>
+            <label className="block">
+              <span className="mb-1.5 block text-[14px] font-semibold text-[#0F3D4D]">Tu correo</span>
+              <input
+                autoFocus
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="nombre@correo.com"
+                className={CAMPO}
+              />
+            </label>
+            <TextoError>{error}</TextoError>
+            <button type="submit" disabled={ocupado} className={BOTON_PRIMARIO}>
+              {ocupado ? <Loader2 className="h-5 w-5 animate-spin" /> : null}
+              {ocupado ? 'Mandando…' : 'Mandarme un código'}
+            </button>
+            <p className="text-center text-[13px] text-[#8B93A1]">Revisa también el spam.</p>
+          </form>
+        ) : (
+          <form onSubmit={entrar} className="space-y-4" noValidate>
+            {aviso && <p className="rounded-xl bg-[#F2F7F8] px-3 py-2.5 text-[14px] text-[#0F3D4D]">{aviso}</p>}
+            <label className="block">
+              <span className="mb-1.5 block text-[14px] font-semibold text-[#0F3D4D]">Código de 6 dígitos</span>
+              <input
+                autoFocus
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]*"
+                maxLength={7}
+                value={codigo}
+                onChange={(e) => setCodigo(e.target.value.replace(/[^\d ]/g, ''))}
+                placeholder="000000"
+                className={`${CAMPO} text-center text-[26px] font-bold tracking-[0.3em]`}
+              />
+            </label>
+            <TextoError>{error}</TextoError>
+            <button type="submit" disabled={ocupado} className={BOTON_PRIMARIO}>
+              {ocupado ? <Loader2 className="h-5 w-5 animate-spin" /> : null}
+              {ocupado ? 'Entrando…' : 'Entrar'}
+            </button>
+            <div className="flex items-center justify-between pt-1 text-[14px]">
+              <button type="button" disabled={ocupado || espera > 0} onClick={() => void pedir()} className={`${ENLACE} disabled:no-underline disabled:opacity-60`}>
+                {espera > 0 ? `Pedir otro código en ${formatearSegundos(espera)}` : 'Pedir otro código'}
+              </button>
+              <button type="button" onClick={() => { setPaso('correo'); setError(''); setAviso(''); }} className="text-[14px] text-[#5B687B]">Cambiar correo</button>
+            </div>
+          </form>
+        )}
       </div>
-    </div>
+    </Marco>
   );
 }

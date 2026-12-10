@@ -506,11 +506,12 @@ export const postObserverHeartbeat = (input?: any): Promise<any> => call('postOb
 export const postProducerChatMessage = (input?: any): Promise<any> => call('postProducerChatMessage', input);
 export const preparePoEmail = (input?: any): Promise<any> => call('preparePoEmail', input);
 export const previewInviteTemplate = (input?: any): Promise<any> => call('previewInviteTemplate', input);
+export const preworkEntrarConCodigo = (input?: any): Promise<any> => call('preworkEntrarConCodigo', input);
 export const preworkGetAblyToken = (input?: any): Promise<any> => call('preworkGetAblyToken', input);
 export const preworkGetFeedSocial = (input?: any): Promise<any> => call('preworkGetFeedSocial', input);
 export const preworkGetMisiones = (input?: any): Promise<any> => call('preworkGetMisiones', input);
 export const preworkInvitarParticipantes = (input?: any): Promise<any> => call('preworkInvitarParticipantes', input);
-export const preworkLogin = (input?: any): Promise<any> => call('preworkLogin', input);
+export const preworkPedirCodigo = (input?: any): Promise<any> => call('preworkPedirCodigo', input);
 export const preworkReaccionarRespuesta = (input?: any): Promise<any> => call('preworkReaccionarRespuesta', input);
 export const preworkSubmitRespuesta = (input?: any): Promise<any> => call('preworkSubmitRespuesta', input);
 export const publishDocEvent = (input?: any): Promise<any> => call('publishDocEvent', input);

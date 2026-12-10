@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import OpenAI from 'openai';
 import { createEndpoint, ZiteError, pool } from '../../server/compat';
+import { filaAMision, type FilaMision } from '../serverUtils/prework/misiones';
+import { textoDeRespuesta, tieneTextoParaAnalizar } from '../serverUtils/prework/texto';
 
 const analisisSchema = z.object({
   resumenGeneral: z.string(),
@@ -22,9 +24,8 @@ export default createEndpoint({
   inputSchema: z.object({ estudioId: z.string() }),
   outputSchema: analisisSchema,
   execute: async ({ input }) => {
-    const { rows } = await pool.query<{ mision_titulo: string; participante_nombre: string; texto: string }>(
-      `select m.titulo as mision_titulo, p.nombre as participante_nombre,
-              coalesce(nullif(r.transcripcion, ''), r.contenido->>'texto', '') as texto
+    const { rows } = await pool.query<{ mision_titulo: string; participante_nombre: string; contenido: unknown; archivos: unknown; mision: FilaMision }>(
+      `select m.titulo as mision_titulo, p.nombre as participante_nombre, r.contenido, r.archivos, row_to_json(m) as mision
        from prework_respuestas r
        join prework_misiones m on m.id = r.mision_id
        join prework_participantes p on p.id = r.prework_participante_id
@@ -33,7 +34,12 @@ export default createEndpoint({
        limit 300`,
       [input.estudioId],
     );
-    const conTexto = rows.filter(r => r.texto.trim());
+    // El texto de cada entrega sale de sus pasos (con la transcripción de las notas de voz); las entregas solo de fotos no entran.
+    const conTexto = rows
+      .map((r) => ({ ...r, fila: { contenido: r.contenido, archivos: r.archivos, pasos: filaAMision(r.mision).pasos } }))
+      .filter((r) => tieneTextoParaAnalizar(r.fila))
+      .map((r) => ({ mision_titulo: r.mision_titulo, participante_nombre: r.participante_nombre, texto: textoDeRespuesta(r.fila) }));
+    if (!process.env.ZITE_OPENAI_ACCESS_TOKEN) throw new ZiteError({ code: 'BAD_REQUEST', message: 'No está configurada la IA en el servidor (falta la llave de OpenAI).' });
     if (conTexto.length === 0) {
       throw new ZiteError({ code: 'BAD_REQUEST', message: 'No hay respuestas con texto todavía para analizar' });
     }

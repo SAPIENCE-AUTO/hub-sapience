@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, Link2, Mail, UserPlus } from 'lucide-react';
 import {
   getPreworkParticipantesCandidatos, preworkInvitarParticipantes, getPreworkParticipacionStatus,
 } from 'zite-endpoints-sdk';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
+import { Textarea } from '@/components/ui/textarea';
 import { getGroupColor } from '@/components/table/tableUtils';
+import { LIGA_GENERAL_PREWORK, leerInvitadosAMano, textoDeEntrada, textoDeInvitacion } from '@/lib/prework/panel';
 import { ParticipanteDetailDialog, type ParticipanteFila } from './ParticipanteDetailDialog';
 
 interface Candidato {
@@ -32,13 +34,19 @@ const ESTADO_VARIANT: Record<string, 'default' | 'secondary' | 'outline' | 'dest
 
 const groupKeyOf = (c: Pick<Candidato, 'boardName' | 'grupo'>) => `${c.boardName}::${c.grupo}`;
 
+async function copiarAlPortapapeles(texto: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(texto);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Dos secciones: invitar gente nueva (a partir de los grupos de
- * Reclutamiento con grupo asignado — ver getPreworkParticipantesCandidatos.ts)
- * y, debajo, la lista de quienes ya están dentro — status, progreso, y al
- * abrir a alguien sus respuestas + follow-ups en un solo lugar (antes
- * repartido en una pestaña "Participación" aparte, sin razón real para estar
- * separada).
+ * Invitar gente (desde los grupos de Reclutamiento o a mano, nombre y correo) y la lista de quienes ya están dentro: si ya
+ * entraron, cuánto llevan, reenviar la invitación y, al abrir a alguien, sus entregas y follow-ups. Ya no hay contraseñas: la
+ * persona entra en la liga general con su correo y recibe un código.
  */
 export function PreworkParticipantesTab({ estudioId }: { estudioId?: string }) {
   const [candidatos, setCandidatos] = useState<Candidato[]>([]);
@@ -47,6 +55,9 @@ export function PreworkParticipantesTab({ estudioId }: { estudioId?: string }) {
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [inviting, setInviting] = useState(false);
+  const [aMano, setAMano] = useState('');
+  const [mostrarAMano, setMostrarAMano] = useState(false);
+  const [reenviando, setReenviando] = useState<string | null>(null);
 
   const [activos, setActivos] = useState<ParticipanteFila[]>([]);
   const [loadingActivos, setLoadingActivos] = useState(true);
@@ -90,9 +101,7 @@ export function PreworkParticipantesTab({ estudioId }: { estudioId?: string }) {
     return [...map.values()];
   }, [candidatos]);
 
-  // Un proyecto puede tener varios tableros de reclutamiento (distintas
-  // olas/estudios) — se agrupan los chips por tablero para no mezclar
-  // grupos de nombre igual pero de tableros distintos.
+  // Un proyecto puede tener varios tableros de reclutamiento: los chips se agrupan por tablero para no mezclar grupos homónimos.
   const tableros = useMemo(() => {
     const map = new Map<string, typeof grupos>();
     for (const g of grupos) {
@@ -136,48 +145,116 @@ export function PreworkParticipantesTab({ estudioId }: { estudioId?: string }) {
     });
   };
 
-  const handleInvitar = async () => {
-    if (!estudioId) return;
-    const seleccionados = candidatos.filter(c => selected.has(c.recruitmentRowId));
-    if (!seleccionados.length) return;
+  const invitar = async (participantes: { nombre: string; email: string; recruitmentRowId?: string }[]) => {
+    if (!estudioId || participantes.length === 0) return false;
     setInviting(true);
     try {
-      const res = await preworkInvitarParticipantes({
-        estudioId,
-        participantes: seleccionados.map(c => ({ nombre: c.nombre, email: c.email, recruitmentRowId: c.recruitmentRowId })),
-      });
-      toast.success(`${res.invitadosNuevos} invitación(es) nueva(s), ${res.yaExistian} ya tenían cuenta en Prework`);
-      if (res.fallosEnvio?.length) toast.error(`No se pudo enviar el correo a: ${res.fallosEnvio.join(', ')}`);
-      setSelected(new Set());
+      const res = await preworkInvitarParticipantes({ estudioId, participantes });
+      toast.success(`${textoDeInvitacion(res)}. Les llegó la liga general por correo.`);
+      if (res.fallosEnvio?.length) toast.error(`No se pudo mandar el correo a: ${res.fallosEnvio.join(', ')}. Ya están dados de alta; pásales la liga por WhatsApp.`);
       loadCandidatos();
       loadActivos();
+      return true;
     } catch (err) {
       toast.error((err as Error).message || 'No se pudo invitar');
+      return false;
     } finally {
       setInviting(false);
     }
   };
 
+  const handleInvitarSeleccionados = async () => {
+    const seleccionados = candidatos.filter(c => selected.has(c.recruitmentRowId));
+    const ok = await invitar(seleccionados.map(c => ({ nombre: c.nombre, email: c.email, recruitmentRowId: c.recruitmentRowId })));
+    if (ok) setSelected(new Set());
+  };
+
+  const leidos = useMemo(() => leerInvitadosAMano(aMano), [aMano]);
+
+  const handleInvitarAMano = async () => {
+    if (leidos.errores.length) { toast.error(leidos.errores[0]); return; }
+    const ok = await invitar(leidos.invitados);
+    if (ok) { setAMano(''); setMostrarAMano(false); }
+  };
+
+  const handleReenviar = async (p: ParticipanteFila) => {
+    if (!estudioId) return;
+    setReenviando(p.participanteId);
+    try {
+      const r = await preworkInvitarParticipantes({ estudioId, participantes: [{ nombre: p.nombre, email: p.email }] });
+      if (r.fallosEnvio?.length) toast.error(`No se pudo mandar el correo a ${p.email}`);
+      else toast.success(`Invitación reenviada a ${p.email}`);
+    } catch (err) {
+      toast.error((err as Error).message || 'No se pudo reenviar');
+    } finally {
+      setReenviando(null);
+    }
+  };
+
+  const handleCopiarLiga = async () => {
+    if (await copiarAlPortapapeles(LIGA_GENERAL_PREWORK)) toast.success('Liga copiada. Pégala en el grupo de WhatsApp o en un correo.');
+    else toast.error(`No se pudo copiar. La liga es ${LIGA_GENERAL_PREWORK}`);
+  };
+
+  const entraron = activos.filter((p) => p.fechaInicio).length;
+
   return (
-    <div className="p-4 space-y-6">
+    <div className="space-y-6 p-4">
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-[#0F3D4D] px-4 py-3 text-white">
+        <Link2 className="h-4 w-4 text-[#F4C025]" />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold">Liga general: {LIGA_GENERAL_PREWORK.replace(/^https?:\/\//, '')}</p>
+          <p className="text-xs text-white/75">La misma para todos. Cada persona entra con su correo y recibe un código de 6 dígitos; no hay contraseñas.</p>
+        </div>
+        <Button type="button" size="sm" variant="secondary" className="bg-[#F4C025] text-[#0A303D] hover:bg-[#F4C025]/90" onClick={handleCopiarLiga}>
+          <Copy className="mr-1.5 h-4 w-4" />Copiar liga
+        </Button>
+      </div>
+
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold">Invitar participantes</h3>
             <p className="text-xs text-muted-foreground">
-              Elige primero los grupos, luego a los participantes dentro de cada uno.
+              Desde los grupos de Reclutamiento (elige el grupo y luego a la gente) o a mano, con nombre y correo.
             </p>
           </div>
-          <Button onClick={handleInvitar} disabled={inviting || selected.size === 0}>
-            {inviting ? 'Invitando…' : `Invitar seleccionados (${selected.size})`}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setMostrarAMano((v) => !v)}>
+              <UserPlus className="mr-1.5 h-4 w-4" />Invitar a mano
+            </Button>
+            <Button size="sm" className="bg-[#0F3D4D] hover:bg-[#0A303D]" onClick={handleInvitarSeleccionados} disabled={inviting || selected.size === 0}>
+              {inviting ? 'Invitando…' : `Invitar seleccionados (${selected.size})`}
+            </Button>
+          </div>
         </div>
+
+        {mostrarAMano && (
+          <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
+            <p className="text-xs text-muted-foreground">Una persona por renglón: «Nombre, correo» (también sirve «Nombre &lt;correo&gt;» o solo el correo).</p>
+            <Textarea
+              value={aMano}
+              onChange={(ev) => setAMano(ev.target.value)}
+              rows={4}
+              placeholder={'Mariana López, mariana@ejemplo.test\nJuan Pérez <juan@ejemplo.test>'}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-muted-foreground">
+                {leidos.invitados.length > 0 && `${leidos.invitados.length} persona${leidos.invitados.length === 1 ? '' : 's'} lista${leidos.invitados.length === 1 ? '' : 's'}`}
+                {leidos.errores.length > 0 && <span className="text-[#D32222]"> · {leidos.errores[0]}</span>}
+              </p>
+              <Button size="sm" onClick={handleInvitarAMano} disabled={inviting || leidos.invitados.length === 0 || leidos.errores.length > 0}>
+                {inviting ? 'Invitando…' : leidos.invitados.length ? `Invitar a ${leidos.invitados.length}` : 'Invitar'}
+              </Button>
+            </div>
+          </div>
+        )}
 
         {loadingCandidatos && <p className="text-sm text-muted-foreground">Cargando candidatos…</p>}
 
         {!loadingCandidatos && grupos.length === 0 && (
           <p className="text-sm text-muted-foreground">
-            No hay participantes nuevos con grupo asignado en Reclutamiento por invitar.
+            No hay participantes nuevos con grupo asignado en Reclutamiento por invitar. Puedes invitar a mano.
           </p>
         )}
 
@@ -192,6 +269,7 @@ export function PreworkParticipantesTab({ estudioId }: { estudioId?: string }) {
                     const active = selectedGroups.has(g.key);
                     return (
                       <button
+                        type="button"
                         key={g.key}
                         onClick={() => toggleGroupVisible(g.key)}
                         className="flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors"
@@ -215,9 +293,9 @@ export function PreworkParticipantesTab({ estudioId }: { estudioId?: string }) {
           const collapsed = collapsedGroups.has(g.key);
           const todosSeleccionados = g.items.length > 0 && g.items.every(c => selected.has(c.recruitmentRowId));
           return (
-            <div key={g.key} className="rounded-md border overflow-hidden">
+            <div key={g.key} className="overflow-hidden rounded-md border">
               <div
-                className="flex items-center gap-2 px-3 py-2 cursor-pointer"
+                className="flex cursor-pointer items-center gap-2 px-3 py-2"
                 style={{ borderLeft: `4px solid ${color}`, background: `color-mix(in srgb, ${color} 12%, transparent)` }}
                 onClick={() => toggleCollapsed(g.key)}
               >
@@ -225,6 +303,7 @@ export function PreworkParticipantesTab({ estudioId }: { estudioId?: string }) {
                 <span className="text-sm font-semibold" style={{ color }}>{g.grupo}</span>
                 <span className="text-xs text-muted-foreground">{g.boardName} · {g.items.length}</span>
                 <button
+                  type="button"
                   className="ml-auto text-xs font-medium underline-offset-2 hover:underline"
                   style={{ color }}
                   onClick={(e) => { e.stopPropagation(); selectAllInGroup(g.items, !todosSeleccionados); }}
@@ -240,9 +319,9 @@ export function PreworkParticipantesTab({ estudioId }: { estudioId?: string }) {
                         checked={selected.has(c.recruitmentRowId)}
                         onCheckedChange={() => toggleSelected(c.recruitmentRowId)}
                       />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium truncate">{c.nombre}</p>
-                        <p className="text-xs text-muted-foreground truncate">{c.email}</p>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium">{c.nombre}</p>
+                        <p className="truncate text-xs text-muted-foreground">{c.email}</p>
                       </div>
                     </div>
                   ))}
@@ -254,31 +333,43 @@ export function PreworkParticipantesTab({ estudioId }: { estudioId?: string }) {
       </div>
 
       <div className="space-y-2 border-t pt-4">
-        <h3 className="text-sm font-semibold">Participantes ({activos.length})</h3>
+        <div className="flex items-baseline justify-between">
+          <h3 className="text-sm font-semibold">Participantes ({activos.length})</h3>
+          {activos.length > 0 && <span className="text-xs text-muted-foreground">{entraron} de {activos.length} ya entraron</span>}
+        </div>
         {loadingActivos && <p className="text-sm text-muted-foreground">Cargando…</p>}
         {!loadingActivos && activos.length === 0 && <p className="text-sm text-muted-foreground">Todavía no hay nadie invitado.</p>}
-        <div className="rounded-md border divide-y">
-          {activos.map(p => (
-            <button
-              key={p.participanteId}
-              onClick={() => setDetalle(p)}
-              className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-muted/50"
-            >
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium truncate">{p.nombre}</p>
-                <p className="text-xs text-muted-foreground truncate">{p.email}</p>
+        {activos.length > 0 && (
+          <div className="divide-y rounded-md border">
+            <div className="hidden grid-cols-[1fr_7rem_8rem_6rem_2.5rem] gap-2 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground sm:grid">
+              <span>Persona</span><span className="text-right">Avance</span><span className="text-right">Entró</span><span className="text-right">Estado</span><span />
+            </div>
+            {activos.map(p => (
+              <div key={p.participanteId} className="grid grid-cols-[1fr_auto] items-center gap-2 px-3 py-2 hover:bg-muted/50 sm:grid-cols-[1fr_7rem_8rem_6rem_2.5rem]">
+                <button type="button" onClick={() => setDetalle(p)} className="min-w-0 text-left">
+                  <p className="truncate text-sm font-medium">{p.nombre}</p>
+                  <p className="truncate text-xs text-muted-foreground">{p.email}</p>
+                </button>
+                <div className="text-right text-xs tabular-nums text-muted-foreground">
+                  {p.misionesCompletadas}/{p.misionesAsignadas} <span className="hidden sm:inline">actividades</span>
+                </div>
+                <div className={`text-right text-[11px] ${p.fechaInicio ? 'text-[#257E55]' : 'text-[#DC7A09]'}`}>{textoDeEntrada(p)}</div>
+                <div className="flex items-center justify-end gap-1">
+                  <Badge variant={ESTADO_VARIANT[p.estadoParticipacion] ?? 'default'}>{p.estadoParticipacion}</Badge>
+                  {!p.incluido && <Badge variant="outline">excluido</Badge>}
+                </div>
+                <div className="flex justify-end">
+                  <Button
+                    type="button" variant="ghost" size="icon" className="h-7 w-7" title="Reenviar invitación"
+                    disabled={reenviando === p.participanteId} onClick={() => handleReenviar(p)}
+                  >
+                    <Mail className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
               </div>
-              <div className="w-28 text-right text-xs text-muted-foreground">
-                {p.misionesCompletadas}/{p.misionesAsignadas} misiones
-              </div>
-              <div className="w-32 text-right text-[11px] text-muted-foreground">
-                {p.fechaInicio ? `Día 1: ${p.fechaInicio.slice(0, 10)}` : 'sin iniciar sesión'}
-              </div>
-              <Badge variant={ESTADO_VARIANT[p.estadoParticipacion] ?? 'default'}>{p.estadoParticipacion}</Badge>
-              {!p.incluido && <Badge variant="outline">excluido</Badge>}
-            </button>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <ParticipanteDetailDialog

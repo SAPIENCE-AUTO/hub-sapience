@@ -1,248 +1,328 @@
-import { useEffect, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { preworkGetMisiones, preworkSubmitRespuesta, preworkGetFeedSocial, preworkReaccionarRespuesta } from 'zite-endpoints-sdk';
-import { uploadFile } from 'zite-file-upload-sdk';
+import { ArrowLeft, CheckCircle2, ExternalLink, Loader2 } from 'lucide-react';
+import { preworkGetFeedSocial, preworkGetMisiones, preworkReaccionarRespuesta, preworkSubmitRespuesta } from 'zite-endpoints-sdk';
+import { validarEntrega, type Paso, type RespuestaPaso } from '@/lib/prework/tipos';
+import { YA_ENTREGADA, describirRespuesta, esNoAutorizado, mensajeDeError, modoDePasos, textoSeAbre, type CargaPortal, type MisionPortal } from '@/lib/prework/portal';
+import { BOTON_PRIMARIO, BOTON_SECUNDARIO, Marco, Mensaje, TextoError } from '@/components/prework/portal/comun';
+import { Captura } from '@/components/prework/captura';
 import { PREWORK_TOKEN_KEY } from './PreworkLoginPage';
 
-interface Mision {
-  id: string;
-  titulo: string;
-  descripcion?: string;
-  tipo: string;
-  visibilidad: string;
-  fechaLanzamiento?: string;
+type Fase =
+  | { tipo: 'cargando' }
+  | { tipo: 'noDisponible'; texto: string }
+  | { tipo: 'lista'; mision: MisionPortal; hoy: string }
+  | { tipo: 'entregada'; mision: MisionPortal; hoy: string };
+
+/**
+ * Una misión en el celular (sharpli.mx/prework/mision/:id, ver docs/prework.md): título, instrucción, estímulo y los pasos del
+ * catálogo, cada uno con su componente de captura (src/components/prework/captura). Con 1 o 2 pasos va todo seguido; con más,
+ * un paso por pantalla. Antes de mandar se revisa con las mismas reglas del servidor (validarEntrega), así los dos dicen lo
+ * mismo. No hay un endpoint de «una sola misión»: se reusa preworkGetMisiones y se busca por id.
+ */
+export default function PreworkMisionPage() {
+  const { id = '' } = useParams();
+  const navigate = useNavigate();
+  const [token] = useState(() => localStorage.getItem(PREWORK_TOKEN_KEY));
+  const [fase, setFase] = useState<Fase>({ tipo: 'cargando' });
+  const [respuestas, setRespuestas] = useState<Record<string, RespuestaPaso>>({});
+  const [errores, setErrores] = useState<Record<string, string>>({});
+  const [indice, setIndice] = useState(0);
+  const [enviando, setEnviando] = useState(false);
+  const [errorEnvio, setErrorEnvio] = useState('');
+  const enviandoRef = useRef(false);
+
+  const salir = () => { localStorage.removeItem(PREWORK_TOKEN_KEY); navigate('/prework/login', { replace: true }); };
+
+  useEffect(() => {
+    if (!token) { navigate('/prework/login', { replace: true }); return; }
+    let vivo = true;
+    preworkGetMisiones({ token })
+      .then((r: CargaPortal) => {
+        if (!vivo) return;
+        const m = r.misiones.find((x) => x.id === id);
+        if (!m) { setFase({ tipo: 'noDisponible', texto: 'Esta actividad no está disponible.' }); return; }
+        document.title = m.titulo;
+        if (!m.disponible) { setFase({ tipo: 'noDisponible', texto: `${textoSeAbre(m, r.hoy)}. Te esperamos.` }); return; }
+        if (m.pasos.length === 0) { setFase({ tipo: 'noDisponible', texto: 'Esta actividad todavía no está lista.' }); return; }
+        if (m.entregas > 0 && !m.permiteVarias) { setFase({ tipo: 'entregada', mision: m, hoy: r.hoy }); return; }
+        setFase({ tipo: 'lista', mision: m, hoy: r.hoy });
+      })
+      .catch((e: unknown) => {
+        if (!vivo) return;
+        if (esNoAutorizado(e)) { salir(); return; }
+        setFase({ tipo: 'noDisponible', texto: mensajeDeError(e, 'No pudimos abrir la actividad. Revisa tu conexión e inténtalo de nuevo.') });
+      });
+    return () => { vivo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, token]);
+
+  const volver = () => navigate('/prework');
+
+  if (fase.tipo === 'cargando') {
+    return <Marco><div className="flex justify-center py-16 text-[#8B93A1]"><Loader2 className="h-6 w-6 animate-spin" aria-label="Cargando" /></div></Marco>;
+  }
+  if (fase.tipo === 'noDisponible') {
+    return (
+      <Marco accion={<Atras onClick={volver} />}>
+        <Mensaje titulo="Esta actividad no se puede abrir" accion={<button type="button" onClick={volver} className={BOTON_SECUNDARIO}>Volver a Hoy</button>}>{fase.texto}</Mensaje>
+      </Marco>
+    );
+  }
+  if (fase.tipo === 'entregada') {
+    // Un diario: después de guardar, puede registrar otro momento sin volver a la lista.
+    const registrarOtro = () => {
+      setRespuestas({});
+      setErrores({});
+      setIndice(0);
+      setErrorEnvio('');
+      setFase({ tipo: 'lista', mision: fase.mision, hoy: fase.hoy });
+      window.scrollTo({ top: 0 });
+    };
+    return (
+      <Marco accion={<Atras onClick={volver} />}>
+        <Mensaje
+          titulo="¡Listo! Gracias"
+          accion={
+            <div className="space-y-2">
+              <button type="button" onClick={volver} className={BOTON_PRIMARIO}>Volver a Hoy</button>
+              {fase.mision.permiteVarias && <button type="button" onClick={registrarOtro} className={BOTON_SECUNDARIO}>Registrar otro momento</button>}
+            </div>
+          }
+        >
+          {fase.mision.permiteVarias
+            ? `Tu registro quedó guardado. ${fase.mision.entregas === 1 ? 'Es el primero' : `Ya llevas ${fase.mision.entregas}`}; puedes registrar otro momento cuando pase.`
+            : 'Ya entregaste esta actividad.'}
+        </Mensaje>
+        {fase.mision.visibilidad === 'social' && token && <FeedSocial token={token} mision={fase.mision} />}
+      </Marco>
+    );
+  }
+
+  const { mision, hoy } = fase;
+  const modo = modoDePasos(mision.pasos);
+  const pasosEnPantalla: Paso[] = modo === 'todos' ? mision.pasos : [mision.pasos[indice]];
+  const esUltimo = modo === 'todos' || indice === mision.pasos.length - 1;
+
+  const cambiar = (pasoId: string, v: RespuestaPaso | undefined) => {
+    setRespuestas((r) => { const n = { ...r }; if (v === undefined) delete n[pasoId]; else n[pasoId] = v; return n; });
+    setErrores((e) => { if (!e[pasoId]) return e; const n = { ...e }; delete n[pasoId]; return n; });
+    setErrorEnvio('');
+  };
+
+  /** Revisa solo los pasos que están en pantalla; devuelve si pasan. */
+  const revisar = (pasos: Paso[]) => {
+    const r = validarEntrega({ pasos }, { pasos: respuestas });
+    if (r.ok) return true;
+    setErrores((e) => ({ ...e, ...r.errores }));
+    return false;
+  };
+
+  const siguiente = () => {
+    if (!revisar(pasosEnPantalla)) return;
+    setIndice((i) => Math.min(i + 1, mision.pasos.length - 1));
+    window.scrollTo({ top: 0 });
+  };
+
+  const entregar = async () => {
+    if (enviandoRef.current || !token) return;
+    const r = validarEntrega({ pasos: mision.pasos }, { pasos: respuestas });
+    if (!r.ok) {
+      setErrores(r.errores);
+      if (modo === 'uno') {
+        const primero = mision.pasos.findIndex((p) => r.errores[p.id]);
+        if (primero >= 0) setIndice(primero);
+      }
+      window.scrollTo({ top: 0 });
+      return;
+    }
+    enviandoRef.current = true;
+    setEnviando(true);
+    setErrorEnvio('');
+    try {
+      await preworkSubmitRespuesta({ token, misionId: mision.id, contenido: r.contenido });
+      setFase({ tipo: 'entregada', mision: { ...mision, entregas: mision.entregas + 1 }, hoy });
+      window.scrollTo({ top: 0 });
+    } catch (e) {
+      if (esNoAutorizado(e)) { salir(); return; }
+      const texto = mensajeDeError(e, 'No se pudo entregar. Revisa tu conexión e inténtalo de nuevo.');
+      if (texto === YA_ENTREGADA) { setFase({ tipo: 'entregada', mision: { ...mision, entregas: Math.max(1, mision.entregas) }, hoy }); return; }
+      setErrorEnvio(texto);
+    } finally {
+      enviandoRef.current = false;
+      setEnviando(false);
+    }
+  };
+
+  const otroRegistro = () => {
+    setRespuestas({});
+    setErrores({});
+    setIndice(0);
+    setErrorEnvio('');
+  };
+
+  return (
+    <Marco
+      accion={<Atras onClick={volver} />}
+      arriba={
+        <div className="pt-5">
+          <h1 className="text-[22px] font-bold leading-tight">{mision.titulo}</h1>
+          {modo === 'uno' && (
+            <div className="mt-3">
+              <p className="text-[13px] font-semibold text-[#F4C025]">Paso {indice + 1} de {mision.pasos.length}</p>
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/20">
+                <div className="h-full rounded-full bg-[#F4C025] transition-all" style={{ width: `${((indice + 1) / mision.pasos.length) * 100}%` }} />
+              </div>
+            </div>
+          )}
+        </div>
+      }
+    >
+      {(modo === 'todos' || indice === 0) && (mision.instruccion || mision.estimulo) && (
+        <div className="mb-6 space-y-3">
+          {mision.instruccion && <p className="text-[16px] leading-relaxed text-[#0F3D4D]">{mision.instruccion}</p>}
+          {mision.estimulo && <Estimulo mision={mision} />}
+        </div>
+      )}
+      {mision.permiteVarias && mision.entregas > 0 && (modo === 'todos' || indice === 0) && (
+        <p className="mb-4 text-[13px] text-[#5B687B]">Ya llevas {mision.entregas} registro{mision.entregas === 1 ? '' : 's'}. Este es uno más.</p>
+      )}
+
+      <div className="space-y-8">
+        {pasosEnPantalla.map((p) => (
+          <Captura key={p.id} paso={p} valor={respuestas[p.id]} onChange={(v) => cambiar(p.id, v)} error={errores[p.id]} token={token ?? ''} />
+        ))}
+      </div>
+
+      <TextoError>{errorEnvio}</TextoError>
+      <div className="mt-8 space-y-2">
+        {esUltimo ? (
+          <button type="button" onClick={() => void entregar()} disabled={enviando} className={BOTON_PRIMARIO}>
+            {enviando ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
+            {enviando ? 'Entregando…' : 'Entregar'}
+          </button>
+        ) : (
+          <button type="button" onClick={siguiente} className={BOTON_PRIMARIO}>Siguiente</button>
+        )}
+        {modo === 'uno' && indice > 0 && (
+          <button type="button" onClick={() => { setIndice((i) => i - 1); window.scrollTo({ top: 0 }); }} className={BOTON_SECUNDARIO}>Atrás</button>
+        )}
+        {mision.permiteVarias && mision.entregas > 0 && Object.keys(respuestas).length > 0 && (
+          <button type="button" onClick={otroRegistro} className="w-full py-2 text-center text-[14px] text-[#5B687B]">Borrar y empezar de nuevo</button>
+        )}
+      </div>
+      <p className="mt-4 text-center text-[12px] text-[#8B93A1]">{mision.estudioNombre}</p>
+    </Marco>
+  );
+}
+
+function Atras({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="flex items-center gap-1 text-[13px] text-white/80 hover:text-white">
+      <ArrowLeft className="h-4 w-4" />Hoy
+    </button>
+  );
+}
+
+/** Lo que ve antes de contestar: una imagen (liga firmada), un texto o una liga. */
+function Estimulo({ mision }: { mision: MisionPortal }) {
+  const e = mision.estimulo;
+  if (!e) return null;
+  if (e.tipo === 'imagen') {
+    return (
+      <figure className="overflow-hidden rounded-2xl border border-[#E4EAEE] bg-white">
+        {mision.estimuloUrl ? <img src={mision.estimuloUrl} alt={e.pie ?? ''} className="w-full" /> : <div className="px-4 py-6 text-center text-[13px] text-[#8B93A1]">La imagen no se pudo cargar.</div>}
+        {e.pie && <figcaption className="px-4 py-2.5 text-[13px] text-[#5B687B]">{e.pie}</figcaption>}
+      </figure>
+    );
+  }
+  if (e.tipo === 'texto') {
+    return <blockquote className="whitespace-pre-wrap rounded-2xl border-l-4 border-[#F4C025] bg-white px-4 py-3 text-[15px] leading-relaxed text-[#0F3D4D]">{e.texto}</blockquote>;
+  }
+  return (
+    <a href={e.url} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-2xl border border-[#E4EAEE] bg-white px-4 py-3 text-[15px] font-medium text-[#0F3D4D] underline underline-offset-2">
+      <ExternalLink className="h-4 w-4 shrink-0" />{e.pie ?? 'Ábrelo aquí'}
+    </a>
+  );
 }
 
 interface EntradaFeed {
   id: string;
   alias: string;
   esMia: boolean;
-  contenido: { texto?: string };
-  archivos: { url: string; mimeType?: string }[];
+  contenido: { pasos?: Record<string, RespuestaPaso> } | null;
+  archivos: { pasoId?: string; tipo?: 'foto' | 'audio' | 'video'; ruta: string; url?: string }[];
   likes: number;
   meGusta: boolean;
   comentarios: { alias: string; comentario: string; createdAt: string }[];
 }
 
-const TIPOS_CON_UI = new Set(['texto', 'foto']);
-
-/**
- * Pantalla de una misión — pública, hermana de <Layout>. No hay un endpoint
- * de "una sola misión": se reusa preworkGetMisiones (ya trae pendientes +
- * completadas) y se busca por id, igual de barato que un fetch dedicado
- * para el volumen de misiones de un estudio.
- */
-export default function PreworkMisionPage() {
-  const { id = '' } = useParams();
-  const navigate = useNavigate();
-  const [token] = useState(() => localStorage.getItem(PREWORK_TOKEN_KEY));
-  const [loading, setLoading] = useState(true);
-  const [mision, setMision] = useState<Mision | null>(null);
-  const [yaCompletada, setYaCompletada] = useState(false);
-
-  const [texto, setTexto] = useState('');
-  const [foto, setFoto] = useState<File | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [done, setDone] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (!token) { navigate('/prework/login'); return; }
-    preworkGetMisiones({ token }).then((res) => {
-      const found = [...(res.pendientes ?? []), ...(res.completadas ?? [])].find((m: Mision) => m.id === id);
-      setMision(found ?? null);
-      setYaCompletada(!!(res.completadas ?? []).find((m: Mision) => m.id === id));
-      setLoading(false);
-    }).catch(() => setLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
-
-  const handleFotoChange = (e: ChangeEvent<HTMLInputElement>) => {
-    setFoto(e.target.files?.[0] ?? null);
-  };
-
-  const handleSubmit = async () => {
-    if (!token || !mision) return;
-    setSubmitting(true);
-    setError('');
-    try {
-      if (mision.tipo === 'texto') {
-        await preworkSubmitRespuesta({ token, misionId: mision.id, contenido: { texto } });
-      } else if (mision.tipo === 'foto') {
-        if (!foto) { setError('Selecciona una foto.'); setSubmitting(false); return; }
-        const uploaded = await uploadFile({ data: foto, filename: foto.name, folder: 'prework', preworkToken: token });
-        await preworkSubmitRespuesta({
-          token, misionId: mision.id,
-          archivos: [{ url: uploaded.fileUrl, name: uploaded.name, size: uploaded.size, mimeType: uploaded.mimeType }],
-        });
-      }
-      setDone(true);
-    } catch (err) {
-      setError((err as Error)?.message || 'No se pudo enviar tu respuesta.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  if (loading) return <CenterMessage>Cargando…</CenterMessage>;
-  if (!mision) return <CenterMessage>Esta actividad no está disponible.</CenterMessage>;
-
-  if (done || yaCompletada) {
-    if (mision.visibilidad !== 'social') {
-      return (
-        <CenterMessage>
-          <div className="space-y-3">
-            <p className="text-lg font-semibold text-[#0F3D4C]">¡Gracias!</p>
-            <p>Tu respuesta quedó registrada.</p>
-            <button
-              onClick={() => navigate('/prework')}
-              className="rounded-full bg-[#027495] px-6 py-2.5 text-[14px] font-semibold text-white"
-            >
-              Volver a mis actividades
-            </button>
-          </div>
-        </CenterMessage>
-      );
-    }
-    return (
-      <div className="min-h-dvh bg-[#F2F7F8] px-6 py-8">
-        <button onClick={() => navigate('/prework')} className="mb-6 text-[13px] text-[#027495]">← Mis actividades</button>
-        <p className="text-[15px] font-semibold text-[#0F3D4C]">¡Gracias! Así respondieron los demás:</p>
-        <FeedSocial token={token!} misionId={mision.id} />
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-h-dvh bg-[#F2F7F8] px-6 py-8">
-      <button onClick={() => navigate('/prework')} className="mb-6 text-[13px] text-[#027495]">← Mis actividades</button>
-      <h1 className="text-xl font-bold text-[#0F3D4C]">{mision.titulo}</h1>
-      {mision.descripcion && <p className="mt-2 text-[14px] text-[#4B5D63]">{mision.descripcion}</p>}
-
-      <div className="mt-6">
-        {mision.tipo === 'texto' && (
-          <textarea
-            autoFocus
-            value={texto}
-            onChange={(e) => setTexto(e.target.value)}
-            placeholder="Escribe tu respuesta…"
-            rows={6}
-            className="w-full rounded-[10px] border border-[#D7E3E5] bg-white p-3.5 text-[15px] text-[#0F3D4C] outline-none focus:border-[#3FA9C4]"
-          />
-        )}
-
-        {mision.tipo === 'foto' && (
-          <div>
-            <input type="file" accept="image/*" onChange={handleFotoChange} className="text-sm" />
-            {foto && <p className="mt-2 text-xs text-[#6E8388]">{foto.name}</p>}
-          </div>
-        )}
-
-        {!TIPOS_CON_UI.has(mision.tipo) && (
-          <p className="text-sm text-[#6E8388]">Esta actividad todavía no está disponible en el portal.</p>
-        )}
-
-        {error && <p className="mt-3 text-[13px] text-red-600">{error}</p>}
-
-        {TIPOS_CON_UI.has(mision.tipo) && (
-          <button
-            onClick={handleSubmit}
-            disabled={submitting || (mision.tipo === 'texto' && !texto.trim()) || (mision.tipo === 'foto' && !foto)}
-            className="mt-5 w-full rounded-[10px] bg-[#027495] px-5 py-3.5 text-[15px] font-semibold text-white transition-colors hover:enabled:bg-[#025F7A] disabled:opacity-60"
-          >
-            {submitting ? 'Enviando…' : 'Enviar respuesta'}
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** Feed de otras entregas a esta misión — solo se pide una vez que ya entregaste la tuya (ver preworkGetFeedSocial.ts). */
-function FeedSocial({ token, misionId }: { token: string; misionId: string }) {
-  const [entradas, setEntradas] = useState<EntradaFeed[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [comentarioPorId, setComentarioPorId] = useState<Record<string, string>>({});
+/** En una misión «social», después de entregar se ve lo de los demás (nunca antes, para no sesgar); ver preworkGetFeedSocial.ts. */
+function FeedSocial({ token, mision }: { token: string; mision: MisionPortal }) {
+  const [entradas, setEntradas] = useState<EntradaFeed[] | null>(null);
+  const [comentarios, setComentarios] = useState<Record<string, string>>({});
 
   const cargar = () => {
-    preworkGetFeedSocial({ token, misionId }).then((res) => {
-      setEntradas(res.entradas ?? []);
-      setLoading(false);
-    }).catch(() => setLoading(false));
+    preworkGetFeedSocial({ token, misionId: mision.id }).then((r) => setEntradas(r.entradas ?? [])).catch(() => setEntradas([]));
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { cargar(); }, [misionId]);
+  useEffect(() => { cargar(); }, [mision.id]);
 
-  const handleLike = async (respuestaId: string) => {
-    setEntradas(prev => prev.map(e => e.id === respuestaId
-      ? { ...e, meGusta: !e.meGusta, likes: e.likes + (e.meGusta ? -1 : 1) }
-      : e));
-    try {
-      await preworkReaccionarRespuesta({ token, respuestaId, tipo: 'like' });
-    } catch {
-      cargar();
-    }
+  const meGusta = async (respuestaId: string) => {
+    setEntradas((prev) => (prev ?? []).map((e) => (e.id === respuestaId ? { ...e, meGusta: !e.meGusta, likes: e.likes + (e.meGusta ? -1 : 1) } : e)));
+    try { await preworkReaccionarRespuesta({ token, respuestaId, tipo: 'like' }); } catch { cargar(); }
+  };
+  const comentar = async (respuestaId: string) => {
+    const texto = (comentarios[respuestaId] ?? '').trim();
+    if (!texto) return;
+    setComentarios((c) => ({ ...c, [respuestaId]: '' }));
+    try { await preworkReaccionarRespuesta({ token, respuestaId, comentario: texto }); cargar(); } catch { /* se queda sin mandar; puede reescribirlo */ }
   };
 
-  const handleComentar = async (respuestaId: string) => {
-    const comentario = (comentarioPorId[respuestaId] ?? '').trim();
-    if (!comentario) return;
-    setComentarioPorId(prev => ({ ...prev, [respuestaId]: '' }));
-    try {
-      await preworkReaccionarRespuesta({ token, respuestaId, comentario });
-      cargar();
-    } catch { /* se pierde el intento, el usuario puede reescribirlo */ }
-  };
-
-  if (loading) return <p className="mt-4 text-sm text-[#6E8388]">Cargando…</p>;
-  if (entradas.length === 0) return <p className="mt-4 text-sm text-[#6E8388]">Todavía no hay más respuestas.</p>;
-
+  if (entradas === null) return <p className="mt-4 text-center text-[14px] text-[#8B93A1]">Cargando lo de los demás…</p>;
+  if (entradas.length === 0) return <p className="mt-4 text-center text-[14px] text-[#8B93A1]">Todavía nadie más ha contestado.</p>;
   return (
-    <div className="mt-4 space-y-3">
-      {entradas.map(e => (
-        <div key={e.id} className="rounded-xl bg-white p-4 shadow-sm">
-          <p className="text-[13px] font-semibold text-[#0F3D4C]">{e.esMia ? 'Tú' : e.alias}</p>
-          {e.contenido?.texto && <p className="mt-1 text-[14px] text-[#4B5D63]">{e.contenido.texto}</p>}
-          {e.archivos?.map((a, i) => (
-            a.mimeType?.startsWith('image/')
-              ? <img key={i} src={a.url} alt="" className="mt-2 h-40 w-40 rounded-lg object-cover" />
-              : null
-          ))}
-          <div className="mt-2 flex items-center gap-3">
-            <button
-              onClick={() => handleLike(e.id)}
-              className={`text-[13px] font-medium ${e.meGusta ? 'text-[#027495]' : 'text-[#9CB0B5]'}`}
-            >
-              ♥ {e.likes}
-            </button>
+    <div className="mt-2 space-y-3">
+      <p className="text-[15px] font-semibold text-[#0F3D4D]">Así contestaron los demás</p>
+      {entradas.map((e) => (
+        <div key={e.id} className="rounded-2xl border border-[#E4EAEE] bg-white p-4">
+          <p className="text-[13px] font-bold text-[#0F3D4D]">{e.esMia ? 'Tú' : e.alias}</p>
+          <div className="mt-2 space-y-2">
+            {mision.pasos.map((p) => {
+              const r = e.contenido?.pasos?.[p.id];
+              if (!r) return null;
+              const fotos = e.archivos.filter((a) => a.pasoId === p.id && a.tipo === 'foto' && a.url);
+              const audio = e.archivos.find((a) => a.pasoId === p.id && a.tipo === 'audio' && a.url);
+              return (
+                <div key={p.id}>
+                  <p className="text-[12px] text-[#8B93A1]">{p.titulo}</p>
+                  {fotos.length > 0 && <div className="mt-1 grid grid-cols-3 gap-1.5">{fotos.map((f) => <img key={f.ruta} src={f.url} alt="" className="aspect-square w-full rounded-lg object-cover" />)}</div>}
+                  {audio && <audio controls src={audio.url} className="mt-1 w-full" />}
+                  {!(fotos.length && 'fotos' in r && !r.texto) && !audio && <p className="text-[14px] text-[#0F3D4D]">{describirRespuesta(p, r)}</p>}
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-3 flex items-center gap-3">
+            <button type="button" onClick={() => void meGusta(e.id)} className={`text-[14px] font-semibold ${e.meGusta ? 'text-[#0F3D4D]' : 'text-[#8B93A1]'}`}>♥ {e.likes}</button>
           </div>
           {e.comentarios.length > 0 && (
-            <div className="mt-2 space-y-1 border-t border-[#F0F4F5] pt-2">
-              {e.comentarios.map((c, i) => (
-                <p key={i} className="text-[12px] text-[#6E8388]"><b className="text-[#4B5D63]">{c.alias}:</b> {c.comentario}</p>
-              ))}
+            <div className="mt-2 space-y-1 border-t border-[#F2F7F8] pt-2">
+              {e.comentarios.map((c, i) => <p key={i} className="text-[13px] text-[#5B687B]"><b className="text-[#0F3D4D]">{c.alias}:</b> {c.comentario}</p>)}
             </div>
           )}
           <div className="mt-2 flex gap-2">
             <input
-              value={comentarioPorId[e.id] ?? ''}
-              onChange={(ev) => setComentarioPorId(prev => ({ ...prev, [e.id]: ev.target.value }))}
-              onKeyDown={(ev) => { if (ev.key === 'Enter') handleComentar(e.id); }}
+              value={comentarios[e.id] ?? ''}
+              onChange={(ev) => setComentarios((c) => ({ ...c, [e.id]: ev.target.value }))}
+              onKeyDown={(ev) => { if (ev.key === 'Enter') void comentar(e.id); }}
               placeholder="Comentar…"
-              className="flex-1 rounded-full border border-[#E4EDEF] px-3 py-1 text-[12px] outline-none focus:border-[#3FA9C4]"
+              className="flex-1 rounded-full border border-[#D5DFE3] px-3 py-1.5 text-[13px] outline-none focus:border-[#0F3D4D]"
             />
-            <button onClick={() => handleComentar(e.id)} className="text-[12px] font-medium text-[#027495]">Enviar</button>
+            <button type="button" onClick={() => void comentar(e.id)} className="text-[13px] font-semibold text-[#0F3D4D]">Enviar</button>
           </div>
         </div>
       ))}
-    </div>
-  );
-}
-
-function CenterMessage({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="flex min-h-dvh items-center justify-center bg-[#F2F7F8] px-6 text-center text-sm text-[#6E8388]">
-      {children}
     </div>
   );
 }

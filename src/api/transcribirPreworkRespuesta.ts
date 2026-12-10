@@ -1,39 +1,19 @@
 import { z } from 'zod';
-import OpenAI, { toFile } from 'openai';
 import { createEndpoint, ZiteError, pool } from '../../server/compat';
+import { depsTranscribir, transcribirEntrega } from '../serverUtils/prework/transcribir';
 
-interface Archivo { url: string; name?: string; mimeType?: string }
-
+// El botón «Transcribir» del panel: lo que no se transcribió solo al entregar (o falló) se vuelve a intentar aquí.
 export default createEndpoint({
   authenticated: true,
-  description: 'Transcribe el archivo de audio/video de una respuesta de Prework (Whisper)',
+  description: 'Transcribe las notas de voz y videos de una entrega de Prework',
   inputSchema: z.object({ respuestaId: z.string() }),
-  outputSchema: z.object({ transcripcion: z.string() }),
+  outputSchema: z.object({ transcripcion: z.string(), transcritos: z.number() }),
   execute: async ({ input }) => {
-    const { rows } = await pool.query<{ archivos: Archivo[] }>(
-      `select archivos from prework_respuestas where id = $1`,
-      [input.respuestaId],
-    );
-    const respuesta = rows[0];
-    if (!respuesta) throw new ZiteError({ code: 'NOT_FOUND', message: 'Respuesta no encontrada' });
-
-    const archivos = respuesta.archivos ?? [];
-    const archivo = archivos.find(a => a.mimeType?.startsWith('audio/')) ?? archivos.find(a => a.mimeType?.startsWith('video/'));
-    if (!archivo) throw new ZiteError({ code: 'BAD_REQUEST', message: 'Esta respuesta no tiene un archivo de audio/video para transcribir' });
-
-    const fileResp = await fetch(archivo.url);
-    if (!fileResp.ok) throw new ZiteError({ code: 'INTERNAL_ERROR', message: 'No se pudo descargar el archivo a transcribir' });
-    const buffer = Buffer.from(await fileResp.arrayBuffer());
-
-    const client = new OpenAI({ apiKey: process.env.ZITE_OPENAI_ACCESS_TOKEN });
-    const file = await toFile(buffer, archivo.name ?? 'audio');
-    const result = await client.audio.transcriptions.create({ file, model: 'gpt-4o-transcribe' });
-
-    await pool.query(
-      `update prework_respuestas set transcripcion = $1, transcripcion_generada_at = now(), updated_at = now() where id = $2`,
-      [result.text, input.respuestaId],
-    );
-
-    return { transcripcion: result.text };
+    const { rows } = await pool.query(`select 1 from prework_respuestas where id = $1`, [input.respuestaId]);
+    if (!rows[0]) throw new ZiteError({ code: 'NOT_FOUND', message: 'Respuesta no encontrada' });
+    if (!depsTranscribir.activo()) throw new ZiteError({ code: 'BAD_REQUEST', message: 'No está configurada la transcripción en el servidor (falta la llave de OpenAI).' });
+    const r = await transcribirEntrega(input.respuestaId);
+    if (r.transcritos === 0 && !r.transcripcion) throw new ZiteError({ code: 'BAD_REQUEST', message: 'Esta entrega no tiene nota de voz ni video que transcribir.' });
+    return r;
   },
 });

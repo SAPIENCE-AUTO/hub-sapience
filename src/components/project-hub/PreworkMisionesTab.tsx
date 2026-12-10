@@ -1,89 +1,82 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { getPreworkMisiones, createPreworkMision, updatePreworkMision } from 'zite-endpoints-sdk';
+import { Archive, BookOpen, CalendarDays, Eye, Plus, Repeat, Send, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { Badge } from '@/components/ui/badge';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger,
-} from '@/components/ui/dialog';
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { PLANTILLAS, PLAN_TRES_DIAS, plantilla } from '@/lib/prework/plantillas';
 import {
-  Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
-} from '@/components/ui/select';
-import { Plus } from 'lucide-react';
+  editorDesdeMision, editorDesdePlantilla, editorVacio, ETIQUETA_ESTADO, etiquetaDeDia, misionConEstado, misionesDelPlanDeTresDias,
+  planDeMisiones, resumenDeTarjeta, textoDeEntregas, ultimoDia, type EditorEstado, type MisionPanel, type MisionParaGuardar,
+} from '@/lib/prework/panel';
+import { EditorMision } from './prework/EditorMision';
+import { COLOR_ESTADO_MISION, ICONO_PASO } from './prework/iconos';
 
-const TIPOS = [
-  'foto', 'video', 'texto', 'matching', 'swipe', 'voto', 'reaccion',
-  'nota_voz', 'encuesta', 'ranking', 'reaccion_estimulo', 'heatmap', 'dibujar',
-] as const;
-type Tipo = typeof TIPOS[number];
-
-const TIPO_LABEL: Record<Tipo, string> = {
-  foto: 'Foto', video: 'Video', texto: 'Texto', matching: 'Matching', swipe: 'Swipe',
-  voto: 'Voto', reaccion: 'Reacción', nota_voz: 'Nota de voz', encuesta: 'Encuesta / escala',
-  ranking: 'Ranking', reaccion_estimulo: 'Reacción a estímulo', heatmap: 'Heatmap', dibujar: 'Dibujar',
-};
-
-// Portal de participante todavía solo sabe capturar estos dos tipos — el
-// resto se puede crear (el modelo de datos ya los soporta todos) pero por
-// ahora el participante vería "esta actividad no está disponible todavía".
-const TIPOS_CON_UI = new Set<Tipo>(['texto', 'foto']);
-
-const ESTADO_VARIANT: Record<string, 'default' | 'secondary' | 'outline'> = {
-  publicada: 'default', borrador: 'secondary', archivada: 'outline',
-};
-
-type ModoProgramacion = 'fecha_fija' | 'relativo_inicio';
-
-interface Mision {
-  id: string;
-  titulo: string;
-  descripcion?: string;
-  tipo: string;
-  visibilidad: string;
-  modoProgramacion: string;
-  fechaLanzamiento?: string;
-  diaRelativo?: number;
-  estado: string;
-  totalRespuestas: number;
-}
-
-interface FormState {
-  id?: string;
-  titulo: string;
-  descripcion: string;
-  tipo: Tipo;
-  visibilidad: 'privada' | 'social';
-  modoProgramacion: ModoProgramacion;
-  fechaLanzamiento: string;
-  diaRelativo: number;
-  estado: 'borrador' | 'publicada' | 'archivada';
-}
-
-// 'en-CA' da formato YYYY-MM-DD directo. toISOString() usaría UTC, que ya
-// "adelanta" al día siguiente desde media tarde en México (UTC-6) — mismo
-// criterio horario que ya se usa en inviteHtml.ts (America/Mexico_City).
+// 'en-CA' da YYYY-MM-DD; con la hora de México para no adelantar el día desde media tarde (UTC-6).
 const hoyMexico = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
 
-const EMPTY_FORM: FormState = {
-  titulo: '', descripcion: '', tipo: 'texto', visibilidad: 'privada',
-  modoProgramacion: 'fecha_fija', fechaLanzamiento: hoyMexico(), diaRelativo: 1, estado: 'publicada',
-};
-
-function etiquetaProgramacion(m: Mision): string {
-  return m.modoProgramacion === 'relativo_inicio'
-    ? `Día ${m.diaRelativo}`
-    : (m.fechaLanzamiento ?? '').slice(0, 10);
+function PastillaEstado({ estado }: { estado: string }) {
+  return (
+    <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white" style={{ backgroundColor: COLOR_ESTADO_MISION[estado] ?? '#8b93a1' }}>
+      {ETIQUETA_ESTADO[estado as keyof typeof ETIQUETA_ESTADO] ?? estado}
+    </span>
+  );
 }
 
+function TarjetaMision({ m, onAbrir, onPublicar, onArchivar }: { m: MisionPanel; onAbrir: () => void; onPublicar: () => void; onArchivar: () => void }) {
+  const iconos = [...new Set(m.pasos.map((p) => p.tipo))].slice(0, 4);
+  return (
+    <div className="flex flex-col rounded-lg border bg-white shadow-sm transition-shadow hover:shadow-md">
+      <button type="button" onClick={onAbrir} className="flex-1 space-y-2 p-3 text-left">
+        <div className="flex items-start justify-between gap-2">
+          <p className="text-sm font-semibold leading-5">{m.titulo || 'Sin título'}</p>
+          <PastillaEstado estado={m.estado} />
+        </div>
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="flex items-center gap-0.5">
+            {iconos.map((t) => { const I = ICONO_PASO[t]; return <I key={t} className="h-3.5 w-3.5 text-[#0F3D4D]" />; })}
+          </span>
+          <span>{resumenDeTarjeta(m)}</span>
+        </div>
+        {m.instruccion && <p className="line-clamp-2 text-xs text-muted-foreground">{m.instruccion}</p>}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {m.permiteVarias && <span className="inline-flex items-center gap-1 rounded-full bg-[#F4C025]/20 px-2 py-0.5 text-[10px] font-semibold text-[#0A303D]"><Repeat className="h-3 w-3" />Diario</span>}
+          {m.visibilidad === 'social' && <span className="inline-flex items-center gap-1 rounded-full bg-[#1795D3]/15 px-2 py-0.5 text-[10px] font-semibold text-[#0F3D4D]"><Eye className="h-3 w-3" />Los demás la ven</span>}
+          {m.modoProgramacion === 'fecha_fija' && <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground"><CalendarDays className="h-3 w-3" />{etiquetaDeDia(m).replace(/^Día \d+ · /, '')}</span>}
+        </div>
+      </button>
+      <div className="flex items-center justify-between border-t px-3 py-1.5 text-xs text-muted-foreground">
+        <span>{textoDeEntregas(m)}</span>
+        <div className="flex items-center gap-1">
+          {m.estado === 'borrador' && (
+            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs text-[#257E55] hover:text-[#257E55]" onClick={onPublicar}>
+              <Send className="mr-1 h-3 w-3" />Publicar
+            </Button>
+          )}
+          {m.estado !== 'archivada' && (
+            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onArchivar} title="Archivar">
+              <Archive className="h-3.5 w-3.5" />
+            </Button>
+          )}
+          {m.estado === 'archivada' && (
+            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onPublicar}>Volver a publicar</Button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** El plan del estudio: las misiones por día, el editor de pasos, las plantillas y el prework de tres días de siempre. */
 export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
-  const [misiones, setMisiones] = useState<Mision[]>([]);
+  const [misiones, setMisiones] = useState<MisionPanel[]>([]);
   const [loading, setLoading] = useState(true);
-  const [open, setOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [editor, setEditor] = useState<EditorEstado | null>(null);
+  const [confirmarPlan, setConfirmarPlan] = useState(false);
+  const [armando, setArmando] = useState(false);
 
   const load = async () => {
     if (!estudioId) return;
@@ -91,6 +84,8 @@ export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
     try {
       const res = await getPreworkMisiones({ estudioId });
       setMisiones(res.misiones ?? []);
+    } catch (err) {
+      toast.error((err as Error).message || 'No se pudieron cargar las misiones');
     } finally {
       setLoading(false);
     }
@@ -98,179 +93,160 @@ export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [estudioId]);
 
-  const openCreate = () => { setForm(EMPTY_FORM); setOpen(true); };
-  const openEdit = (m: Mision) => {
-    setForm({
-      id: m.id,
-      titulo: m.titulo,
-      descripcion: m.descripcion ?? '',
-      tipo: m.tipo as Tipo,
-      visibilidad: m.visibilidad as 'privada' | 'social',
-      modoProgramacion: (m.modoProgramacion as ModoProgramacion) ?? 'fecha_fija',
-      fechaLanzamiento: (m.fechaLanzamiento ?? hoyMexico()).slice(0, 10),
-      diaRelativo: m.diaRelativo ?? 1,
-      estado: m.estado as 'borrador' | 'publicada' | 'archivada',
-    });
-    setOpen(true);
-  };
+  const plan = useMemo(() => planDeMisiones(misiones), [misiones]);
+  const diaNuevo = Math.max(1, ultimoDia(misiones));
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!estudioId || !form.titulo.trim()) return;
-    setSaving(true);
+  const guardar = async (mision: MisionParaGuardar, id?: string) => {
+    if (!estudioId) return;
     try {
-      const programacion = form.modoProgramacion === 'fecha_fija'
-        ? { modoProgramacion: 'fecha_fija' as const, fechaLanzamiento: form.fechaLanzamiento }
-        : { modoProgramacion: 'relativo_inicio' as const, diaRelativo: form.diaRelativo };
-
-      if (form.id) {
-        await updatePreworkMision({
-          id: form.id, titulo: form.titulo, descripcion: form.descripcion || undefined,
-          tipo: form.tipo, visibilidad: form.visibilidad, estado: form.estado, ...programacion,
-        });
-        toast.success('Misión actualizada');
+      if (id) {
+        await updatePreworkMision({ id, mision });
+        toast.success(mision.estado === 'publicada' ? 'Misión guardada y publicada' : 'Misión guardada');
       } else {
-        await createPreworkMision({
-          estudioId, titulo: form.titulo, descripcion: form.descripcion || undefined,
-          tipo: form.tipo, visibilidad: form.visibilidad, estado: form.estado, ...programacion,
-        });
-        toast.success('Misión creada');
+        await createPreworkMision({ estudioId, mision });
+        toast.success(mision.estado === 'publicada' ? 'Misión creada y publicada' : 'Misión creada como borrador');
       }
-      setOpen(false);
+      setEditor(null);
       load();
     } catch (err) {
       toast.error((err as Error).message || 'No se pudo guardar la misión');
-    } finally {
-      setSaving(false);
     }
   };
 
+  const cambiarEstado = async (m: MisionPanel, estado: 'publicada' | 'archivada') => {
+    try {
+      await updatePreworkMision({ id: m.id, mision: misionConEstado(m, estado) });
+      toast.success(estado === 'publicada' ? `«${m.titulo}» publicada` : `«${m.titulo}» archivada`);
+      setEditor(null);
+      load();
+    } catch (err) {
+      toast.error((err as Error).message || 'No se pudo cambiar el estado');
+    }
+  };
+
+  const armarPlan = async () => {
+    if (!estudioId) return;
+    setArmando(true);
+    let creadas = 0;
+    try {
+      for (const mision of misionesDelPlanDeTresDias()) {
+        await createPreworkMision({ estudioId, mision });
+        creadas++;
+      }
+      toast.success(`Se crearon ${creadas} misiones como borrador, en 3 días. Revísalas y publícalas cuando estén listas.`);
+    } catch (err) {
+      toast.error(`${creadas ? `Se crearon ${creadas}; ` : ''}${(err as Error).message || 'No se pudo armar el plan'}`);
+    } finally {
+      setArmando(false);
+      setConfirmarPlan(false);
+      load();
+    }
+  };
+
+  const hoy = hoyMexico();
+
   return (
-    <div className="p-4 space-y-4">
-      <div className="flex items-center justify-between">
+    <div className="space-y-5 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold">Misiones</h3>
-          <p className="text-xs text-muted-foreground">Fecha fija (todos el mismo día) o Día N desde que cada quien arranca.</p>
+          <h3 className="text-sm font-semibold">Plan</h3>
+          <p className="text-xs text-muted-foreground">Lo que cada persona recibe por día. Las de «Día N» cuentan desde que cada quien entra.</p>
         </div>
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild>
-            <Button onClick={openCreate}><Plus className="h-4 w-4 mr-1.5" />Nueva misión</Button>
-          </DialogTrigger>
-          <DialogContent>
-            <DialogHeader><DialogTitle>{form.id ? 'Editar misión' : 'Nueva misión'}</DialogTitle></DialogHeader>
-            <form onSubmit={handleSubmit} className="space-y-3">
-              <div className="space-y-1.5">
-                <Label>Título</Label>
-                <Input required value={form.titulo} onChange={(e) => setForm(f => ({ ...f, titulo: e.target.value }))} />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Descripción / instrucción</Label>
-                <Textarea value={form.descripcion} onChange={(e) => setForm(f => ({ ...f, descripcion: e.target.value }))} />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <Label>Tipo de actividad</Label>
-                  <Select value={form.tipo} onValueChange={(v) => setForm(f => ({ ...f, tipo: v as Tipo }))}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {TIPOS.map(t => (
-                        <SelectItem key={t} value={t}>
-                          {TIPO_LABEL[t]}{!TIPOS_CON_UI.has(t) ? ' (próximamente)' : ''}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Visibilidad</Label>
-                  <Select value={form.visibilidad} onValueChange={(v) => setForm(f => ({ ...f, visibilidad: v as 'privada' | 'social' }))}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="privada">Privada</SelectItem>
-                      <SelectItem value="social">Social (otros la ven)</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label>Cuándo se lanza</Label>
-                <Select value={form.modoProgramacion} onValueChange={(v) => setForm(f => ({ ...f, modoProgramacion: v as ModoProgramacion }))}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="fecha_fija">Fecha fija — todos el mismo día</SelectItem>
-                    <SelectItem value="relativo_inicio">Día N — desde que cada participante arranca</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {form.modoProgramacion === 'fecha_fija' ? (
-                <div className="space-y-1.5">
-                  <Label>Fecha de lanzamiento</Label>
-                  <Input
-                    type="date" required value={form.fechaLanzamiento}
-                    onChange={(e) => setForm(f => ({ ...f, fechaLanzamiento: e.target.value }))}
-                  />
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  <Label>Día (1 = el día que el participante hace login por primera vez)</Label>
-                  <Input
-                    type="number" min={1} required value={form.diaRelativo}
-                    onChange={(e) => setForm(f => ({ ...f, diaRelativo: Math.max(1, Number(e.target.value) || 1) }))}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Cada participante tiene su propio "Día 1" — arranca solo en su primer login, no lo fijas tú.
-                  </p>
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <Label>Estado</Label>
-                <Select value={form.estado} onValueChange={(v) => setForm(f => ({ ...f, estado: v as FormState['estado'] }))}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="borrador">Borrador</SelectItem>
-                    <SelectItem value="publicada">Publicada</SelectItem>
-                    <SelectItem value="archivada">Archivada</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {!TIPOS_CON_UI.has(form.tipo) && (
-                <p className="text-xs text-amber-600">
-                  Este tipo todavía no tiene pantalla de captura en el portal del participante — se puede crear, pero no se podrá responder hasta que se construya.
-                </p>
-              )}
-              <DialogFooter>
-                <Button type="submit" disabled={saving}>{saving ? 'Guardando…' : 'Guardar'}</Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
+        <div className="flex flex-wrap items-center gap-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="outline" size="sm"><BookOpen className="mr-1.5 h-4 w-4" />Plantillas</Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="max-h-96 w-80 overflow-y-auto">
+              {PLANTILLAS.map((p) => (
+                <DropdownMenuItem key={p.clave} className="flex-col items-start gap-0.5 py-2" onClick={() => setEditor(editorDesdePlantilla(p, diaNuevo, hoy))}>
+                  <span className="text-sm font-medium">{p.nombre}</span>
+                  <span className="text-xs text-muted-foreground">{p.para}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button type="button" variant="outline" size="sm" onClick={() => setConfirmarPlan(true)}>
+            <Sparkles className="mr-1.5 h-4 w-4 text-[#F4C025]" />Armar plan de 3 días
+          </Button>
+          <Button type="button" size="sm" className="bg-[#0F3D4D] hover:bg-[#0A303D]" onClick={() => setEditor(editorVacio(diaNuevo, hoy))}>
+            <Plus className="mr-1.5 h-4 w-4" />Agregar misión
+          </Button>
+        </div>
       </div>
 
       {loading && <p className="text-sm text-muted-foreground">Cargando…</p>}
-      {!loading && misiones.length === 0 && <p className="text-sm text-muted-foreground">Todavía no hay misiones.</p>}
+      {!loading && misiones.length === 0 && (
+        <div className="rounded-lg border border-dashed p-6 text-center">
+          <p className="text-sm font-medium">Todavía no hay misiones.</p>
+          <p className="mt-1 text-xs text-muted-foreground">Empieza con una plantilla, arma el plan de 3 días de siempre o agrega una misión desde cero.</p>
+        </div>
+      )}
 
-      <div className="rounded-md border divide-y">
-        {misiones.map(m => (
-          <button
-            key={m.id}
-            onClick={() => openEdit(m)}
-            className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-muted/50"
-          >
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium truncate">{m.titulo}</p>
-              <p className="text-xs text-muted-foreground">
-                {TIPO_LABEL[m.tipo as Tipo] ?? m.tipo} · {etiquetaProgramacion(m)} · {m.visibilidad === 'social' ? 'Social' : 'Privada'}
-              </p>
-            </div>
-            <span className="text-xs text-muted-foreground">{m.totalRespuestas} entrega(s)</span>
-            <Badge variant={ESTADO_VARIANT[m.estado] ?? 'default'}>{m.estado}</Badge>
-          </button>
-        ))}
-      </div>
+      {plan.dias.map((g) => (
+        <section key={g.dia} className="space-y-2">
+          <div className="flex items-baseline gap-2">
+            <h4 className="text-sm font-bold text-[#0F3D4D]">{g.titulo}</h4>
+            {g.detalle && <span className="text-xs text-muted-foreground">{g.detalle}</span>}
+            <span className="text-xs text-muted-foreground">· {g.misiones.length} misión{g.misiones.length === 1 ? '' : 'es'}</span>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {g.misiones.map((m) => (
+              <TarjetaMision
+                key={m.id}
+                m={m}
+                onAbrir={() => setEditor(editorDesdeMision(m, hoy))}
+                onPublicar={() => cambiarEstado(m, 'publicada')}
+                onArchivar={() => cambiarEstado(m, 'archivada')}
+              />
+            ))}
+          </div>
+        </section>
+      ))}
+
+      {plan.archivadas.length > 0 && (
+        <section className="space-y-2">
+          <h4 className="text-sm font-bold text-muted-foreground">Archivadas ({plan.archivadas.length})</h4>
+          <div className="grid gap-3 opacity-80 md:grid-cols-2 xl:grid-cols-3">
+            {plan.archivadas.map((m) => (
+              <TarjetaMision key={m.id} m={m} onAbrir={() => setEditor(editorDesdeMision(m, hoy))} onPublicar={() => cambiarEstado(m, 'publicada')} onArchivar={() => undefined} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      <EditorMision
+        inicial={editor}
+        open={!!editor}
+        onClose={() => setEditor(null)}
+        onGuardar={guardar}
+        onArchivar={async (id) => { const m = misiones.find((x) => x.id === id); if (m) await cambiarEstado(m, 'archivada'); }}
+      />
+
+      <AlertDialog open={confirmarPlan} onOpenChange={(v) => { if (!armando) setConfirmarPlan(v); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Armar el plan de 3 días</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p>Se crean estas misiones como borrador (las revisas y publicas después):</p>
+                <ul className="space-y-1">
+                  {PLAN_TRES_DIAS.map((d) => (
+                    <li key={d.dia}><span className="font-semibold text-foreground">Día {d.dia}:</span> {d.claves.map((c) => plantilla(c)?.nombre ?? c).join(' y ')}</li>
+                  ))}
+                </ul>
+                {misiones.length > 0 && <p>Las misiones que ya tienes no se tocan.</p>}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={armando}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction disabled={armando} onClick={(ev) => { ev.preventDefault(); armarPlan(); }} className="bg-[#0F3D4D] hover:bg-[#0A303D]">
+              {armando ? 'Creando…' : 'Crear las 6 misiones'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

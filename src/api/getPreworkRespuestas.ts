@@ -1,18 +1,34 @@
 import { z } from 'zod';
 import { createEndpoint, pool } from '../../server/compat';
+import { PasoZ } from '../lib/prework/tipos';
+import { filaAMision, type FilaMision } from '../serverUtils/prework/misiones';
+import { urlsFirmadas } from '../serverUtils/prework/storage';
+import type { ArchivoGuardado } from '../serverUtils/prework/transcribir';
 
 const tagSchema = z.object({ id: z.string(), nombre: z.string(), color: z.string().optional() });
+
+const archivoSchema = z.object({
+  pasoId: z.string(),
+  tipo: z.enum(['foto', 'audio', 'video']),
+  ruta: z.string(),
+  nombre: z.string().optional(),
+  segundos: z.number().optional(),
+  transcripcion: z.string().optional(),
+  /** Liga firmada para verlo u oírlo (10 minutos). */
+  url: z.string().optional(),
+});
 
 const respuestaSchema = z.object({
   id: z.string(),
   misionId: z.string(),
   misionTitulo: z.string(),
-  misionTipo: z.string(),
+  /** Los pasos de la misión, para dibujar cada respuesta con su pregunta. */
+  pasos: z.array(PasoZ),
   participanteId: z.string(),
   participanteNombre: z.string(),
   participanteEmail: z.string(),
   contenido: z.any(),
-  archivos: z.any(),
+  archivos: z.array(archivoSchema),
   estado: z.string(),
   transcripcion: z.string().optional(),
   transcripcionGeneradaAt: z.string().optional(),
@@ -21,10 +37,12 @@ const respuestaSchema = z.object({
   tags: z.array(tagSchema),
 });
 
-/** Panel de respuestas del moderador, con filtros opcionales. */
+const iso = (v: Date | string | null) => (v instanceof Date ? v.toISOString() : v ? String(v) : undefined);
+
+/** Las entregas de un estudio para el panel del equipo, con filtros, los pasos de su misión y ligas firmadas de los archivos. */
 export default createEndpoint({
   authenticated: true,
-  description: 'Lista respuestas de un estudio de Prework, con filtros de misión/participante/estado/tag',
+  description: 'Lista entregas de un estudio de Prework, con filtros de misión/participante/estado/tag y ligas firmadas',
   inputSchema: z.object({
     estudioId: z.string(),
     misionId: z.string().optional(),
@@ -45,12 +63,12 @@ export default createEndpoint({
     }
 
     const { rows } = await pool.query<{
-      id: string; mision_id: string; mision_titulo: string; mision_tipo: string;
+      id: string; mision_id: string; mision: FilaMision;
       participante_id: string; participante_nombre: string; participante_email: string;
       contenido: unknown; archivos: unknown; estado: string; transcripcion: string | null;
-      transcripcion_generada_at: string | null; analisis_ai: unknown; entregada_at: string | null;
+      transcripcion_generada_at: Date | string | null; analisis_ai: unknown; entregada_at: Date | string | null;
     }>(
-      `select r.id, r.mision_id, m.titulo as mision_titulo, m.tipo as mision_tipo,
+      `select r.id, r.mision_id, row_to_json(m) as mision,
               r.prework_participante_id as participante_id, p.nombre as participante_nombre, p.email as participante_email,
               r.contenido, r.archivos, r.estado, r.transcripcion, r.transcripcion_generada_at, r.analisis_ai, r.entregada_at
        from prework_respuestas r
@@ -64,35 +82,43 @@ export default createEndpoint({
 
     const { rows: tagRows } = await pool.query<{ respuesta_id: string; id: string; nombre: string; color: string | null }>(
       `select rt.respuesta_id, t.id, t.nombre, t.color
-       from prework_respuesta_tags rt
-       join prework_tags t on t.id = rt.tag_id
+       from prework_respuesta_tags rt join prework_tags t on t.id = rt.tag_id
        where rt.respuesta_id = any($1::uuid[])`,
-      [rows.map(r => r.id)],
+      [rows.map((r) => r.id)],
     );
-    const tagsByRespuesta = new Map<string, { id: string; nombre: string; color?: string }[]>();
+    const tagsPorRespuesta = new Map<string, { id: string; nombre: string; color?: string }[]>();
     for (const t of tagRows) {
-      if (!tagsByRespuesta.has(t.respuesta_id)) tagsByRespuesta.set(t.respuesta_id, []);
-      tagsByRespuesta.get(t.respuesta_id)!.push({ id: t.id, nombre: t.nombre, color: t.color ?? undefined });
+      if (!tagsPorRespuesta.has(t.respuesta_id)) tagsPorRespuesta.set(t.respuesta_id, []);
+      tagsPorRespuesta.get(t.respuesta_id)!.push({ id: t.id, nombre: t.nombre, color: t.color ?? undefined });
     }
 
+    const archivosDe = (r: typeof rows[number]): ArchivoGuardado[] => (Array.isArray(r.archivos) ? r.archivos as ArchivoGuardado[] : []).filter((a) => a && typeof a.ruta === 'string');
+    const urls = await urlsFirmadas(rows.flatMap((r) => archivosDe(r).map((a) => a.ruta)));
+
     return {
-      respuestas: rows.map(r => ({
-        id: r.id,
-        misionId: r.mision_id,
-        misionTitulo: r.mision_titulo,
-        misionTipo: r.mision_tipo,
-        participanteId: r.participante_id,
-        participanteNombre: r.participante_nombre,
-        participanteEmail: r.participante_email,
-        contenido: r.contenido,
-        archivos: r.archivos,
-        estado: r.estado,
-        transcripcion: r.transcripcion ?? undefined,
-        transcripcionGeneradaAt: r.transcripcion_generada_at ?? undefined,
-        analisisAi: r.analisis_ai ?? undefined,
-        entregadaAt: r.entregada_at ?? undefined,
-        tags: tagsByRespuesta.get(r.id) ?? [],
-      })),
+      respuestas: rows.map((r) => {
+        const mision = filaAMision(r.mision);
+        return {
+          id: r.id,
+          misionId: r.mision_id,
+          misionTitulo: mision.titulo,
+          pasos: mision.pasos,
+          participanteId: r.participante_id,
+          participanteNombre: r.participante_nombre,
+          participanteEmail: r.participante_email,
+          contenido: r.contenido,
+          archivos: archivosDe(r).map((a) => ({
+            pasoId: a.pasoId ?? '', tipo: a.tipo ?? 'foto', ruta: a.ruta, nombre: a.nombre, segundos: a.segundos,
+            transcripcion: a.transcripcion, url: urls[a.ruta],
+          })),
+          estado: r.estado,
+          transcripcion: r.transcripcion ?? undefined,
+          transcripcionGeneradaAt: iso(r.transcripcion_generada_at),
+          analisisAi: r.analisis_ai ?? undefined,
+          entregadaAt: iso(r.entregada_at),
+          tags: tagsPorRespuesta.get(r.id) ?? [],
+        };
+      }),
     };
   },
 });

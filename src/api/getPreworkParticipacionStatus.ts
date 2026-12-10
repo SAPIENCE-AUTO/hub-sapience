@@ -20,7 +20,7 @@ const filaSchema = z.object({
  * proyecto — con misiones de tipo "relativo_inicio" (Día N desde el propio
  * arranque de cada participante), dos personas pueden tener distinto número
  * de misiones desbloqueadas en el mismo momento según cuándo hizo cada una
- * su primer login (fecha_inicio, ver preworkLogin.ts).
+ * su primera entrada (fecha_inicio, ver src/serverUtils/prework/codigo.ts).
  */
 export default createEndpoint({
   authenticated: true,

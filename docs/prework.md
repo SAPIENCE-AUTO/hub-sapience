@@ -1,0 +1,146 @@
+# Prework (actividades previas a la sesión)
+
+Guía viva del módulo **Prework** de Tools: lo que el equipo le pide a los participantes en los días previos a la sesión
+(la foto del refri, el desayuno, el anaquel, una nota de voz contando un momento) y lo que el equipo ve de vuelta. Segunda
+versión, diciembre de 2026: el prototipo de septiembre nunca se usó con un estudio real; esta versión es la que se puede
+poner frente a participantes.
+
+## En una línea
+
+El equipo arma un plan por días con misiones hechas de pasos; cada participante entra con su correo y un código a
+`sharpli.mx/prework`, ve solo lo de hoy y contesta desde el celular; el equipo ve las entregas paso por paso.
+
+## Dónde vive
+
+| Pieza | Archivos |
+|---|---|
+| Catálogo de pasos, validación y días del estudio (lo comparten servidor, celular y panel) | `src/lib/prework/tipos.ts` |
+| Plantillas de misiones y el plan de 3 días | `src/lib/prework/plantillas.ts` |
+| Entrada con código, misiones, archivos, correos, transcripción y texto para la IA | `src/serverUtils/prework/{codigo,misiones,storage,correo,transcribir,texto}.ts` |
+| Endpoints del participante (públicos, con su token) | `preworkPedirCodigo`, `preworkEntrarConCodigo`, `preworkGetMisiones`, `preworkSubmitRespuesta`, `preworkGetFeedSocial`, `preworkReaccionarRespuesta`, `preworkGetAblyToken` |
+| Endpoints del equipo | `getPreworkEstudios`, `createPreworkEstudio`, `updatePreworkEstudio`, `getPreworkMisiones`, `createPreworkMision`, `updatePreworkMision`, `getPreworkRespuestas`, `transcribirPreworkRespuesta`, `analizarPreworkRespuesta`, `analizarPreworkEstudio`, `preworkInvitarParticipantes`, `getPreworkParticipacionStatus`, `getPreworkParticipantesCandidatos`, tags, seguimientos… |
+| Portal del participante (sharpli.mx) | `src/pages/Prework{Login,Home,Mision}Page.tsx`, `src/components/prework/captura/*`, rutas en `src/SoloFormularios.tsx` (y las mismas en `App.tsx` para probar en el dominio del Hub) |
+| Panel del equipo (Tools → Prework) | `src/components/project-hub/Prework*.tsx`, `src/components/project-hub/prework/*`, lógica pura en `src/lib/prework/panel.ts` |
+| Tablas | `server/scripts/add-prework-tables.ts` (las crea) + `server/scripts/add-prework-v2.ts` (esta versión). No salen de `generate.py`. |
+| Pruebas | `server/scripts/test-prework.ts` (48 pruebas con PGlite, correo y Storage simulados, datos inventados) |
+| Recordatorios por correo | `server/scripts/send-prework-reminders.ts` (a mano, sin cron) |
+
+Quién ve Prework en Tools: `TOOLS_ALLOWED_EMAILS` en `src/pages/ProjectHubPage.tsx` (hoy solo Sergio y Luis).
+
+## Qué se les puede pedir: los 7 tipos de paso
+
+Una **misión** es lo que la persona contesta de una sentada («Tu refri por dentro», «Misión de compra»). Trae un título, una
+instrucción, un **estímulo** opcional (una imagen, un texto o una liga que ve antes de contestar) y de 1 a 8 **pasos**. Cada
+paso es de un tipo del catálogo y guarda su propia respuesta; así una «misión de compra» es foto del anaquel + qué compraste
+(opciones) + por qué (nota de voz), sin un tipo especial para cada combinación.
+
+| Paso | Qué hace la persona | Qué configura el equipo |
+|---|---|---|
+| **Foto** | Toma 1 a 10 fotos con la cámara o las elige de la galería, con una línea de texto si se pide | cuántas, si la línea no se pide / es opcional / es obligatoria, y la pista del cuadro («¿Qué es lo que nunca falta?») |
+| **Nota de voz** | Graba con el micrófono (o sube un audio); se transcribe sola | segundos máximos (15 a 300) |
+| **Video corto** | Graba con la cámara o sube un video | segundos máximos (10 a 180, informativo) |
+| **Texto** | Escribe | corto o largo, mínimo de palabras |
+| **Escala** | Califica del 1 al 5, 7 o 10 y dice por qué si se pide | tope, etiquetas de los extremos, «pedir por qué» |
+| **Opciones** | Elige una o varias de una lista, con «Otro» si se permite | la lista, una o varias, tope, «Otro» |
+| **Ordenar** | Acomoda una lista de lo que más a lo que menos | la lista y, si acaso, «solo las primeras N» |
+
+Cada paso puede ser obligatorio u opcional. Una misión puede ser un **diario** («permite varias»): la misma persona entrega
+las veces que quiera durante el estudio. Y puede ser **social**: los demás participantes ven las entregas (solo después de
+entregar la suya, para no sesgar).
+
+**Plantillas** (12, en `plantillas.ts`, para agregar con un clic y corregir): tu refri por dentro, tu desayuno de hoy, un
+momento de consumo (diario), el anaquel donde compras, misión de compra, diario de consumo, quién vive contigo, lo que no puede
+faltar, la última vez que…, reacción a un concepto (con estímulo), ordena estas marcas, mi semana en 3 fotos. **Armar plan de 3
+días** crea de golpe el prework de siempre (Día 1: preséntanos tu casa + el refri; Día 2: el desayuno + un momento; Día 3: el
+anaquel + lo que no puede faltar) como borrador, para revisar antes de publicar. Cuando haya preworks reales que hayan salido
+bien, de ahí se afinan las plantillas.
+
+## Cómo se programa y qué ve cada quien
+
+- Dos formas de programar una misión (ya estaban en la base): **fecha fija** para todos, o **«Día N»** contado desde el día en
+  que cada persona entra por primera vez (`prework_asignaciones.fecha_inicio`, se estampa sola con la primera entrada y no se
+  edita). «Hoy» es la fecha de México (`server/preworkDate.ts`); no hay cron: lo que se abre, se abre al consultar.
+- El participante ve **«Día N de M»** por estudio y su lista en cuatro partes: hoy, pendientes de otros días, próximas («Se abre
+  el…») y entregadas (`agruparMisiones` en `tipos.ts`). Un diario entregado sigue en «hoy». Los borradores no existen para él.
+- Una misión que no permite varias se entrega **una sola vez** («Ya entregaste esta actividad»). La validación es la misma en el
+  celular y en el servidor (`validarEntrega`): los dos dicen el mismo error.
+
+## Entrar: liga general, correo y código (sin contraseña)
+
+Pedido de Sergio (2026-12-10): nada de ligas personales. La liga es la misma para todos (`https://sharpli.mx/prework`,
+`PREWORK_PUBLIC_URL` la cambia) y se pega en el grupo de WhatsApp o va en la invitación por correo.
+
+1. La persona escribe su correo. Si el equipo la invitó a un estudio activo, le llega un **código de 6 dígitos** desde
+   `sesiones@sapience.com.mx` (`PREWORK_SEND_AS_EMAIL` lo cambia). Si no: «Este correo no está en ningún estudio, escríbele a la
+   persona que te invitó». Nadie de fuera puede crearse una cuenta: la crea el equipo al invitar.
+2. Teclea el código en la misma pantalla y entra. La sesión queda abierta en ese celular 30 días (el mismo token firmado de
+   antes, `server/preworkAuth.ts`); si cambia de teléfono pide otro código.
+
+Reglas (`src/serverUtils/prework/codigo.ts`): el código vale **15 minutos**, se guarda como HMAC (nunca el código, ni en la base
+ni en registros), **5 intentos** fallidos lo anulan, **un minuto** entre un código y otro, y un código bueno se gasta al entrar.
+Un código mal tecleado contesta lo mismo que uno vencido o inexistente, sin decir quién está invitado. Quien fue **excluido** del
+estudio o cuyo estudio se **apagó** ya no recibe código (y su token viejo tampoco le muestra misiones).
+
+Por qué código y no un link al correo: en el celular el link se abre en el navegador de la app de correo y la persona acaba con
+dos pestañas; con el código se queda en la misma pantalla. Por qué sin contraseña: la olvidan y «olvidé mi contraseña» acaba
+mandando… un código al correo.
+
+## Archivos: privados
+
+Las fotos, notas de voz y videos van al **bucket privado** `formularios` (el mismo de los Filtros, `PREWORK_BUCKET` lo cambia)
+en `prework/<participante>/…`; las imágenes de estímulo del equipo, en `prework/estimulos/…`. `server/upload.ts` los recibe con
+el token del participante (fotos, audio y video, 50 MB) o con la sesión del Hub (`folder: 'prework-estimulos'`). El servidor
+solo acepta en una entrega rutas de la carpeta de esa persona. El equipo y el feed social los ven con **ligas firmadas de 10
+minutos**; nunca hay liga pública. Lo que ya estaba en `zite-uploads/prework/` (público) no se tocó: no había ninguna entrega
+real.
+
+## Transcripción e IA
+
+Al entregar, las notas de voz y los videos se transcriben solos en segundo plano (OpenAI `gpt-4o-transcribe` con la llave que
+ya tiene el Hub, `ZITE_OPENAI_ACCESS_TOKEN`; sin llave no se transcribe y el botón del panel lo dice). Cada archivo guarda su
+texto en `prework_respuestas.archivos[i].transcripcion` y la columna `transcripcion` junta toda la entrega paso por paso
+(`textoDeEntrega`). El botón «Transcribir» del panel rehace lo que falte. El análisis con IA (`analizarPreworkRespuesta`,
+`analizarPreworkEstudio`) lee ese texto completo; **todavía no lee fotos**.
+
+## Base de datos
+
+Las tablas las crea `server/scripts/add-prework-tables.ts`; esta versión agrega con `server/scripts/add-prework-v2.ts`
+(idempotente, **no se ejecuta solo y hay que correrlo antes de desplegar este código**):
+
+- `prework_participantes`: la contraseña deja de ser obligatoria (ya no se usa) y llegan `codigo_hash`, `codigo_expira`,
+  `codigo_intentos`, `codigo_pedido_at` y `ultimo_acceso_at`.
+- `prework_misiones`: se quita el `CHECK` de `tipo` (ahora guarda el tipo del primer paso, solo para listar; los pasos van en
+  `configuracion.pasos` y el estímulo en `configuracion.estimulo`) y llega `permite_varias`.
+- `prework_respuestas.contenido` = `{ pasos: { [pasoId]: respuesta } }` y `archivos` = los archivos aplanados
+  (`{ pasoId, tipo, ruta, nombre?, segundos?, transcripcion? }`).
+
+```
+cd server && npx tsx --env-file=../.env scripts/add-prework-v2.ts
+```
+
+## Pruebas
+
+```
+node server/node_modules/.bin/tsx server/scripts/test-prework.ts
+```
+
+Base en memoria con el esquema real y el SQL real de los dos scripts; correo, Storage y transcripción simulados; datos
+inventados. Cuidan el catálogo (qué se valida de cada tipo, archivos aplanados, texto para la IA), los días del estudio, las
+plantillas, la entrada con código (solo invitados, 15 minutos, 5 intentos, un minuto entre códigos, el código se gasta y nunca
+queda en claro), las misiones con pasos (panel y participante), las entregas (una sola vez salvo diario, archivos solo de su
+carpeta, ligas firmadas) y la transcripción.
+
+## Variables de entorno
+
+Sin variables nuevas obligatorias. Opcionales: `PREWORK_PUBLIC_URL` (liga general; por defecto `https://sharpli.mx/prework`),
+`PREWORK_SEND_AS_EMAIL` (remitente; por defecto `sesiones@sapience.com.mx`), `PREWORK_BUCKET` (por defecto el de los Filtros).
+Ya existían: `PREWORK_SESSION_SECRET` (firma del token y del código), `ZITE_OPENAI_ACCESS_TOKEN`, `ZITE_ABLY_API_KEY`.
+
+## Lo que sigue (no está hecho)
+
+- IA que lea fotos (resumen por persona y por misión, temas del día) y PowerPoint con fotos y frases por misión; Excel y zip
+  de fotos; la ficha de una página por persona y la estrella de «inspirador» para elegir a quién llevar a la sesión.
+- Armar el plan con IA desde el brief o la guía (la voz de Sapience) y el Word del plan para correrlo por WhatsApp.
+- Follow-ups de ida y vuelta, aviso en el Hub cuando llegan entregas, recordatorio como tarea programada, borrar.
+- Que «pausado» y «abandono» cierren la puerta de verdad (hoy solo `incluido` y el estudio apagado).
+- Abrirlo al equipo (hoy solo Sergio y Luis).

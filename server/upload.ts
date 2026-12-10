@@ -5,6 +5,7 @@ import { resolveAuth } from './auth';
 import { Suppliers, pool } from './compat';
 import { verifySessionToken } from './preworkAuth';
 import { subirFoto } from '../src/serverUtils/formularios/storage';
+import { CARPETA_ESTIMULOS as CARPETA_ESTIMULOS_PREWORK, carpetaDe as carpetaDePrework, subirArchivo as subirArchivoPrework } from '../src/serverUtils/prework/storage';
 
 /**
  * POST /api/upload — ruta dedicada, NO pasa por el dispatcher genérico de
@@ -23,6 +24,8 @@ import { subirFoto } from '../src/serverUtils/formularios/storage';
 const MAX_SIZE = 50 * 1024 * 1024;
 // Fotos de celular de participantes de un formulario: con 20MB sobra y el enlace es público.
 const MAX_FOTO_FORMULARIO = 20 * 1024 * 1024;
+// Prework: un video corto de celular de un minuto ronda 50–100 MB en 1080p; con 50 MB caben las fotos, las notas de voz y un video corto.
+const MAX_ARCHIVO_PREWORK = 50 * 1024 * 1024;
 
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg', 'image/png', 'image/webp', 'image/gif',
@@ -39,9 +42,10 @@ const ALLOWED_MIME_TYPES = new Set([
   'text/csv',
   'application/xml', 'text/xml',
   'text/plain',
-  // Prework: video/nota de voz de participantes (foto ya cubierta arriba).
-  'video/mp4', 'video/quicktime', 'video/webm',
-  'audio/mpeg', 'audio/mp4', 'audio/webm', 'audio/ogg',
+  // Prework: video/nota de voz de participantes (foto ya cubierta arriba). El micrófono del navegador da audio/webm en
+  // Chrome y Android, audio/mp4 en iPhone; los demás son por si suben un archivo grabado con otra app.
+  'video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp',
+  'audio/mpeg', 'audio/mp4', 'audio/webm', 'audio/ogg', 'audio/x-m4a', 'audio/aac', 'audio/wav', 'audio/x-wav',
 ]);
 
 function sanitizeFilename(name: string): string {
@@ -117,11 +121,30 @@ uploadApp.post(
     const portalPassword = typeof body.password === 'string' ? body.password : undefined;
     const preworkToken = typeof body.preworkToken === 'string' ? body.preworkToken : undefined;
 
+    // ── Participante de Prework: público por su token de sesión. Fotos, notas de voz o videos, al bucket PRIVADO, en su
+    // carpeta (prework/<participante>/…): preworkSubmitRespuesta solo acepta rutas de esa carpeta y el panel del equipo
+    // los ve con liga firmada. El navegador manda «audio/webm;codecs=opus»: se guarda el tipo sin la parte de codecs.
     if (preworkToken) {
-      if (!verifySessionToken(preworkToken)) {
-        return c.json({ message: 'Sesión de Prework inválida o expirada' }, 401);
+      const sesion = verifySessionToken(preworkToken);
+      if (!sesion) return c.json({ message: 'Sesión de Prework inválida o expirada' }, 401);
+      const tipo = file.type.split(';')[0].trim();
+      if (!/^(image|audio|video)\//.test(tipo) || !ALLOWED_MIME_TYPES.has(tipo)) {
+        return c.json({ message: 'Solo se aceptan fotos, notas de voz o videos' }, 400);
       }
-    } else if (portalToken) {
+      if (file.size > MAX_ARCHIVO_PREWORK) {
+        return c.json({ message: `El archivo pesa más de ${MAX_ARCHIVO_PREWORK / (1024 * 1024)} MB; graba un video más corto o elige otra foto` }, 413);
+      }
+      const ruta = `${carpetaDePrework(sesion.participanteId)}${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${sanitizeFilename(file.name)}`;
+      try {
+        await subirArchivoPrework(ruta, Buffer.from(await file.arrayBuffer()), tipo);
+      } catch (err) {
+        console.error('[upload] Falló un archivo de Prework', { ruta, error: (err as Error).message });
+        return c.json({ message: 'No se pudo subir el archivo' }, 500);
+      }
+      return c.json({ fileUrl: ruta, name: file.name, size: file.size, mimeType: tipo });
+    }
+
+    if (portalToken) {
       const supplier = await Suppliers.findOne({ filters: { accessToken: portalToken } });
       if (!supplier || supplier.portalPassword !== portalPassword) {
         return c.json({ message: 'Token o clave de acceso inválidos' }, 401);
@@ -141,6 +164,20 @@ uploadApp.post(
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
+
+    // ── Imagen de estímulo de una misión de Prework (la sube el equipo, con sesión): privada, en prework/estimulos/…;
+    // el participante la ve con liga firmada desde preworkGetMisiones.
+    if (folder === 'prework-estimulos' && !portalToken) {
+      if (!file.type.startsWith('image/')) return c.json({ message: 'El estímulo tiene que ser una imagen' }, 400);
+      const ruta = `${CARPETA_ESTIMULOS_PREWORK}${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${sanitizeFilename(file.name)}`;
+      try {
+        await subirArchivoPrework(ruta, buffer, file.type);
+      } catch (err) {
+        console.error('[upload] Falló la imagen de estímulo de Prework', { ruta, error: (err as Error).message });
+        return c.json({ message: 'No se pudo subir la imagen' }, 500);
+      }
+      return c.json({ fileUrl: ruta, name: file.name, size: file.size, mimeType: file.type });
+    }
     const { bucket, path } = bucketAndPathFor(folder, file.name);
 
     const admin = getSupabaseAdmin();

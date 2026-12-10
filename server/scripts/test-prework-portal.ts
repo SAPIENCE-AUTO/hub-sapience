@@ -1,0 +1,137 @@
+// Pruebas de la lógica pura del portal del participante del Prework (src/lib/prework/portal.ts): los textos de fecha y de
+// estado, cómo se agrupan las misiones de varios estudios, el formato de grabación según el navegador y cómo se leen los
+// errores del servidor. Sin navegador y sin base; todo con datos inventados.
+// uso: node server/node_modules/.bin/tsx server/scripts/test-prework-portal.ts
+import assert from 'node:assert/strict';
+import {
+  agruparPortal, describirRespuesta, elegirMimeAudio, esNoAutorizado, estadoTarjeta, fechaCorta, formatearSegundos, mensajeDeError, modoDePasos,
+  primerNombre, sePuedeAbrir, sinLeer, subtituloTarjeta, textoDePalabras, textoDia, textoSeAbre, type MisionPortal,
+} from '../../src/lib/prework/portal';
+import { pasoNuevo, type PasoDe } from '../../src/lib/prework/tipos';
+import { plantilla } from '../../src/lib/prework/plantillas';
+
+let n = 0;
+let fallas = 0;
+function prueba(nombre: string, fn: () => void) {
+  n++;
+  try { fn(); console.log(`ok   ${nombre}`); } catch (e) { fallas++; console.log(`FALLA ${nombre}: ${(e as Error).message.split('\n')[0]}`); }
+}
+
+const base = (extra: Partial<MisionPortal>): MisionPortal => ({
+  id: 'm', estudioId: 'e1', estudioNombre: 'Prework', titulo: 'Misión', instruccion: '', pasos: plantilla('refri')!.mision.pasos, permiteVarias: false,
+  visibilidad: 'privada', modoProgramacion: 'relativo_inicio', diaRelativo: 1, dia: 1, fechaDisponible: '2026-12-10', disponible: true, entregas: 0, ...extra,
+});
+
+prueba('fechaCorta: «jue 10 dic» sin que la zona horaria del celular mueva el día', () => {
+  assert.equal(fechaCorta('2026-12-10'), 'jue 10 dic');
+  assert.equal(fechaCorta('2027-01-01'), 'vie 1 ene');
+  assert.equal(fechaCorta('2026-12-10T00:00:00Z'), 'jue 10 dic');
+  assert.equal(fechaCorta('raro'), 'raro');
+});
+
+prueba('textoSeAbre: mañana, una fecha, o el día N si la persona todavía no entra', () => {
+  assert.equal(textoSeAbre({ fechaDisponible: '2026-12-11', dia: 2 }, '2026-12-10'), 'Se abre mañana');
+  assert.equal(textoSeAbre({ fechaDisponible: '2026-12-13', dia: 4 }, '2026-12-10'), 'Se abre el dom 13 dic');
+  assert.equal(textoSeAbre({ fechaDisponible: undefined, dia: 3 }, '2026-12-10'), 'Se abre el día 3');
+});
+
+prueba('textoDia: «Día 2 de 3», sin actividades, o empieza pronto', () => {
+  assert.equal(textoDia({ hoy: 2, total: 3 }), 'Día 2 de 3');
+  assert.equal(textoDia({ hoy: null, total: 3 }), 'Empieza pronto');
+  assert.equal(textoDia({ total: 3 }), 'Empieza pronto');
+  assert.equal(textoDia({ hoy: null, total: 0 }), 'Sin actividades todavía');
+});
+
+prueba('estadoTarjeta: nueva, próxima, entregada, y un diario cuenta sus registros', () => {
+  assert.deepEqual(estadoTarjeta({ entregas: 0, permiteVarias: false, disponible: true }), { texto: 'Nueva', tono: 'nueva' });
+  assert.deepEqual(estadoTarjeta({ entregas: 0, permiteVarias: false, disponible: false }), { texto: 'Próxima', tono: 'proxima' });
+  assert.deepEqual(estadoTarjeta({ entregas: 1, permiteVarias: false, disponible: true }), { texto: 'Entregada', tono: 'lista' });
+  assert.deepEqual(estadoTarjeta({ entregas: 1, permiteVarias: true, disponible: true }), { texto: 'Llevas 1 registro', tono: 'diario' });
+  assert.deepEqual(estadoTarjeta({ entregas: 3, permiteVarias: true, disponible: true }), { texto: 'Llevas 3 registros', tono: 'diario' });
+});
+
+prueba('subtituloTarjeta y sePuedeAbrir', () => {
+  assert.match(subtituloTarjeta(plantilla('momento')!.mision.pasos), /^Foto y nota de voz · ~\d+ min$/);
+  assert.equal(subtituloTarjeta([]), 'Sin pasos todavía');
+  assert.equal(sePuedeAbrir(base({})), true);
+  assert.equal(sePuedeAbrir(base({ disponible: false })), false);
+  assert.equal(sePuedeAbrir(base({ entregas: 1 })), false);
+  assert.equal(sePuedeAbrir(base({ entregas: 1, permiteVarias: true })), true);
+  assert.equal(sePuedeAbrir(base({ pasos: [] })), false);
+});
+
+prueba('agruparPortal junta los grupos de varios estudios, cada uno con su propia fecha de inicio', () => {
+  const carga = {
+    hoy: '2026-12-11',
+    estudios: [
+      { id: 'e1', nombre: 'Uno', fechaInicio: '2026-12-10', dia: { hoy: 2, total: 3 } },
+      { id: 'e2', nombre: 'Dos', fechaInicio: '2026-12-11', dia: { hoy: 1, total: 2 } },
+    ],
+    misiones: [
+      base({ id: 'a', estudioId: 'e1', diaRelativo: 2, dia: 2, fechaDisponible: '2026-12-11' }),
+      base({ id: 'b', estudioId: 'e1', diaRelativo: 1, dia: 1, fechaDisponible: '2026-12-10' }),
+      base({ id: 'c', estudioId: 'e1', diaRelativo: 1, dia: 1, fechaDisponible: '2026-12-10', entregas: 1 }),
+      base({ id: 'd', estudioId: 'e1', diaRelativo: 3, dia: 3, fechaDisponible: '2026-12-12', disponible: false }),
+      base({ id: 'e', estudioId: 'e2', diaRelativo: 1, dia: 1, fechaDisponible: '2026-12-11' }),
+      base({ id: 'f', estudioId: 'e2', diaRelativo: 2, dia: 2, fechaDisponible: '2026-12-12', disponible: false }),
+      base({ id: 'g', estudioId: 'e1', diaRelativo: 1, dia: 1, fechaDisponible: '2026-12-10', entregas: 2, permiteVarias: true }),
+    ],
+  };
+  const g = agruparPortal(carga);
+  assert.deepEqual(g.hoy.map((m) => m.id), ['a', 'g', 'e']);
+  assert.deepEqual(g.pendientes.map((m) => m.id), ['b']);
+  assert.deepEqual(g.proximas.map((m) => m.id), ['d', 'f']);
+  assert.deepEqual(g.listas.map((m) => m.id), ['c']);
+});
+
+prueba('sinLeer y primerNombre', () => {
+  assert.equal(sinLeer([{ leido: true }, { leido: false }, { leido: false }]), 2);
+  assert.equal(primerNombre('  Mariana Pérez López '), 'Mariana');
+  assert.equal(primerNombre(''), '');
+});
+
+prueba('modoDePasos: hasta 2 pasos en una pantalla, de 3 en adelante uno por uno', () => {
+  assert.equal(modoDePasos([1]), 'todos');
+  assert.equal(modoDePasos([1, 2]), 'todos');
+  assert.equal(modoDePasos([1, 2, 3]), 'uno');
+});
+
+prueba('elegirMimeAudio: webm/opus en Chrome, mp4 en iPhone, y sin tipo si el navegador no sabe', () => {
+  assert.deepEqual(elegirMimeAudio((m) => m.startsWith('audio/webm')), { mime: 'audio/webm;codecs=opus', extension: 'webm' });
+  assert.deepEqual(elegirMimeAudio((m) => m === 'audio/mp4'), { mime: 'audio/mp4', extension: 'm4a' });
+  assert.deepEqual(elegirMimeAudio(() => false), { extension: 'webm' });
+  assert.deepEqual(elegirMimeAudio(() => { throw new Error('no existe'); }), { extension: 'webm' });
+});
+
+prueba('formatearSegundos y textoDePalabras', () => {
+  assert.equal(formatearSegundos(0), '0:00');
+  assert.equal(formatearSegundos(65), '1:05');
+  assert.equal(formatearSegundos(90.7), '1:30');
+  assert.equal(textoDePalabras('uno dos  tres', 40), '3 de 40 palabras');
+  assert.equal(textoDePalabras('   ', 10), '0 de 10 palabras');
+});
+
+prueba('esNoAutorizado y mensajeDeError: el del servidor se enseña tal cual; los técnicos se cambian por uno en claro', () => {
+  assert.equal(esNoAutorizado({ status: 401 }), true);
+  assert.equal(esNoAutorizado({ code: 'UNAUTHORIZED' }), true);
+  assert.equal(esNoAutorizado({ status: 404 }), false);
+  assert.equal(esNoAutorizado(null), false);
+  assert.equal(mensajeDeError({ message: 'El código no coincide. Te quedan 4 intentos.' }, 'general'), 'El código no coincide. Te quedan 4 intentos.');
+  assert.equal(mensajeDeError({ message: 'preworkPedirCodigo falló (500)' }, 'general'), 'general');
+  assert.equal(mensajeDeError({ message: 'Failed to fetch' }, 'general'), 'general');
+  assert.equal(mensajeDeError(undefined, 'general'), 'general');
+});
+
+prueba('describirRespuesta: cada tipo en una línea', () => {
+  const escala: PasoDe<'escala'> = { id: 'p1', tipo: 'escala', titulo: '¿Qué tanto?', obligatorio: true, config: { max: 5, porQue: true } };
+  assert.equal(describirRespuesta(escala, { valor: 4, porQue: 'rico' }), '4 de 5 · rico');
+  assert.equal(describirRespuesta(pasoNuevo('foto', 'p1'), { fotos: [{ ruta: 'a' }, { ruta: 'b' }], texto: 'la puerta' }), '2 fotos · la puerta');
+  assert.equal(describirRespuesta(pasoNuevo('texto', 'p1'), { texto: 'hola' }), 'hola');
+  assert.equal(describirRespuesta(pasoNuevo('voz', 'p1'), { audio: { ruta: 'a' } }), 'Nota de voz');
+  assert.equal(describirRespuesta(pasoNuevo('ordenar', 'p1'), { orden: ['B', 'A'] }), '1. B · 2. A');
+  assert.equal(describirRespuesta(pasoNuevo('opciones', 'p1'), { elegidas: ['Súper'], otro: 'tianguis' }), 'Súper, Otro: tianguis');
+  assert.equal(describirRespuesta(pasoNuevo('texto', 'p1'), undefined), '');
+});
+
+console.log(`\n${n - fallas} de ${n} pruebas pasaron${fallas ? `, ${fallas} FALLARON` : ''}`);
+process.exit(fallas ? 1 : 0);

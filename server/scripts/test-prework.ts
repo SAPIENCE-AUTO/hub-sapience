@@ -1,0 +1,615 @@
+// Pruebas del Prework (docs/prework.md) contra una base en memoria (PGlite) con el esquema real, el SQL real de
+// server/scripts/add-prework-tables.ts y el de add-prework-v2.ts, igual que en producción. Nada sale a internet: el correo,
+// Storage y la transcripción se simulan. Todo con datos inventados.
+//
+// Lo que cuidan: el catálogo de pasos (lo que se valida de cada tipo, los archivos aplanados, el texto para la IA), los días
+// del estudio («Día 2 de 3», qué se abre y cuándo), las plantillas; la entrada con liga general + correo + código de 6 dígitos
+// (solo invitados, 15 minutos, 5 intentos, un minuto entre códigos, el código se gasta, nunca se guarda en claro); las misiones
+// con pasos del panel y lo que ve el participante; las entregas (validación, archivos solo de su carpeta, una sola vez salvo
+// diario, ligas firmadas para el equipo) y la transcripción en segundo plano.
+// uso: node server/node_modules/.bin/tsx server/scripts/test-prework.ts
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+import { pool } from '../compat';
+import { DATE_OID, NUMERIC_OID, TIMESTAMPTZ_OID, parseDate, parseNumeric, parseTimestamptz } from '../compat/datetimeParsers';
+
+process.env.STRICT_OUTPUT = 'true';
+process.env.PREWORK_SESSION_SECRET = 'secreto-de-prueba';
+delete process.env.ZITE_ABLY_API_KEY;
+delete process.env.ZITE_OPENAI_ACCESS_TOKEN;
+delete process.env.PREWORK_PUBLIC_URL;
+delete process.env.PREWORK_SEND_AS_EMAIL;
+
+const tipos = await import('../../src/lib/prework/tipos');
+const { validarEntrega, archivosDeEntrega, textoDeEntrega, revisarPasos, fechaDisponible, numeroDeDia, diaDelEstudio, agruparMisiones, resumenDePasos, minutosDePasos, sumarDias, MisionBaseZ, pasoNuevo, idDePasoNuevo } = tipos;
+const { PLANTILLAS, PLAN_TRES_DIAS, plantilla } = await import('../../src/lib/prework/plantillas');
+const correo = await import('../../src/serverUtils/prework/correo');
+const codigo = await import('../../src/serverUtils/prework/codigo');
+const storage = await import('../../src/serverUtils/prework/storage');
+const transcribir = await import('../../src/serverUtils/prework/transcribir');
+const { verifySessionToken } = await import('../preworkAuth');
+const { fechaHoyMexico } = await import('../preworkDate');
+const { SQL_PREWORK } = await import('./add-prework-tables');
+const { SQL_PREWORK_V2 } = await import('./add-prework-v2');
+// Los endpoints devuelven `unknown` desde run(); aquí se miran como `any` para leer lo que contestan sin ceremonia.
+const ep: Record<string, { run: (input: any, context: any, ...resto: any[]) => Promise<any> }> = {
+  pedir: (await import('../../src/api/preworkPedirCodigo')).default,
+  entrar: (await import('../../src/api/preworkEntrarConCodigo')).default,
+  misionesP: (await import('../../src/api/preworkGetMisiones')).default,
+  entregar: (await import('../../src/api/preworkSubmitRespuesta')).default,
+  invitar: (await import('../../src/api/preworkInvitarParticipantes')).default,
+  crear: (await import('../../src/api/createPreworkMision')).default,
+  actualizar: (await import('../../src/api/updatePreworkMision')).default,
+  misionesE: (await import('../../src/api/getPreworkMisiones')).default,
+  respuestas: (await import('../../src/api/getPreworkRespuestas')).default,
+  transcribir: (await import('../../src/api/transcribirPreworkRespuesta')).default,
+  status: (await import('../../src/api/getPreworkParticipacionStatus')).default,
+};
+
+let n = 0;
+let fallas = 0;
+async function prueba(nombre: string, fn: () => void | Promise<void>) {
+  n++;
+  try {
+    await fn();
+    console.log(`ok   ${nombre}`);
+  } catch (e) {
+    fallas++;
+    console.log(`FALLA ${nombre}: ${process.env.VERBOSO ? (e as Error).stack : (e as Error).message.split('\n')[0]}`);
+  }
+}
+const rechaza = (fn: () => Promise<unknown>, texto: string) =>
+  assert.rejects(fn, (e: Error) => { assert.ok(e.message.includes(texto), `esperaba «${texto}» y salió «${e.message}»`); return true; });
+
+// ── Base en memoria con el SQL real ─────────────────────────────────────────────────────────────────────────────────────
+const parsers = { [DATE_OID]: parseDate, [TIMESTAMPTZ_OID]: parseTimestamptz, [NUMERIC_OID]: parseNumeric };
+const pg = await PGlite.create({ parsers });
+const q = async (sql: string, params?: unknown[]) => {
+  const r = await pg.query(sql, params as any);
+  return { ...r, rowCount: r.affectedRows ?? r.rows.length };
+};
+(pool as any).query = q;
+(pool as any).connect = async () => ({ query: q, release: () => {} });
+await pg.exec(
+  fs.readFileSync(new URL('../../schema.sql', import.meta.url), 'utf8')
+    .replace(/create extension if not exists pg_trgm;.*/g, '')
+    .replace(/create index on recruitment_rows using gin \(participant_name gin_trgm_ops\);/, ''),
+);
+for (const sql of SQL_PREWORK) await pg.exec(sql);
+for (const sql of SQL_PREWORK_V2) await pg.exec(sql);
+
+const una = async (sql: string, params: unknown[] = []) => (await pg.query<any>(sql, params as any)).rows[0];
+const todas = async (sql: string, params: unknown[] = []) => (await pg.query<any>(sql, params as any)).rows;
+
+// ── Lo simulado: correo, Storage, transcripción, reloj y azar ───────────────────────────────────────────────────────────
+const enviados: { para: string; asunto: string; html: string; desde: string }[] = [];
+let fallarEnvio = false;
+correo.depsCorreo.enviar = async (c) => { if (fallarEnvio) throw new Error('Outlook no contesta'); enviados.push(c); };
+let ahora = new Date('2026-12-10T15:00:00Z');
+codigo.depsCodigo.ahora = () => ahora;
+let proximoCodigo = '482913';
+codigo.depsCodigo.generarCodigo = () => proximoCodigo;
+const archivosGuardados = new Map<string, Buffer>();
+storage.depsStorage.subir = async (ruta, data) => { archivosGuardados.set(ruta, data); };
+storage.depsStorage.firmar = async (rutas) => Object.fromEntries(rutas.map((r) => [r, `https://firmada.test/${r}?token=abc`]));
+storage.depsStorage.descargar = async (ruta) => archivosGuardados.get(ruta) ?? Buffer.from('audio de prueba');
+storage.depsStorage.borrar = async () => {};
+let transcripcionActiva = true;
+transcribir.depsTranscribir.activo = () => transcripcionActiva;
+transcribir.depsTranscribir.transcribir = async (_archivo, nombre) => `transcripción de ${nombre}`;
+
+const hoy = fechaHoyMexico();
+const manana = sumarDias(hoy, 1);
+const ayer = sumarDias(hoy, -1);
+
+// ── Datos inventados ────────────────────────────────────────────────────────────────────────────────────────────────────
+const usuario = await una(`insert into users (email, first_name, last_name) values ('equipo@ejemplo.test', 'Equipo', 'Prueba') returning id`);
+const equipo = { user: { id: usuario.id, email: 'equipo@ejemplo.test', role: 'Coordinador' } } as any;
+const anonimo = { user: null } as any;
+const proyecto = await una(`insert into projects (project_code, full_name, status, client) values ('PRY-777', 'Desayunos 2027', 'En curso', 'Cliente de Prueba') returning id`);
+const estudio = await una(`insert into prework_estudios (proyecto_id, nombre, activo) values ($1, 'Prework desayunos', true) returning id`, [proyecto.id]);
+const otroProyecto = await una(`insert into projects (project_code, status) values ('PRY-778', 'En curso') returning id`);
+const estudioApagado = await una(`insert into prework_estudios (proyecto_id, nombre, activo) values ($1, 'Apagado', false) returning id`, [otroProyecto.id]);
+
+const refri = plantilla('refri')!.mision;
+const momento = plantilla('momento')!.mision; // foto + nota de voz, diario (permiteVarias)
+
+// ═══ A. El catálogo de pasos (lógica pura) ══════════════════════════════════════════════════════════════════════════════
+console.log('\n— catálogo de pasos —');
+
+await prueba('las 12 plantillas pasan el esquema y la revisión de pasos, y el plan de 3 días solo usa claves que existen', () => {
+  assert.equal(PLANTILLAS.length, 12);
+  for (const p of PLANTILLAS) {
+    const r = MisionBaseZ.safeParse(p.mision);
+    assert.ok(r.success, `${p.clave}: ${r.success ? '' : r.error.message}`);
+    assert.equal(revisarPasos(p.mision.pasos), null, p.clave);
+    assert.ok(p.mision.instruccion.length > 0 && p.para.length > 0);
+  }
+  for (const d of PLAN_TRES_DIAS) for (const c of d.claves) assert.ok(plantilla(c), c);
+  assert.deepEqual(PLAN_TRES_DIAS.map((d) => d.dia), [1, 2, 3]);
+});
+
+await prueba('foto: falta la foto obligatoria, pasa del máximo, falta la línea obligatoria, y la entrega limpia solo trae lo que existe', () => {
+  const m: { pasos: any[] } = { pasos: [{ ...pasoNuevo('foto', 'p1'), titulo: 'Foto', config: { max: 2, texto: 'obligatorio' as const } }] };
+  assert.deepEqual(validarEntrega(m, { pasos: {} }), { ok: false, errores: { p1: 'Falta contestar este paso' } });
+  assert.deepEqual(validarEntrega(m, { pasos: { p1: { fotos: [] } } }), { ok: false, errores: { p1: 'Falta la foto' } });
+  const tres = [1, 2, 3].map((i) => ({ ruta: `prework/x/${i}.jpg` }));
+  assert.equal((validarEntrega(m, { pasos: { p1: { fotos: tres } } }) as any).errores.p1, 'Se pueden subir hasta 2 fotos');
+  assert.equal((validarEntrega(m, { pasos: { p1: { fotos: tres.slice(0, 1) } } }) as any).errores.p1, 'Falta escribir la línea de texto');
+  const ok = validarEntrega(m, { pasos: { p1: { fotos: tres.slice(0, 1), texto: '  el refri  ' }, basura: { texto: 'no existe' } } });
+  assert.deepEqual(ok, { ok: true, contenido: { pasos: { p1: { fotos: [{ ruta: 'prework/x/1.jpg' }], texto: 'el refri' } } } });
+});
+
+await prueba('foto con texto «no»: la línea se descarta aunque la manden; paso no obligatorio sin respuesta pasa', () => {
+  const m: { pasos: any[] } = { pasos: [{ ...pasoNuevo('foto', 'p1'), obligatorio: false, config: { max: 1, texto: 'no' as const } }] };
+  assert.deepEqual(validarEntrega(m, { pasos: {} }), { ok: true, contenido: { pasos: {} } });
+  const r = validarEntrega(m, { pasos: { p1: { fotos: [{ ruta: 'prework/x/1.jpg' }], texto: 'sobra' } } });
+  assert.deepEqual(r, { ok: true, contenido: { pasos: { p1: { fotos: [{ ruta: 'prework/x/1.jpg' }] } } } });
+});
+
+await prueba('texto: vacío falta, por debajo del mínimo de palabras pide más, y el tipo equivocado se rechaza', () => {
+  const m: { pasos: any[] } = { pasos: [{ ...pasoNuevo('texto', 'p1'), config: { largo: 'largo' as const, minPalabras: 5 } }] };
+  assert.equal((validarEntrega(m, { pasos: { p1: { texto: '   ' } } }) as any).errores.p1, 'Falta escribir la respuesta');
+  assert.equal((validarEntrega(m, { pasos: { p1: { texto: 'solo tres palabras' } } }) as any).errores.p1, 'Cuéntanos un poco más (al menos 5 palabras)');
+  assert.equal((validarEntrega(m, { pasos: { p1: { valor: 3 } } }) as any).errores.p1, 'Aquí va un texto');
+  assert.ok(validarEntrega(m, { pasos: { p1: { texto: 'uno dos tres cuatro cinco' } } }).ok);
+});
+
+await prueba('escala: fuera de rango se rechaza y el «por qué» solo se guarda si el paso lo pide', () => {
+  const con: { pasos: any[] } = { pasos: [{ ...pasoNuevo('escala', 'p1'), config: { max: 5 as const, porQue: true } }] };
+  const sin: { pasos: any[] } = { pasos: [{ ...pasoNuevo('escala', 'p1'), config: { max: 7 as const, porQue: false } }] };
+  assert.equal((validarEntrega(con, { pasos: { p1: { valor: 6 } } }) as any).errores.p1, 'Elige un número del 1 al 5');
+  assert.equal((validarEntrega(con, { pasos: { p1: { valor: 0 } } }) as any).errores.p1, 'Elige un número del 1 al 5');
+  assert.deepEqual((validarEntrega(con, { pasos: { p1: { valor: 4, porQue: 'rico' } } }) as any).contenido.pasos.p1, { valor: 4, porQue: 'rico' });
+  assert.deepEqual((validarEntrega(sin, { pasos: { p1: { valor: 7, porQue: 'rico' } } }) as any).contenido.pasos.p1, { valor: 7 });
+});
+
+await prueba('opciones: las que no existen se descartan, una sola cuando no son varias, tope con varias, y «Otro» solo si se permite', () => {
+  const una1: { pasos: any[] } = { pasos: [{ ...pasoNuevo('opciones', 'p1'), config: { opciones: ['Súper', 'Oxxo', 'Mercado'], varias: false, otro: true } }] };
+  const varias: { pasos: any[] } = { pasos: [{ ...pasoNuevo('opciones', 'p1'), config: { opciones: ['A', 'B', 'C', 'D'], varias: true, otro: false, max: 2 } }] };
+  assert.equal((validarEntrega(una1, { pasos: { p1: { elegidas: ['Inventada'] } } }) as any).errores.p1, 'Falta elegir una opción');
+  assert.equal((validarEntrega(una1, { pasos: { p1: { elegidas: ['Súper', 'Oxxo'] } } }) as any).errores.p1, 'Elige solo una opción');
+  assert.equal((validarEntrega(una1, { pasos: { p1: { elegidas: ['Súper'], otro: 'tianguis' } } }) as any).errores.p1, 'Elige solo una opción');
+  assert.deepEqual((validarEntrega(una1, { pasos: { p1: { elegidas: [], otro: 'tianguis' } } }) as any).contenido.pasos.p1, { elegidas: [], otro: 'tianguis' });
+  assert.equal((validarEntrega(varias, { pasos: { p1: { elegidas: ['A', 'B', 'C'] } } }) as any).errores.p1, 'Marca hasta 2');
+  assert.deepEqual((validarEntrega(varias, { pasos: { p1: { elegidas: ['A', 'B', 'A'], otro: 'ignorado' } } }) as any).contenido.pasos.p1, { elegidas: ['A', 'B'] });
+});
+
+await prueba('ordenar: incompleto se rechaza; con «cuantas» se piden solo las primeras N', () => {
+  const todas4: { pasos: any[] } = { pasos: [{ ...pasoNuevo('ordenar', 'p1'), config: { opciones: ['A', 'B', 'C', 'D'] } }] };
+  const top2: { pasos: any[] } = { pasos: [{ ...pasoNuevo('ordenar', 'p1'), config: { opciones: ['A', 'B', 'C', 'D'], cuantas: 2 } }] };
+  assert.equal((validarEntrega(todas4, { pasos: { p1: { orden: ['A', 'B'] } } }) as any).errores.p1, 'Ordena todas las opciones');
+  assert.ok(validarEntrega(todas4, { pasos: { p1: { orden: ['D', 'C', 'B', 'A'] } } }).ok);
+  assert.equal((validarEntrega(top2, { pasos: { p1: { orden: ['A'] } } }) as any).errores.p1, 'Elige tus 2 primeras en orden');
+  assert.deepEqual((validarEntrega(top2, { pasos: { p1: { orden: ['C', 'A', 'X'] } } }) as any).contenido.pasos.p1, { orden: ['C', 'A'] });
+});
+
+await prueba('voz y video: aceptan su archivo y rechazan otra cosa; una respuesta mal formada no truena', () => {
+  const m: { pasos: any[] } = { pasos: [pasoNuevo('voz', 'p1'), pasoNuevo('video', 'p2')] };
+  const r = validarEntrega(m, { pasos: { p1: { audio: { ruta: 'prework/x/a.webm', segundos: 42 } }, p2: { video: { ruta: 'prework/x/v.mp4' } } } });
+  assert.ok(r.ok);
+  assert.equal((validarEntrega(m, { pasos: { p1: { texto: 'no' }, p2: { audio: { ruta: 'x' } } } }) as any).errores.p1, 'Aquí va una nota de voz');
+  assert.equal((validarEntrega(m, { pasos: { p1: { texto: 'no' }, p2: { audio: { ruta: 'x' } } } }) as any).errores.p2, 'Aquí va un video');
+  assert.deepEqual(validarEntrega(m, 'basura'), { ok: false, errores: { _: 'La respuesta no tiene la forma esperada' } });
+});
+
+await prueba('archivos aplanados en el orden de los pasos, y el texto para la IA con la transcripción cuando ya existe', () => {
+  const m: { pasos: any[] } = { pasos: [{ ...pasoNuevo('foto', 'p1'), titulo: 'Fotos del anaquel', config: { max: 3, texto: 'opcional' as const } }, { ...pasoNuevo('voz', 'p2'), titulo: '¿Cómo eliges?' }, { ...pasoNuevo('escala', 'p3'), titulo: '¿Qué tanto?' }] };
+  const c = { pasos: { p3: { valor: 4, porQue: 'porque sí' }, p2: { audio: { ruta: 'prework/x/voz.webm' } }, p1: { fotos: [{ ruta: 'prework/x/1.jpg' }, { ruta: 'prework/x/2.jpg' }], texto: 'de noche' } } };
+  assert.deepEqual(archivosDeEntrega(m, c), [
+    { ruta: 'prework/x/1.jpg', pasoId: 'p1', tipo: 'foto' }, { ruta: 'prework/x/2.jpg', pasoId: 'p1', tipo: 'foto' }, { ruta: 'prework/x/voz.webm', pasoId: 'p2', tipo: 'audio' },
+  ]);
+  assert.equal(textoDeEntrega(m, c), 'Fotos del anaquel: 2 fotos — «de noche»\n¿Cómo eliges?: (nota de voz sin transcribir)\n¿Qué tanto?: 4 — «porque sí»');
+  assert.ok(textoDeEntrega(m, c, { 'prework/x/voz.webm': 'veo el precio primero' }).includes('¿Cómo eliges?: «veo el precio primero»'));
+});
+
+await prueba('revisarPasos: ids repetidos, opciones repetidas y topes mayores que la lista se detectan; los ids nuevos no chocan', () => {
+  assert.equal(revisarPasos([pasoNuevo('texto', 'p1'), pasoNuevo('voz', 'p1')]), 'El paso «p1» está repetido');
+  assert.ok(revisarPasos([{ ...pasoNuevo('opciones', 'p1'), titulo: 'Dónde', config: { opciones: ['Súper', 'súper'], varias: false, otro: false } }] as any)!.includes('opciones repetidas'));
+  assert.ok(revisarPasos([{ ...pasoNuevo('ordenar', 'p1'), titulo: 'Orden', config: { opciones: ['A', 'B'], cuantas: 3 } }] as any)!.includes('más opciones de las que tiene'));
+  assert.equal(idDePasoNuevo([{ id: 'p1' }, { id: 'p3' }]), 'p2');
+  assert.equal(revisarPasos(refri.pasos), null);
+});
+
+await prueba('resumen y minutos de una misión: «Foto y texto», al menos 1 minuto', () => {
+  assert.equal(resumenDePasos(refri.pasos), 'Foto y texto');
+  assert.equal(resumenDePasos(momento.pasos), 'Foto y nota de voz');
+  assert.equal(resumenDePasos([pasoNuevo('voz', 'p1')]), 'Nota de voz');
+  assert.ok(minutosDePasos(refri.pasos) >= 2 && minutosDePasos(refri.pasos) <= 6, String(minutosDePasos(refri.pasos)));
+  assert.equal(minutosDePasos([pasoNuevo('opciones', 'p1')]), 1);
+});
+
+// ═══ B. Los días del estudio ════════════════════════════════════════════════════════════════════════════════════════════
+console.log('\n— días del estudio —');
+
+const rel = (dia: number, extra: Partial<{ entregas: number; permiteVarias: boolean }> = {}) => ({ modoProgramacion: 'relativo_inicio' as const, diaRelativo: dia, entregas: 0, permiteVarias: false, ...extra });
+const fija = (fecha: string, extra: Partial<{ entregas: number; permiteVarias: boolean }> = {}) => ({ modoProgramacion: 'fecha_fija' as const, fechaLanzamiento: fecha, entregas: 0, permiteVarias: false, ...extra });
+
+await prueba('fechaDisponible: relativa cuenta desde el día en que entró; sin entrar no hay fecha; fija es la fecha', () => {
+  assert.equal(fechaDisponible(rel(1), '2026-12-10'), '2026-12-10');
+  assert.equal(fechaDisponible(rel(3), '2026-12-10'), '2026-12-12');
+  assert.equal(fechaDisponible(rel(3), null), null);
+  assert.equal(fechaDisponible(fija('2026-12-20'), null), '2026-12-20');
+  assert.equal(sumarDias('2026-12-31', 1), '2027-01-01');
+});
+
+await prueba('numeroDeDia: el relativo es su día; las fechas fijas se numeran por orden de fecha', () => {
+  const lista = [fija('2026-12-12'), fija('2026-12-10'), fija('2026-12-12'), rel(2)];
+  assert.equal(numeroDeDia(lista[0], lista), 2);
+  assert.equal(numeroDeDia(lista[1], lista), 1);
+  assert.equal(numeroDeDia(lista[3], lista), 2);
+});
+
+await prueba('diaDelEstudio: «Día 2 de 3»; antes de entrar no hay día; después del final se queda en el último; sin misiones nada', () => {
+  const tres = [rel(1), rel(2), rel(3), rel(3)];
+  assert.deepEqual(diaDelEstudio(tres, '2026-12-10', '2026-12-11'), { hoy: 2, total: 3 });
+  assert.deepEqual(diaDelEstudio(tres, null, '2026-12-11'), { hoy: null, total: 3 });
+  assert.deepEqual(diaDelEstudio(tres, '2026-12-10', '2026-12-20'), { hoy: 3, total: 3 });
+  assert.deepEqual(diaDelEstudio([], '2026-12-10', '2026-12-11'), { hoy: null, total: 0 });
+  const fijas = [fija('2026-12-10'), fija('2026-12-12')];
+  assert.deepEqual(diaDelEstudio(fijas, null, '2026-12-09'), { hoy: null, total: 2 });
+  assert.deepEqual(diaDelEstudio(fijas, null, '2026-12-11'), { hoy: 1, total: 2 });
+});
+
+await prueba('agruparMisiones: hoy, pendientes de antes, próximas y listas; un diario entregado sigue en «hoy»', () => {
+  const lista = [rel(1), rel(1, { entregas: 1 }), rel(2), rel(2, { entregas: 2, permiteVarias: true }), rel(3), fija('2026-12-01')];
+  const g = agruparMisiones(lista, '2026-12-10', '2026-12-11');
+  assert.deepEqual(g.hoy, [lista[2], lista[3]]);
+  assert.deepEqual(g.pendientes, [lista[5], lista[0]]);
+  assert.deepEqual(g.proximas, [lista[4]]);
+  assert.deepEqual(g.listas, [lista[1]]);
+});
+
+// ═══ C. El SQL de la segunda versión ════════════════════════════════════════════════════════════════════════════════════
+console.log('\n— SQL v2 —');
+
+await prueba('v2: un participante sin contraseña, una misión de voz (sin el CHECK viejo) y permite_varias en falso por defecto', async () => {
+  const p = await una(`insert into prework_participantes (email, nombre) values ('sin-pass@ejemplo.test', 'Sin Pass') returning id, codigo_intentos`);
+  assert.equal(p.codigo_intentos, 0);
+  const m = await una(`insert into prework_misiones (prework_estudio_id, titulo, tipo, modo_programacion, dia_relativo) values ($1, 'Voz', 'voz', 'relativo_inicio', 1) returning permite_varias`, [estudio.id]);
+  assert.equal(m.permite_varias, false);
+  await pg.query(`delete from prework_misiones where titulo = 'Voz'`);
+  await pg.query(`delete from prework_participantes where email = 'sin-pass@ejemplo.test'`);
+});
+
+await prueba('v2 es idempotente: correr el SQL dos veces no truena', async () => {
+  for (const sql of SQL_PREWORK_V2) await pg.exec(sql);
+});
+
+// ═══ D. Entrar con liga general, correo y código ════════════════════════════════════════════════════════════════════════
+console.log('\n— entrar con código —');
+
+await prueba('un correo que nadie invitó no recibe código y se le dice en claro (sin mandar nada)', async () => {
+  const r: any = await ep.pedir.run({ email: 'nadie@ejemplo.test' }, anonimo);
+  assert.deepEqual(r, { enviado: false, motivo: 'no_invitado', mensaje: 'Este correo no está en ningún estudio. Escríbele a la persona que te invitó.' });
+  assert.equal(enviados.length, 0);
+});
+
+await prueba('invitar crea la cuenta sin contraseña y manda la invitación con la liga general (nada de contraseñas en el correo)', async () => {
+  const r: any = await ep.invitar.run({ estudioId: estudio.id, participantes: [{ nombre: 'Mariana <b>Prueba</b>', email: 'Mariana@Ejemplo.test ' }, { nombre: 'Repetida', email: 'mariana@ejemplo.test' }] }, equipo);
+  assert.deepEqual(r, { invitadosNuevos: 1, yaExistian: 0, fallosEnvio: [] });
+  const p = await una(`select email, nombre, password_hash, password_salt from prework_participantes where email = 'mariana@ejemplo.test'`);
+  assert.ok(p && p.password_hash === null && p.password_salt === null);
+  assert.equal(enviados.length, 1);
+  assert.equal(enviados[0].para, 'mariana@ejemplo.test');
+  assert.equal(enviados[0].desde, 'sesiones@sapience.com.mx');
+  assert.ok(enviados[0].html.includes('https://sharpli.mx/prework'));
+  assert.ok(enviados[0].html.includes('Prework desayunos') && enviados[0].html.includes('Desayunos 2027'));
+  assert.ok(enviados[0].html.includes('&lt;b&gt;Prueba&lt;/b&gt;') && !enviados[0].html.includes('<b>Prueba</b>'), 'el nombre se escapa');
+  assert.ok(enviados[0].html.includes('no necesitas contraseña') && !/contraseña temporal|tu contraseña es|password/i.test(enviados[0].html), 'no viaja ninguna contraseña');
+});
+
+await prueba('volver a invitar a la misma persona no la duplica y vuelve a incluirla si estaba excluida', async () => {
+  await pg.query(`update prework_asignaciones set incluido = false where prework_estudio_id = $1`, [estudio.id]);
+  const r: any = await ep.invitar.run({ estudioId: estudio.id, participantes: [{ nombre: 'Mariana', email: 'mariana@ejemplo.test' }], sinCorreo: true }, equipo);
+  assert.deepEqual(r, { invitadosNuevos: 0, yaExistian: 1, fallosEnvio: [] });
+  assert.equal((await todas(`select 1 from prework_participantes where email = 'mariana@ejemplo.test'`)).length, 1);
+  assert.equal((await una(`select incluido from prework_asignaciones where prework_estudio_id = $1`, [estudio.id])).incluido, true);
+  assert.equal(enviados.length, 1, 'sinCorreo no manda nada');
+});
+
+await prueba('pedir el código: llega por correo con los 6 dígitos y en la base solo queda su huella, no el código', async () => {
+  const r: any = await ep.pedir.run({ email: 'MARIANA@ejemplo.test' }, anonimo);
+  assert.deepEqual(r, { enviado: true });
+  const c = enviados[enviados.length - 1];
+  assert.equal(c.para, 'mariana@ejemplo.test');
+  assert.ok(c.asunto.includes('482913') && c.html.includes('482913') && c.html.includes('15 minutos'));
+  const p = await una(`select codigo_hash, codigo_expira, codigo_intentos, codigo_pedido_at from prework_participantes where email = 'mariana@ejemplo.test'`);
+  assert.ok(p.codigo_hash && !p.codigo_hash.includes('482913') && p.codigo_hash.length === 64);
+  assert.equal(new Date(p.codigo_expira).getTime(), ahora.getTime() + 15 * 60_000);
+  assert.equal(p.codigo_intentos, 0);
+});
+
+await prueba('pedir otro de inmediato: se le pide esperar (menos de un minuto) y no sale otro correo', async () => {
+  const antes = enviados.length;
+  ahora = new Date(ahora.getTime() + 20_000);
+  const r: any = await ep.pedir.run({ email: 'mariana@ejemplo.test' }, anonimo) as any;
+  assert.equal(r.enviado, false);
+  assert.equal(r.motivo, 'espera');
+  assert.equal(r.esperaSegundos, 40);
+  assert.equal(enviados.length, antes);
+});
+
+await prueba('un código mal tecleado no entra, cuenta el intento y dice cuántos quedan', async () => {
+  await rechaza(() => ep.entrar.run({ email: 'mariana@ejemplo.test', codigo: '000000' }, anonimo), 'El código no coincide. Revisa los 6 dígitos del correo. Te quedan 4 intentos.');
+  assert.equal((await una(`select codigo_intentos from prework_participantes where email = 'mariana@ejemplo.test'`)).codigo_intentos, 1);
+});
+
+await prueba('el código bueno entra: sesión de 30 días, el código se gasta, arranca su «Día 1» y queda su último acceso', async () => {
+  const r: any = await ep.entrar.run({ email: ' Mariana@Ejemplo.test ', codigo: '482 913' }, anonimo);
+  assert.equal(r.participante.email, 'mariana@ejemplo.test');
+  assert.equal(r.participante.nombre, 'Mariana <b>Prueba</b>');
+  assert.equal(verifySessionToken(r.token)?.participanteId, r.participante.id);
+  const p = await una(`select codigo_hash, codigo_expira, codigo_intentos, ultimo_acceso_at from prework_participantes where id = $1`, [r.participante.id]);
+  assert.ok(p.codigo_hash === null && p.codigo_expira === null && p.codigo_intentos === 0 && p.ultimo_acceso_at);
+  const a = await una(`select fecha_inicio from prework_asignaciones where prework_participante_id = $1`, [r.participante.id]);
+  assert.equal(String(a.fecha_inicio).slice(0, 10), hoy);
+});
+
+await prueba('el mismo código otra vez ya no sirve (se gastó)', async () => {
+  await rechaza(() => ep.entrar.run({ email: 'mariana@ejemplo.test', codigo: '482913' }, anonimo), 'El código no coincide');
+});
+
+await prueba('cinco intentos fallidos lo bloquean y hay que pedir otro', async () => {
+  ahora = new Date(ahora.getTime() + 61_000);
+  proximoCodigo = '111222';
+  assert.deepEqual(await ep.pedir.run({ email: 'mariana@ejemplo.test' }, anonimo), { enviado: true });
+  for (let i = 4; i >= 1; i--) await rechaza(() => ep.entrar.run({ email: 'mariana@ejemplo.test', codigo: '999999' }, anonimo), `Te queda${i === 1 ? '' : 'n'} ${i} intento`);
+  await rechaza(() => ep.entrar.run({ email: 'mariana@ejemplo.test', codigo: '999999' }, anonimo), 'Hubo demasiados intentos. Pide un código nuevo.');
+  await rechaza(() => ep.entrar.run({ email: 'mariana@ejemplo.test', codigo: '111222' }, anonimo), 'El código no coincide');
+  assert.equal((await una(`select codigo_hash from prework_participantes where email = 'mariana@ejemplo.test'`)).codigo_hash, null);
+});
+
+await prueba('un código de hace más de 15 minutos venció', async () => {
+  ahora = new Date(ahora.getTime() + 61_000);
+  proximoCodigo = '333444';
+  assert.deepEqual(await ep.pedir.run({ email: 'mariana@ejemplo.test' }, anonimo), { enviado: true });
+  ahora = new Date(ahora.getTime() + 16 * 60_000);
+  await rechaza(() => ep.entrar.run({ email: 'mariana@ejemplo.test', codigo: '333444' }, anonimo), 'Ese código ya venció. Pide uno nuevo.');
+});
+
+await prueba('si Outlook falla, se le dice que lo intente de nuevo (sin romper nada)', async () => {
+  ahora = new Date(ahora.getTime() + 61_000);
+  fallarEnvio = true;
+  const r: any = await ep.pedir.run({ email: 'mariana@ejemplo.test' }, anonimo) as any;
+  fallarEnvio = false;
+  assert.equal(r.motivo, 'falla_envio');
+  assert.ok(r.mensaje.includes('No pudimos mandar el correo'));
+});
+
+await prueba('quien fue excluido o cuyo estudio se apagó ya no recibe código; con otro estudio activo sí', async () => {
+  const excluida = await una(`insert into prework_participantes (email, nombre) values ('excluida@ejemplo.test', 'Excluida') returning id`);
+  await pg.query(`insert into prework_asignaciones (prework_participante_id, prework_estudio_id, incluido) values ($1, $2, false)`, [excluida.id, estudio.id]);
+  assert.equal(((await ep.pedir.run({ email: 'excluida@ejemplo.test' }, anonimo)) as any).motivo, 'no_invitado');
+  const apagada = await una(`insert into prework_participantes (email, nombre) values ('apagada@ejemplo.test', 'Apagada') returning id`);
+  await pg.query(`insert into prework_asignaciones (prework_participante_id, prework_estudio_id) values ($1, $2)`, [apagada.id, estudioApagado.id]);
+  assert.equal(((await ep.pedir.run({ email: 'apagada@ejemplo.test' }, anonimo)) as any).motivo, 'no_invitado');
+  await pg.query(`insert into prework_asignaciones (prework_participante_id, prework_estudio_id) values ($1, $2)`, [apagada.id, estudio.id]);
+  ahora = new Date(ahora.getTime() + 61_000);
+  assert.deepEqual(await ep.pedir.run({ email: 'apagada@ejemplo.test' }, anonimo), { enviado: true });
+});
+
+await prueba('un correo mal escrito se rechaza antes de tocar la base', async () => {
+  await rechaza(() => ep.pedir.run({ email: 'no-es-correo' }, anonimo), 'email');
+});
+
+// La sesión de Mariana para lo que sigue.
+ahora = new Date(ahora.getTime() + 61_000);
+proximoCodigo = '555666';
+await ep.pedir.run({ email: 'mariana@ejemplo.test' }, anonimo);
+const sesion: any = await ep.entrar.run({ email: 'mariana@ejemplo.test', codigo: '555666' }, anonimo);
+const token = sesion.token;
+const mariana = sesion.participante.id;
+
+// ═══ E. Misiones con pasos: el panel y lo que ve el participante ════════════════════════════════════════════════════════
+console.log('\n— misiones con pasos —');
+
+let misionRefri = '';
+let misionDia2 = '';
+let misionDiario = '';
+let misionFijaAyer = '';
+let misionBorrador = '';
+
+await prueba('crear una misión desde una plantilla: nace con sus pasos, el tipo del primer paso y «Día 1»', async () => {
+  const r: any = await ep.crear.run({ estudioId: estudio.id, mision: { ...refri, modoProgramacion: 'relativo_inicio', diaRelativo: 1, estado: 'publicada' } }, equipo);
+  misionRefri = r.id;
+  const f = await una(`select tipo, configuracion, permite_varias, estado, dia_relativo, fecha_lanzamiento, created_by from prework_misiones where id = $1`, [r.id]);
+  assert.equal(f.tipo, 'foto');
+  assert.equal(f.configuracion.pasos.length, 2);
+  assert.equal(f.configuracion.pasos[1].tipo, 'texto');
+  assert.equal(f.permite_varias, false);
+  assert.equal(f.estado, 'publicada');
+  assert.equal(f.dia_relativo, 1);
+  assert.equal(f.fecha_lanzamiento, null);
+  assert.equal(f.created_by, usuario.id);
+});
+
+await prueba('pasos con ids repetidos, sin pasos o en un estudio que no existe se rechazan', async () => {
+  const dosP1 = { ...refri, pasos: [refri.pasos[0], { ...refri.pasos[1], id: 'p1' }], modoProgramacion: 'relativo_inicio' as const, diaRelativo: 1 };
+  await rechaza(() => ep.crear.run({ estudioId: estudio.id, mision: dosP1 }, equipo), 'está repetido');
+  await rechaza(() => ep.crear.run({ estudioId: estudio.id, mision: { ...refri, pasos: [], modoProgramacion: 'relativo_inicio', diaRelativo: 1 } }, equipo), 'pasos');
+  await rechaza(() => ep.crear.run({ estudioId: '00000000-0000-0000-0000-000000000009', mision: { ...refri, modoProgramacion: 'relativo_inicio', diaRelativo: 1 } }, equipo), 'Estudio no encontrado');
+});
+
+await prueba('más misiones: día 2, un diario de día 1, una de fecha fija de ayer y un borrador', async () => {
+  misionDia2 = (await ep.crear.run({ estudioId: estudio.id, mision: { ...plantilla('anaquel')!.mision, modoProgramacion: 'relativo_inicio', diaRelativo: 2, estado: 'publicada' } }, equipo)).id;
+  misionDiario = (await ep.crear.run({ estudioId: estudio.id, mision: { ...momento, modoProgramacion: 'relativo_inicio', diaRelativo: 1, estado: 'publicada' } }, equipo)).id;
+  misionFijaAyer = (await ep.crear.run({ estudioId: estudio.id, mision: { ...plantilla('ultima-vez')!.mision, modoProgramacion: 'fecha_fija', fechaLanzamiento: ayer, estado: 'publicada' } }, equipo)).id;
+  misionBorrador = (await ep.crear.run({ estudioId: estudio.id, mision: { ...plantilla('ranking')!.mision, modoProgramacion: 'relativo_inicio', diaRelativo: 3 } }, equipo)).id;
+  assert.ok(misionDia2 && misionDiario && misionFijaAyer && misionBorrador);
+});
+
+await prueba('el panel lista las 5 con sus pasos, su día y cero entregas', async () => {
+  const r: any = await ep.misionesE.run({ estudioId: estudio.id }, equipo);
+  assert.equal(r.misiones.length, 5);
+  const porId = Object.fromEntries(r.misiones.map((m: any) => [m.id, m]));
+  assert.equal(porId[misionRefri].dia, 1);
+  assert.equal(porId[misionDia2].dia, 2);
+  assert.equal(porId[misionFijaAyer].dia, 1);
+  assert.equal(porId[misionBorrador].estado, 'borrador');
+  assert.equal(porId[misionRefri].pasos.length, 2);
+  assert.ok(r.misiones.every((m: any) => m.entregas === 0 && m.personas === 0));
+  assert.equal(porId[misionDiario].permiteVarias, true);
+});
+
+await prueba('el participante ve lo publicado: hoy se abren las de día 1 y la de fecha fija, la de día 2 mañana, y el borrador no existe', async () => {
+  const r: any = await ep.misionesP.run({ token }, anonimo);
+  assert.equal(r.participanteNombre, 'Mariana <b>Prueba</b>');
+  assert.equal(r.hoy, hoy);
+  assert.equal(r.estudios.length, 1);
+  assert.deepEqual(r.estudios[0].dia, { hoy: 1, total: 2 });
+  assert.equal(r.estudios[0].nombre, 'Prework desayunos');
+  const porId = Object.fromEntries(r.misiones.map((m: any) => [m.id, m]));
+  assert.equal(r.misiones.length, 4);
+  assert.ok(!porId[misionBorrador]);
+  assert.equal(porId[misionRefri].disponible, true);
+  assert.equal(porId[misionRefri].fechaDisponible, hoy);
+  assert.equal(porId[misionDia2].disponible, false);
+  assert.equal(porId[misionDia2].fechaDisponible, manana);
+  assert.equal(porId[misionFijaAyer].disponible, true);
+  assert.equal(porId[misionRefri].pasos[0].tipo, 'foto');
+  assert.equal(porId[misionRefri].entregas, 0);
+  assert.equal(porId[misionDiario].permiteVarias, true);
+});
+
+await prueba('sin sesión o con un token inventado no se ve nada', async () => {
+  await rechaza(() => ep.misionesP.run({ token: 'inventado' }, anonimo), 'Sesión inválida');
+});
+
+await prueba('actualizar una misión guarda los pasos nuevos y publicar un borrador lo saca al participante', async () => {
+  const nueva = { ...plantilla('ranking')!.mision, titulo: 'Ordena estas 3', pasos: [{ ...plantilla('ranking')!.mision.pasos[0], config: { opciones: ['Uno', 'Dos', 'Tres'] } }], modoProgramacion: 'relativo_inicio' as const, diaRelativo: 1, estado: 'publicada' as const };
+  assert.deepEqual(await ep.actualizar.run({ id: misionBorrador, mision: nueva }, equipo), { success: true });
+  const f = await una(`select titulo, tipo, configuracion, estado, dia_relativo from prework_misiones where id = $1`, [misionBorrador]);
+  assert.equal(f.titulo, 'Ordena estas 3');
+  assert.equal(f.tipo, 'ordenar');
+  assert.deepEqual(f.configuracion.pasos[0].config.opciones, ['Uno', 'Dos', 'Tres']);
+  assert.equal(f.estado, 'publicada');
+  const r: any = await ep.misionesP.run({ token }, anonimo);
+  assert.equal(r.misiones.length, 5);
+  await rechaza(() => ep.actualizar.run({ id: '00000000-0000-0000-0000-000000000009', mision: nueva }, equipo), 'Misión no encontrada');
+});
+
+// ═══ F. Entregas ════════════════════════════════════════════════════════════════════════════════════════════════════════
+console.log('\n— entregas —');
+
+const miFoto = (n: string) => ({ ruta: `prework/${mariana}/${n}` });
+
+await prueba('una entrega incompleta se rechaza con el mismo mensaje que vería en el celular', async () => {
+  await rechaza(() => ep.entregar.run({ token, misionId: misionRefri, contenido: { pasos: { p1: { fotos: [] } } } }, anonimo), 'Falta la foto');
+  await rechaza(() => ep.entregar.run({ token, misionId: misionRefri, contenido: { pasos: { p1: { fotos: [miFoto('a.jpg')] }, p2: { texto: 'poco' } } } }, anonimo), 'Cuéntanos un poco más');
+});
+
+await prueba('un archivo que no es de su carpeta se rechaza', async () => {
+  const ajena = { pasos: { p1: { fotos: [{ ruta: 'prework/otra-persona/a.jpg' }] }, p2: { texto: 'uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince' } } };
+  await rechaza(() => ep.entregar.run({ token, misionId: misionRefri, contenido: ajena }, anonimo), 'no es de esta persona');
+  const trampa = { pasos: { p1: { fotos: [{ ruta: `prework/${mariana}/../otra/a.jpg` }] }, p2: ajena.pasos.p2 } };
+  await rechaza(() => ep.entregar.run({ token, misionId: misionRefri, contenido: trampa }, anonimo), 'no es de esta persona');
+});
+
+const texto15 = 'nunca falta la leche porque mis hijos desayunan cereal todos los días antes de la escuela';
+let entregaRefri = '';
+await prueba('la entrega buena se guarda limpia, con los archivos aplanados, y la segunda vez dice que ya la entregó', async () => {
+  const r: any = await ep.entregar.run({ token, misionId: misionRefri, contenido: { pasos: { p1: { fotos: [miFoto('refri1.jpg'), miFoto('refri2.jpg')], texto: '  arriba y la puerta ' }, p2: { texto: texto15 }, extra: { texto: 'basura' } } } }, anonimo);
+  assert.equal(r.success, true);
+  entregaRefri = r.id;
+  const f = await una(`select contenido, archivos, estado, entregada_at, prework_estudio_id from prework_respuestas where id = $1`, [r.id]);
+  assert.deepEqual(f.contenido, { pasos: { p1: { fotos: [miFoto('refri1.jpg'), miFoto('refri2.jpg')] }, p2: { texto: texto15 } } }, 'texto «no» en la plantilla del refri: la línea se descarta; «extra» no existe');
+  assert.deepEqual(f.archivos, [{ ...miFoto('refri1.jpg'), pasoId: 'p1', tipo: 'foto' }, { ...miFoto('refri2.jpg'), pasoId: 'p1', tipo: 'foto' }]);
+  assert.equal(f.estado, 'entregada');
+  assert.ok(f.entregada_at);
+  assert.equal(f.prework_estudio_id, estudio.id);
+  await rechaza(() => ep.entregar.run({ token, misionId: misionRefri, contenido: { pasos: { p1: { fotos: [miFoto('x.jpg')] }, p2: { texto: texto15 } } } }, anonimo), 'Ya entregaste esta actividad.');
+});
+
+await prueba('una misión que todavía no se abre (día 2) o un borrador no se pueden entregar', async () => {
+  const c = { pasos: { p1: { fotos: [miFoto('a.jpg')] }, p2: { elegidas: ['Súper'] }, p3: { audio: { ruta: `prework/${mariana}/voz.webm` } } } };
+  await rechaza(() => ep.entregar.run({ token, misionId: misionDia2, contenido: c }, anonimo), 'Esta actividad no está disponible.');
+  const borrador: any = (await ep.crear.run({ estudioId: estudio.id, mision: { ...refri, modoProgramacion: 'relativo_inicio', diaRelativo: 1 } }, equipo)).id;
+  await rechaza(() => ep.entregar.run({ token, misionId: borrador, contenido: c }, anonimo), 'Esta actividad no está disponible.');
+});
+
+await prueba('un diario se entrega las veces que quiera; el participante ve cuántas lleva y sigue abierto', async () => {
+  const c = { pasos: { p1: { fotos: [miFoto('cafe.jpg')] }, p2: { audio: { ruta: `prework/${mariana}/voz1.webm`, segundos: 33 } } } };
+  await ep.entregar.run({ token, misionId: misionDiario, contenido: c }, anonimo);
+  await transcribir.esperarTranscripciones();
+  await ep.entregar.run({ token, misionId: misionDiario, contenido: { pasos: { p1: { fotos: [miFoto('cena.jpg')] }, p2: { audio: { ruta: `prework/${mariana}/voz2.webm` } } } } }, anonimo);
+  await transcribir.esperarTranscripciones();
+  const r: any = await ep.misionesP.run({ token }, anonimo);
+  const d = r.misiones.find((m: any) => m.id === misionDiario)!;
+  assert.equal(d.entregas, 2);
+  assert.equal(d.disponible, true);
+  assert.ok(d.ultimaEntregaAt);
+  const refriP = r.misiones.find((m: any) => m.id === misionRefri)!;
+  assert.equal(refriP.entregas, 1);
+});
+
+await prueba('la nota de voz se transcribe sola al entregar: por archivo y en el texto completo de la entrega', async () => {
+  const f = await una(`select archivos, transcripcion, transcripcion_generada_at from prework_respuestas where mision_id = $1 order by entregada_at asc limit 1`, [misionDiario]);
+  assert.equal(f.archivos[1].transcripcion, 'transcripción de voz1.webm');
+  assert.equal(f.archivos[0].transcripcion, undefined, 'la foto no se transcribe');
+  assert.ok(f.transcripcion.includes('Foto del momento: 1 foto') && f.transcripcion.includes('«transcripción de voz1.webm»'));
+  assert.ok(f.transcripcion_generada_at);
+});
+
+await prueba('el equipo ve las entregas con los pasos de su misión, las ligas firmadas y los filtros por misión y persona', async () => {
+  const r: any = await ep.respuestas.run({ estudioId: estudio.id }, equipo);
+  assert.equal(r.respuestas.length, 3);
+  const refriR = r.respuestas.find((x: any) => x.id === entregaRefri)!;
+  assert.equal(refriR.misionTitulo, 'Tu refri por dentro');
+  assert.equal(refriR.pasos.length, 2);
+  assert.equal(refriR.participanteEmail, 'mariana@ejemplo.test');
+  assert.equal(refriR.archivos.length, 2);
+  assert.equal(refriR.archivos[0].url, `https://firmada.test/prework/${mariana}/refri1.jpg?token=abc`);
+  assert.equal(refriR.archivos[0].pasoId, 'p1');
+  const soloDiario: any = await ep.respuestas.run({ estudioId: estudio.id, misionId: misionDiario }, equipo);
+  assert.equal(soloDiario.respuestas.length, 2);
+  assert.equal(soloDiario.respuestas[0].archivos.find((a: any) => a.tipo === 'audio')!.transcripcion, 'transcripción de voz2.webm');
+  const nadie: any = await ep.respuestas.run({ estudioId: estudio.id, participanteId: '00000000-0000-0000-0000-000000000009' }, equipo);
+  assert.equal(nadie.respuestas.length, 0);
+});
+
+await prueba('el botón «Transcribir» rehace lo que falte y avisa cuando no hay nada que transcribir o no hay llave', async () => {
+  await pg.query(`update prework_respuestas set archivos = (select jsonb_agg(a - 'transcripcion') from jsonb_array_elements(archivos) a), transcripcion = null where mision_id = $1`, [misionDiario]);
+  const id = (await una(`select id from prework_respuestas where mision_id = $1 limit 1`, [misionDiario])).id;
+  const r: any = await ep.transcribir.run({ respuestaId: id }, equipo);
+  assert.equal(r.transcritos, 1);
+  assert.ok(r.transcripcion.includes('transcripción de'));
+  await rechaza(() => ep.transcribir.run({ respuestaId: entregaRefri }, equipo), 'no tiene nota de voz ni video');
+  transcripcionActiva = false;
+  await rechaza(() => ep.transcribir.run({ respuestaId: id }, equipo), 'falta la llave de OpenAI');
+  transcripcionActiva = true;
+});
+
+await prueba('sin llave de OpenAI una entrega con voz se guarda igual y queda sin transcribir', async () => {
+  transcripcionActiva = false;
+  const r: any = await ep.entregar.run({ token, misionId: misionDiario, contenido: { pasos: { p1: { fotos: [miFoto('x.jpg')] }, p2: { audio: { ruta: `prework/${mariana}/voz3.webm` } } } } }, anonimo);
+  await transcribir.esperarTranscripciones();
+  transcripcionActiva = true;
+  const f = await una(`select archivos, transcripcion from prework_respuestas where id = $1`, [r.id]);
+  assert.equal(f.archivos[1].transcripcion, undefined);
+  assert.equal(f.transcripcion, null);
+});
+
+await prueba('el estatus de participación del panel cuenta lo abierto hoy y lo contestado', async () => {
+  const r: any = await ep.status.run({ estudioId: estudio.id }, equipo);
+  const m = r.participantes.find((p: any) => p.email === 'mariana@ejemplo.test')!;
+  assert.equal(m.misionesAsignadas, 4, 'refri, diario, fija de ayer y el ranking publicado; la de día 2 no');
+  assert.equal(m.misionesCompletadas, 2, 'refri y diario');
+  assert.ok(m.ultimaActividad);
+});
+
+await prueba('un correo con la liga general nunca lleva el código de nadie ni una liga personal', () => {
+  for (const c of enviados) {
+    assert.ok(!c.html.includes('/prework/login?') && !c.html.includes('token='), 'sin ligas personales');
+    if (c.asunto.startsWith('Te invitamos')) assert.ok(!['482913', '111222', '333444', '555666'].some((x) => c.html.includes(x)), 'la invitación no trae código');
+  }
+  const inv = correo.correoDeInvitacion({ nombre: 'Ana', estudioNombre: 'E', proyectoNombre: 'P', url: 'https://sharpli.mx/prework' });
+  assert.ok(inv.html.includes('>Entrar<') && inv.html.includes('sharpli.mx/prework'));
+  const rec = correo.correoDeRecordatorio({ nombre: 'Ana', misionTitulo: 'Tu refri', estudioNombre: 'E', url: 'https://sharpli.mx/prework' });
+  assert.ok(rec.asunto.includes('Nueva actividad') && rec.html.includes('Tu refri'));
+});
+
+console.log(`\n${n - fallas} de ${n} pruebas pasaron${fallas ? `, ${fallas} FALLARON` : ''}`);
+await pg.close();
+process.exit(fallas ? 1 : 0);

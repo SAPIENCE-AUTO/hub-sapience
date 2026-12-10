@@ -15,6 +15,8 @@
 // Uso: npx tsx --env-file=../.env --env-file=../.env.local send-prework-reminders.ts
 
 import { Pool } from 'pg';
+// La plantilla del correo vive con las demás de Prework (src/serverUtils/prework/correo.ts); la liga es la general del portal.
+import { correoDeRecordatorio, urlDelPortal } from '../../src/serverUtils/prework/correo';
 
 if (!process.env.DATABASE_URL) {
   console.error('Falta DATABASE_URL.');
@@ -31,39 +33,6 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejec
 // este script corre standalone (no pasa por el bundle de la app).
 function fechaHoyMexico(): string {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
-}
-
-const LOGO_URL = 'https://qmqtjfhifzxvnhiyifyh.supabase.co/storage/v1/object/public/zite-uploads/branding/sapience-logo.png';
-const APP_URL = (process.env.ZITE_APP_URL ?? 'http://localhost:5173').split(',')[0].trim();
-
-function buildReminderHtml(nombre: string, misionTitulo: string, estudioNombre: string): string {
-  return `<!doctype html>
-<html lang="es">
-<head><meta charset="utf-8" /></head>
-<body style="margin:0; padding:0; background:#eef1f5; font-family:Arial, sans-serif;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef1f5;">
-    <tr><td align="center" style="padding:32px 16px;">
-      <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="background:#fff; border-radius:12px; overflow:hidden; border:1px solid #E4E9F0;">
-        <tr><td style="background:#0e4b5a; padding:24px 32px;">
-          <div style="color:#fff; font-size:20px; font-weight:700;">Nueva actividad hoy</div>
-        </td></tr>
-        <tr><td style="padding:24px 32px;">
-          <p style="margin:0; color:#111827; font-size:15px;">Hola ${nombre},</p>
-          <p style="margin:12px 0 0; color:#374151; font-size:15px;">
-            Ya está disponible <b>${misionTitulo}</b> en <b>${estudioNombre}</b>.
-          </p>
-          <div style="text-align:center; padding:20px 0 4px;">
-            <a href="${APP_URL}/prework/login" style="display:inline-block; background:#F1A34F; color:#fff; text-decoration:none; font-weight:700; padding:12px 28px; border-radius:8px;">Entrar</a>
-          </div>
-        </td></tr>
-        <tr><td style="background:#F9FAFB; padding:20px 32px; text-align:center; border-top:1px solid #E9EDF3;">
-          <img src="${LOGO_URL}" alt="Sapience" width="120" style="display:block; margin:0 auto;">
-        </td></tr>
-      </table>
-    </td></tr>
-  </table>
-</body>
-</html>`;
 }
 
 async function getGraphToken(): Promise<string> {
@@ -128,13 +97,14 @@ async function main() {
   let enviados = 0;
 
   for (const p of pendientes) {
+    const correo = correoDeRecordatorio({ nombre: p.nombre, misionTitulo: p.titulo, estudioNombre: p.estudio_nombre, url: urlDelPortal() });
     const resp = await fetch(`https://graph.microsoft.com/v1.0/users/${sendAsEmail}/sendMail`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         message: {
-          subject: `Nueva actividad — ${p.estudio_nombre}`,
-          body: { contentType: 'HTML', content: buildReminderHtml(p.nombre, p.titulo, p.estudio_nombre) },
+          subject: correo.asunto,
+          body: { contentType: 'HTML', content: correo.html },
           toRecipients: [{ emailAddress: { address: p.email } }],
         },
         saveToSentItems: true,

@@ -10,16 +10,16 @@ import { PreworkRespuestasTab } from './PreworkRespuestasTab';
 
 type InnerTab = 'misiones' | 'participantes' | 'respuestas';
 
-// Orden a propósito: primero se programan las misiones, luego se invita
+// Orden a propósito: primero se arma el plan (las misiones por día), luego se invita
 // (para no invitar a nadie a un estudio todavía sin actividades), y al
-// final el análisis de lo que ya entregaron. "Participación" ya no es una
+// final lo que ya entregaron y su análisis. "Participación" ya no es una
 // pestaña aparte — se fusionó dentro de Participantes (ver
-// PreworkParticipantesTab.tsx): status, progreso, respuestas y follow-ups
+// PreworkParticipantesTab.tsx): status, progreso, entregas y follow-ups
 // de cada quien en un solo lugar.
 const INNER_TABS: { id: InnerTab; label: string }[] = [
-  { id: 'misiones', label: 'Misiones' },
+  { id: 'misiones', label: 'Plan' },
   { id: 'participantes', label: 'Participantes' },
-  { id: 'respuestas', label: 'Análisis' },
+  { id: 'respuestas', label: 'Entregas' },
 ];
 
 interface Estudio {

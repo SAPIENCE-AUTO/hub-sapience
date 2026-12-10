@@ -17,17 +17,10 @@
 
 import { Pool } from 'pg';
 
-if (!process.env.DATABASE_URL) {
-  console.error('Falta DATABASE_URL.');
-  process.exit(1);
-}
-
-// max: 1 — script de una sola pasada; el pooler de Supabase (session mode)
-// limita a 15 clientes total y el dev server ya viene usando varios.
-const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 1 });
-
-async function main() {
-  await pool.query(`
+// El SQL real, en orden, exportado para que las pruebas (server/scripts/test-prework.ts) lo corran contra PGlite igual que
+// en producción. Después de esto va server/scripts/add-prework-v2.ts (código por correo, misiones con pasos).
+export const SQL_PREWORK: string[] = [
+  `
     -- Activación por proyecto. Vive en tabla propia (no una columna en
     -- "projects") a propósito: "projects" es una tabla generada por
     -- generate.py a partir del export de Zite y no se edita a mano — mismo
@@ -183,7 +176,7 @@ async function main() {
       enviado_at               timestamptz not null default now(),
       primary key (mision_id, prework_participante_id)
     );
-  `);
+  `,
 
   // Programación relativa al inicio de cada participante (cohortes
   // escalonadas: quien arranca hoy y quien arranca pasado mañana hacen la
@@ -192,7 +185,7 @@ async function main() {
   // create table de arriba porque las tablas ya existían en producción —
   // "add column if not exists" es idempotente, la constraint se recrea con
   // drop+add porque Postgres no tiene "add constraint if not exists".
-  await pool.query(`
+  `
     alter table prework_misiones alter column fecha_lanzamiento drop not null;
     alter table prework_misiones add column if not exists modo_programacion text not null default 'fecha_fija';
     alter table prework_misiones add column if not exists dia_relativo int;
@@ -213,7 +206,7 @@ async function main() {
     -- con la fecha de México de ese momento). No se ofrece como campo
     -- editable por el moderador a propósito, arranca solo.
     alter table prework_asignaciones add column if not exists fecha_inicio date;
-  `);
+  `,
 
   // Varios "Prework" (estudios) por proyecto, cada uno con su propio nombre,
   // participantes y misiones — antes era uno solo por proyecto
@@ -223,7 +216,7 @@ async function main() {
   // Prework activado quedan con su único estudio existente, renombrado
   // "Prework" por default — sin esto se hubiera perdido la relación de las
   // asignaciones/misiones/etc. que ya usaban proyecto_id directo.
-  await pool.query(`
+  `
     alter table prework_config add column if not exists nombre text;
     update prework_config set nombre = 'Prework' where nombre is null;
     alter table prework_config alter column nombre set not null;
@@ -231,9 +224,9 @@ async function main() {
     alter table prework_config drop constraint if exists prework_config_proyecto_id_key;
     create index if not exists prework_estudios_proyecto_id_idx on prework_config (proyecto_id);
     alter table prework_config rename to prework_estudios;
-  `);
+  `,
 
-  await pool.query(`
+  `
     alter table prework_asignaciones add column if not exists prework_estudio_id uuid references prework_estudios(id) on delete cascade;
     update prework_asignaciones a set prework_estudio_id = e.id
       from prework_estudios e
@@ -246,11 +239,11 @@ async function main() {
     alter table prework_asignaciones drop constraint if exists prework_asignaciones_proyecto_id_fkey;
     alter table prework_asignaciones drop column if exists proyecto_id;
     create index if not exists prework_asignaciones_estudio_id_idx on prework_asignaciones (prework_estudio_id);
-  `);
+  `,
 
   // misiones/respuestas/seguimientos/tags: mismo patrón de backfill, aunque
   // en la práctica no tenían filas todavía en el primer despliegue de esto.
-  await pool.query(`
+  `
     alter table prework_misiones add column if not exists prework_estudio_id uuid references prework_estudios(id) on delete cascade;
     update prework_misiones m set prework_estudio_id = e.id
       from prework_estudios e where e.proyecto_id = m.proyecto_id and m.prework_estudio_id is null;
@@ -259,27 +252,27 @@ async function main() {
     alter table prework_misiones drop column if exists proyecto_id;
     drop index if exists prework_misiones_proyecto_fecha_idx;
     create index if not exists prework_misiones_estudio_fecha_idx on prework_misiones (prework_estudio_id, fecha_lanzamiento);
-  `);
+  `,
 
-  await pool.query(`
+  `
     alter table prework_respuestas add column if not exists prework_estudio_id uuid references prework_estudios(id) on delete cascade;
     update prework_respuestas r set prework_estudio_id = e.id
       from prework_estudios e where e.proyecto_id = r.proyecto_id and r.prework_estudio_id is null;
     alter table prework_respuestas alter column prework_estudio_id set not null;
     alter table prework_respuestas drop constraint if exists prework_respuestas_proyecto_id_fkey;
     alter table prework_respuestas drop column if exists proyecto_id;
-  `);
+  `,
 
-  await pool.query(`
+  `
     alter table prework_seguimientos add column if not exists prework_estudio_id uuid references prework_estudios(id) on delete cascade;
     update prework_seguimientos s set prework_estudio_id = e.id
       from prework_estudios e where e.proyecto_id = s.proyecto_id and s.prework_estudio_id is null;
     alter table prework_seguimientos alter column prework_estudio_id set not null;
     alter table prework_seguimientos drop constraint if exists prework_seguimientos_proyecto_id_fkey;
     alter table prework_seguimientos drop column if exists proyecto_id;
-  `);
+  `,
 
-  await pool.query(`
+  `
     alter table prework_tags add column if not exists prework_estudio_id uuid references prework_estudios(id) on delete cascade;
     update prework_tags t set prework_estudio_id = e.id
       from prework_estudios e where e.proyecto_id = t.proyecto_id and t.prework_estudio_id is null;
@@ -290,10 +283,22 @@ async function main() {
     alter table prework_tags alter column prework_estudio_id set not null;
     alter table prework_tags drop constraint if exists prework_tags_proyecto_id_fkey;
     alter table prework_tags drop column if exists proyecto_id;
-  `);
+  `,
+];
 
+async function main() {
+  if (!process.env.DATABASE_URL) {
+    console.error('Falta DATABASE_URL.');
+    process.exit(1);
+  }
+  // max: 1 — script de una sola pasada; el pooler de Supabase (session mode)
+  // limita a 15 clientes total y el dev server ya viene usando varios.
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 1 });
+  for (const sql of SQL_PREWORK) await pool.query(sql);
   console.log('✅ Tablas del módulo Prework creadas/migradas (o ya existían).');
   await pool.end();
 }
 
-main().catch((err) => { console.error(err); process.exit(1); });
+if (process.argv[1]?.endsWith('add-prework-tables.ts')) {
+  main().catch((err) => { console.error(err); process.exit(1); });
+}

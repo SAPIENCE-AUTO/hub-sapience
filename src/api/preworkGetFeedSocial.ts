@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { createEndpoint, ZiteError, pool } from '../../server/compat';
 import { verifySessionToken } from '../../server/preworkAuth';
 import { fechaHoyMexico } from '../../server/preworkDate';
+import { urlsFirmadas } from '../serverUtils/prework/storage';
+import type { ArchivoGuardado } from '../serverUtils/prework/transcribir';
 
 const comentarioSchema = z.object({ alias: z.string(), comentario: z.string(), createdAt: z.string() });
 const entradaSchema = z.object({
@@ -9,7 +11,10 @@ const entradaSchema = z.object({
   alias: z.string(),
   esMia: z.boolean(),
   contenido: z.any(),
-  archivos: z.any(),
+  archivos: z.array(z.object({
+    pasoId: z.string().optional(), tipo: z.enum(['foto', 'audio', 'video']).optional(), ruta: z.string(),
+    nombre: z.string().optional(), segundos: z.number().optional(), url: z.string().optional(),
+  })),
   entregadaAt: z.string(),
   likes: z.number(),
   meGusta: z.boolean(),
@@ -78,6 +83,11 @@ export default createEndpoint({
       [rows.map(r => r.id)],
     );
 
+    // Los archivos viven en el bucket privado: al feed van con liga firmada (10 min), igual que al panel del equipo.
+    const archivosDe = (r: { archivos: unknown }): ArchivoGuardado[] =>
+      (Array.isArray(r.archivos) ? (r.archivos as ArchivoGuardado[]) : []).filter((a) => a && typeof a.ruta === 'string');
+    const urls = await urlsFirmadas(rows.flatMap((r) => archivosDe(r).map((a) => a.ruta)));
+
     return {
       entradas: rows.map(r => {
         const propias = reacciones.filter(x => x.respuesta_id === r.id);
@@ -87,7 +97,7 @@ export default createEndpoint({
           alias: r.nombre.split(' ')[0],
           esMia: r.participante_id === session.participanteId,
           contenido: r.contenido,
-          archivos: r.archivos,
+          archivos: archivosDe(r).map((a) => ({ pasoId: a.pasoId, tipo: a.tipo, ruta: a.ruta, nombre: a.nombre, segundos: a.segundos, url: urls[a.ruta] })),
           entregadaAt: r.entregada_at,
           likes: likes.length,
           meGusta: likes.some(l => l.participante_id === session.participanteId),
