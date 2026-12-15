@@ -72,8 +72,12 @@ export async function llamarJSON<S extends z.ZodTypeAny>(opts: {
   usuario: string; esquema: S; modelo: string; maxTokens: number;
   /** «Detener» en la pantalla: cierra la conexión y la llamada a Claude se corta (y deja de gastar). */
   signal?: AbortSignal;
+  /** Otro módulo con su propia skill (p. ej. el plan del Prework, src/serverUtils/prework/ia.ts): su system prompt; sin esto va el de las guías. */
+  system?: string;
+  /** Prefijo del registro de uso («guias», «prework»). */
+  etiqueta?: string;
 }): Promise<z.infer<S>> {
-  const system: Anthropic.Messages.TextBlockParam[] = [{ type: 'text', text: systemPrompt(), cache_control: { type: 'ephemeral' } }];
+  const system: Anthropic.Messages.TextBlockParam[] = [{ type: 'text', text: opts.system ?? systemPrompt(), cache_control: { type: 'ephemeral' } }];
   const messages: Anthropic.Messages.MessageParam[] = [{ role: 'user', content: opts.usuario }];
   let ultimoError = '';
   for (let intento = 0; intento < 2; intento++) {
@@ -86,7 +90,7 @@ export async function llamarJSON<S extends z.ZodTypeAny>(opts: {
       throw errorDeLaIA(e);
     }
     const u = msg.usage as any;
-    console.log(`[guias] ${opts.modelo} · ${u.input_tokens} in (+${u.cache_read_input_tokens ?? 0} de caché) · ${u.output_tokens} out · ${msg.stop_reason}`);
+    console.log(`[${opts.etiqueta ?? 'guias'}] ${opts.modelo} · ${u.input_tokens} in (+${u.cache_read_input_tokens ?? 0} de caché) · ${u.output_tokens} out · ${msg.stop_reason}`);
     // Cortada por largo = JSON incompleto: error claro en vez de media guía.
     if (msg.stop_reason === 'max_tokens') {
       throw new ZiteError({ code: 'INTERNAL_ERROR', message: 'La respuesta de Claude se cortó por largo. Vuelve a intentar.' });

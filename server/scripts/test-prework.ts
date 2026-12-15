@@ -610,6 +610,142 @@ await prueba('un correo con la liga general nunca lleva el código de nadie ni u
   assert.ok(rec.asunto.includes('Nueva actividad') && rec.html.includes('Tu refri'));
 });
 
+// ── Armar con IA: del brief a las misiones (src/serverUtils/prework/ia.ts, generatePreworkPlan, leerArchivoPreworkBrief) ──────
+const ia = await import('../../src/serverUtils/prework/ia');
+const panel = await import('../../src/lib/prework/panel');
+const { EntradaMisionZ: EntradaZ, revisarEntrada: revisarE } = await import('../../src/serverUtils/prework/misiones');
+const { reiniciarCuota } = await import('../../src/serverUtils/guias/acceso');
+ep.plan = (await import('../../src/api/generatePreworkPlan')).default;
+ep.leerBrief = (await import('../../src/api/leerArchivoPreworkBrief')).default;
+
+const BRIEF = 'Queremos entender cómo las familias de la Ciudad de México deciden qué cereal comprar para el desayuno entre semana, qué pesa más (el precio, lo que piden los hijos, lo que creen que es sano) y cómo se ve el desayuno real en su casa. Sesiones de grupo con mamás y papás de 30 a 45 años.';
+
+await prueba('armar con IA: el mensaje lleva el brief, los días, la nota, el proyecto, el formato con los 7 tipos y las 12 plantillas; el system prompt es la referencia del prework', () => {
+  const p = ia.promptPlan({ brief: BRIEF, dias: 3, nota: 'queremos ver el refri y el desayuno', proyecto: 'Cereal · estudio: Prework desayunos' });
+  assert.ok(p.includes(BRIEF));
+  assert.ok(p.includes('plan de prework de 3 días'));
+  assert.ok(p.includes('Nota del equipo') && p.includes('queremos ver el refri y el desayuno'));
+  assert.ok(p.includes('Proyecto: Cereal · estudio: Prework desayunos'));
+  for (const t of tipos.TIPOS_DE_PASO) assert.ok(p.includes(`"tipo": "${t}"`), `falta el tipo ${t} en el formato`);
+  for (const pl of PLANTILLAS) assert.ok(p.includes(JSON.stringify(pl.mision.titulo)), `falta la plantilla ${pl.nombre}`);
+  assert.ok(p.includes('"diario":true'), 'el diario de consumo va marcado como diario en los ejemplos');
+  assert.ok(p.includes('"estimuloTexto"'), 'la reacción a un concepto lleva su estímulo de texto');
+  assert.ok(ia.promptPlan({ brief: BRIEF, dias: 1, proyecto: '' }).includes('plan de prework de 1 día a partir'));
+  assert.ok(ia.promptPlan({ brief: BRIEF, dias: 1, proyecto: '' }).includes('Proyecto: sin nombre'));
+  assert.ok(!ia.promptPlan({ brief: BRIEF, dias: 3, proyecto: 'X' }).includes('Nota del equipo'));
+  assert.ok(ia.promptPlan({ brief: BRIEF, dias: 40, proyecto: 'X' }).includes(`plan de prework de ${ia.MAX_DIAS} días`), 'los días se acotan');
+  const sys = ia.systemPromptPrework();
+  assert.ok(sys.startsWith('# El prework de Sapience'));
+  for (const frase of ['## Modo Hub', 'Palabras de consumidor', 'La foto va casi siempre primero', 'Dos misiones por día', 'La marca del cliente no se nombra', 'no inventes otros']) assert.ok(sys.includes(frase), frase);
+});
+
+await prueba('armar con IA: lo que contesta la IA se vuelve misiones válidas del catálogo (ids, topes, opciones sin repetir, días acotados, 8 pasos) y lo inservible se descarta sin tronar', () => {
+  const plan = ia.PlanIAZ.parse({
+    supuestos: ['  Se asume cereal de caja  ', ''],
+    misiones: [
+      { dia: 1, titulo: '  Tu desayuno   de hoy ', instruccion: 'Antes de empezar a comer, tómale una foto.\n\n\nDonde se vea dónde estás.', pasos: [
+        { tipo: 'Fotos', titulo: 'Foto de tu desayuno', fotos: 25, pistaTexto: '¿Dónde estás?' },
+        { tipo: 'nota de voz', titulo: '¿Cómo fue hoy?', segundos: 5 },
+        { tipo: 'opciones', titulo: '¿Con quién?', opciones: ['Sola', 'sola', 'Con mis hijos', ' ', 'Con toda la familia'], otro: true },
+        { tipo: 'ranking', titulo: 'Ordena', opciones: ['A', 'B', 'C'], cuantas: 9 },
+        { tipo: 'telepatía', titulo: 'No existe' },
+        { tipo: 'opciones', titulo: 'Una sola opción', opciones: ['Única'] },
+        { tipo: 'escala', titulo: '', escala: 5 },
+      ] },
+      { dia: '2', titulo: 'Sin pasos válidos', pasos: [{ tipo: 'foto', titulo: '' }] },
+      { dia: 9, titulo: 'Fuera de rango', diario: true, estimuloTexto: ' Un concepto\ncon dos líneas ', pasos: [{ tipo: 'escala', titulo: '¿Qué tanto?', escala: 6, porQue: false }] },
+      { dia: 0, titulo: 'Día cero', pasos: Array.from({ length: 10 }, (_, i) => ({ tipo: 'texto', titulo: `Paso ${i + 1}`, largo: 'corto' })) },
+    ],
+  });
+  const r = ia.normalizarPlan(plan, 3);
+  assert.equal(r.descartadas, 1);
+  assert.deepEqual(r.supuestos, ['Se asume cereal de caja']);
+  assert.deepEqual(r.misiones.map((m: any) => [m.titulo, m.diaRelativo, m.estado, m.orden, m.modoProgramacion]),
+    [['Tu desayuno de hoy', 1, 'borrador', 0, 'relativo_inicio'], ['Día cero', 1, 'borrador', 1, 'relativo_inicio'], ['Fuera de rango', 3, 'borrador', 0, 'relativo_inicio']]);
+  const [desayuno, cero, fuera] = r.misiones as any[];
+  assert.equal(desayuno.instruccion, 'Antes de empezar a comer, tómale una foto.\n\nDonde se vea dónde estás.');
+  assert.deepEqual(desayuno.pasos.map((p: any) => [p.id, p.tipo]), [['p1', 'foto'], ['p2', 'voz'], ['p3', 'opciones'], ['p4', 'ordenar']]);
+  assert.deepEqual(desayuno.pasos[0].config, { max: 10, texto: 'opcional', pistaTexto: '¿Dónde estás?' });
+  assert.equal(desayuno.pasos[1].config.maxSegundos, 15);
+  assert.deepEqual(desayuno.pasos[2].config, { opciones: ['Sola', 'Con mis hijos', 'Con toda la familia'], varias: false, otro: true });
+  assert.deepEqual(desayuno.pasos[3].config, { opciones: ['A', 'B', 'C'], cuantas: 3 });
+  assert.equal(cero.pasos.length, 8);
+  assert.equal(cero.pasos[7].id, 'p8');
+  assert.equal(fuera.permiteVarias, true);
+  assert.deepEqual(fuera.estimulo, { tipo: 'texto', texto: 'Un concepto\ncon dos líneas' });
+  assert.deepEqual(fuera.pasos[0].config, { max: 5, porQue: false });
+  for (const m of r.misiones) { assert.ok(EntradaZ.safeParse(m).success); assert.equal(revisarE(m), null); }
+  assert.equal(ia.normalizarPlan({ supuestos: [], misiones: [] }, 3).misiones.length, 0);
+  assert.equal(ia.tipoDePaso('Nota de voz'), 'voz');
+  assert.equal(ia.tipoDePaso('VIDEO'), 'video');
+  assert.equal(ia.tipoDePaso('encuesta'), null);
+});
+
+await prueba('armar con IA: el endpoint pide el plan con el brief, la nota y el proyecto, avisa el avance, devuelve misiones listas y createPreworkMision las acepta tal cual; sin misiones válidas, sin estudio o con brief corto se niega', async () => {
+  reiniciarCuota();
+  let recibido: { usuario: string } | null = null;
+  const llamarReal = ia.depsIA.llamar;
+  ia.depsIA.llamar = async (opts: any) => {
+    recibido = opts;
+    return ia.PlanIAZ.parse({ supuestos: ['Se asumió cereal de caja'], misiones: [
+      { dia: 1, titulo: 'Preséntanos tu casa', instruccion: 'Cuéntanos quién vive contigo.', pasos: [{ tipo: 'voz', titulo: '¿Quién vive contigo?', segundos: 120 }] },
+      { dia: 1, titulo: 'Tu alacena', instruccion: 'Ábrela tal como está.', pasos: [{ tipo: 'foto', titulo: 'Fotos de tu alacena', fotos: 3, textoConFoto: 'obligatorio', pistaTexto: '¿Qué nunca falta?' }] },
+      { dia: 2, titulo: 'Tu desayuno de hoy', instruccion: 'Antes de comer, una foto.', pasos: [{ tipo: 'foto', titulo: 'Foto', fotos: 2 }, { tipo: 'opciones', titulo: '¿Cómo fue?', opciones: ['Con calma', 'A las carreras'], otro: true }] },
+      { dia: 3, titulo: 'Ordena estos cereales', pasos: [{ tipo: 'ordenar', titulo: 'Del que más al que menos', opciones: ['Avena', 'Granola', 'Hojuelas'] }] },
+    ] });
+  };
+  try {
+    const avances: any[] = [];
+    const r: any = await ep.plan.run({ estudioId: estudio.id, brief: BRIEF, dias: 3, nota: 'Nada de marcas' }, equipo, (c: any) => avances.push(c));
+    assert.ok(recibido!.usuario.includes(BRIEF));
+    assert.ok(recibido!.usuario.includes('Nada de marcas'));
+    assert.ok(recibido!.usuario.includes('estudio: Prework desayunos'), 'el nombre del estudio va en el mensaje');
+    assert.equal(r.misiones.length, 4);
+    assert.equal(r.descartadas, 0);
+    assert.deepEqual(r.supuestos, ['Se asumió cereal de caja']);
+    assert.ok(avances.some((a) => String(a?.paso ?? '').includes('Leyendo el brief')), 'avisa el avance por el stream');
+    for (const m of r.misiones) assert.equal(m.estado, 'borrador');
+    // Se crean tal cual y aparecen en el plan por día.
+    const ids: string[] = [];
+    for (const m of r.misiones) ids.push((await ep.crear.run({ estudioId: estudio.id, mision: m }, equipo)).id);
+    const lista: any = await ep.misionesE.run({ estudioId: estudio.id }, equipo);
+    const creadas = lista.misiones.filter((m: any) => ids.includes(m.id));
+    assert.deepEqual(creadas.map((m: any) => [m.titulo, m.dia, m.estado]).sort(),
+      [['Ordena estos cereales', 3, 'borrador'], ['Preséntanos tu casa', 1, 'borrador'], ['Tu alacena', 1, 'borrador'], ['Tu desayuno de hoy', 2, 'borrador']]);
+    assert.deepEqual(creadas.find((m: any) => m.titulo === 'Tu alacena').pasos[0].config, { max: 3, texto: 'obligatorio', pistaTexto: '¿Qué nunca falta?' });
+    // Sin misiones válidas, error en claro (no media propuesta).
+    ia.depsIA.llamar = async () => ({ supuestos: [], misiones: [{ dia: 1, titulo: 'Nada', pasos: [{ tipo: 'nada', titulo: 'x' }] }] }) as any;
+    await rechaza(() => ep.plan.run({ estudioId: estudio.id, brief: BRIEF, dias: 3 }, equipo), 'no devolvió misiones válidas');
+    await rechaza(() => ep.plan.run({ estudioId: '00000000-0000-0000-0000-000000000000', brief: BRIEF }, equipo), 'Estudio no encontrado');
+    await assert.rejects(() => ep.plan.run({ estudioId: estudio.id, brief: 'muy corto' }, equipo));
+    await assert.rejects(() => ep.plan.run({ estudioId: estudio.id, brief: BRIEF, dias: 12 }, equipo));
+  } finally {
+    ia.depsIA.llamar = llamarReal;
+  }
+});
+
+await prueba('armar con IA: el brief se lee de un .txt o .md (el Word lo lee el mismo lector de las guías) y otro formato o un archivo vacío se rechazan en claro', async () => {
+  const r: any = await ep.leerBrief.run({ nombre: 'brief.txt', base64: Buffer.from('Línea uno\r\nLínea dos').toString('base64') }, equipo);
+  assert.equal(r.texto, 'Línea uno\nLínea dos');
+  await rechaza(() => ep.leerBrief.run({ nombre: 'brief.pdf', base64: Buffer.from('x').toString('base64') }, equipo), 'Solo se leen');
+  await rechaza(() => ep.leerBrief.run({ nombre: 'vacio.md', base64: Buffer.from('   ').toString('base64') }, equipo), 'no tiene texto');
+});
+
+await prueba('armar con IA: la propuesta se agrupa por día (con el índice de cada misión) y se resume en una línea', () => {
+  const voz = tipos.pasoNuevo('voz', 'p1');
+  const foto = tipos.pasoNuevo('foto', 'p1');
+  const ms = [
+    { titulo: 'A', pasos: [voz], modoProgramacion: 'relativo_inicio', diaRelativo: 2 },
+    { titulo: 'B', pasos: [foto, voz], modoProgramacion: 'relativo_inicio', diaRelativo: 1 },
+    { titulo: 'C', pasos: [foto], modoProgramacion: 'relativo_inicio', diaRelativo: 2 },
+  ];
+  assert.deepEqual(panel.agruparPropuestaPorDia(ms).map((g) => [g.dia, g.misiones.map((m) => m.indice)]), [[1, [1]], [2, [0, 2]]]);
+  const minutos = tipos.minutosDePasos([voz]) + tipos.minutosDePasos([foto, voz]) + tipos.minutosDePasos([foto]);
+  assert.equal(panel.resumenDePropuesta(ms), `3 misiones en 2 días · unos ${minutos} min por persona en total`);
+  assert.equal(panel.resumenDePropuesta([ms[0]]), `1 misión en 1 día · unos ${tipos.minutosDePasos([voz])} min por persona en total`);
+  assert.equal(panel.resumenDePropuesta([]), 'Ninguna misión elegida');
+});
+
 console.log(`\n${n - fallas} de ${n} pruebas pasaron${fallas ? `, ${fallas} FALLARON` : ''}`);
 await pg.close();
 process.exit(fallas ? 1 : 0);

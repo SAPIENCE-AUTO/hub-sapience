@@ -12,6 +12,7 @@ import {
   editorDesdeMision, editorDesdePlantilla, editorVacio, ETIQUETA_ESTADO, etiquetaDeDia, misionConEstado, misionesDelPlanDeTresDias,
   planDeMisiones, resumenDeTarjeta, textoDeEntregas, ultimoDia, type EditorEstado, type MisionPanel, type MisionParaGuardar,
 } from '@/lib/prework/panel';
+import { ArmarConIA } from './prework/ArmarConIA';
 import { EditorMision } from './prework/EditorMision';
 import { COLOR_ESTADO_MISION, ICONO_PASO } from './prework/iconos';
 
@@ -76,6 +77,7 @@ export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
   const [loading, setLoading] = useState(true);
   const [editor, setEditor] = useState<EditorEstado | null>(null);
   const [confirmarPlan, setConfirmarPlan] = useState(false);
+  const [armarIA, setArmarIA] = useState(false);
   const [armando, setArmando] = useState(false);
 
   const load = async () => {
@@ -167,7 +169,10 @@ export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
             </DropdownMenuContent>
           </DropdownMenu>
           <Button type="button" variant="outline" size="sm" onClick={() => setConfirmarPlan(true)}>
-            <Sparkles className="mr-1.5 h-4 w-4 text-[#F4C025]" />Armar plan de 3 días
+            <CalendarDays className="mr-1.5 h-4 w-4" />Armar plan de 3 días
+          </Button>
+          <Button type="button" variant="outline" size="sm" disabled={!estudioId} onClick={() => setArmarIA(true)}>
+            <Sparkles className="mr-1.5 h-4 w-4 text-[#F4C025]" />Armar con IA
           </Button>
           <Button type="button" size="sm" className="bg-[#0F3D4D] hover:bg-[#0A303D]" onClick={() => setEditor(editorVacio(diaNuevo, hoy))}>
             <Plus className="mr-1.5 h-4 w-4" />Agregar misión
@@ -179,7 +184,7 @@ export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
       {!loading && misiones.length === 0 && (
         <div className="rounded-lg border border-dashed p-6 text-center">
           <p className="text-sm font-medium">Todavía no hay misiones.</p>
-          <p className="mt-1 text-xs text-muted-foreground">Empieza con una plantilla, arma el plan de 3 días de siempre o agrega una misión desde cero.</p>
+          <p className="mt-1 text-xs text-muted-foreground">Empieza con una plantilla, arma el plan de 3 días de siempre, pídeselo a la IA con el brief o agrega una misión desde cero.</p>
         </div>
       )}
 
@@ -188,7 +193,7 @@ export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
           <div className="flex items-baseline gap-2">
             <h4 className="text-sm font-bold text-[#0F3D4D]">{g.titulo}</h4>
             {g.detalle && <span className="text-xs text-muted-foreground">{g.detalle}</span>}
-            <span className="text-xs text-muted-foreground">· {g.misiones.length} misión{g.misiones.length === 1 ? '' : 'es'}</span>
+            <span className="text-xs text-muted-foreground">· {g.misiones.length} {g.misiones.length === 1 ? 'misión' : 'misiones'}</span>
           </div>
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {g.misiones.map((m) => (
@@ -214,6 +219,8 @@ export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
           </div>
         </section>
       )}
+
+      {estudioId && <ArmarConIA estudioId={estudioId} open={armarIA} onClose={() => setArmarIA(false)} onCreadas={load} />}
 
       <EditorMision
         inicial={editor}

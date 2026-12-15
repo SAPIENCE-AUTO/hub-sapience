@@ -102,6 +102,26 @@ export function misionesDelPlanDeTresDias(): MisionParaGuardar[] {
   })));
 }
 
+// ── «Armar con IA»: la propuesta antes de crearla ───────────────────────────────────────────────
+
+/** Las misiones propuestas agrupadas por día, con su índice en la lista original (para marcar cuáles se crean). */
+export function agruparPropuestaPorDia<M extends { modoProgramacion: string; diaRelativo?: number }>(misiones: M[]): { dia: number; misiones: { indice: number; mision: M }[] }[] {
+  const porDia = new Map<number, { indice: number; mision: M }[]>();
+  misiones.forEach((mision, indice) => {
+    const dia = mision.modoProgramacion === 'relativo_inicio' ? mision.diaRelativo ?? 1 : 1;
+    porDia.set(dia, [...(porDia.get(dia) ?? []), { indice, mision }]);
+  });
+  return [...porDia.keys()].sort((a, b) => a - b).map((dia) => ({ dia, misiones: porDia.get(dia)! }));
+}
+
+/** «6 misiones en 3 días · unos 20 min por persona en total». */
+export function resumenDePropuesta(misiones: { pasos: Paso[]; modoProgramacion: string; diaRelativo?: number }[]): string {
+  if (misiones.length === 0) return 'Ninguna misión elegida';
+  const dias = agruparPropuestaPorDia(misiones).length;
+  const minutos = misiones.reduce((t, m) => t + minutosDePasos(m.pasos), 0);
+  return `${misiones.length} ${misiones.length === 1 ? 'misión' : 'misiones'} en ${dias} ${dias === 1 ? 'día' : 'días'} · unos ${minutos} min por persona en total`;
+}
+
 // ── El editor de una misión ─────────────────────────────────────────────────────────────────────────────────────────────
 
 export type EstimuloEditor =
