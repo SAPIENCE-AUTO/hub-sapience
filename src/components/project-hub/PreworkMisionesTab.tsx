@@ -9,12 +9,14 @@ import {
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { PLANTILLAS, PLAN_TRES_DIAS, plantilla } from '@/lib/prework/plantillas';
+import { PLAN_TRES_DIAS, plantilla, plantillas } from '@/lib/prework/plantillas';
+import { NOMBRE_IDIOMA, type Idioma } from '@/lib/prework/idioma';
 import {
   editorDesdeMision, editorDesdePlantilla, editorVacio, ETIQUETA_ESTADO, etiquetaDeDia, misionConEstado, misionesDelPlanDeTresDias,
   planDeMisiones, resumenDeTarjeta, textoDeEntregas, ultimoDia, type EditorEstado, type MisionPanel, type MisionParaGuardar,
 } from '@/lib/prework/panel';
 import { ArmarConIA } from './prework/ArmarConIA';
+import { BajarGuia } from './prework/BajarGuia';
 import { EditorMision } from './prework/EditorMision';
 import { COLOR_ESTADO_MISION, ICONO_PASO } from './prework/iconos';
 
@@ -74,7 +76,7 @@ function TarjetaMision({ m, onAbrir, onPublicar, onArchivar }: { m: MisionPanel;
 }
 
 /** El plan del estudio: las misiones por día, el editor de pasos, las plantillas y el prework de tres días de siempre. */
-export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
+export function PreworkMisionesTab({ estudioId, idioma = 'es' }: { estudioId?: string; idioma?: Idioma }) {
   const [misiones, setMisiones] = useState<MisionPanel[]>([]);
   const [loading, setLoading] = useState(true);
   const [editor, setEditor] = useState<EditorEstado | null>(null);
@@ -133,7 +135,7 @@ export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
     setArmando(true);
     let creadas = 0;
     try {
-      for (const mision of misionesDelPlanDeTresDias()) {
+      for (const mision of misionesDelPlanDeTresDias(idioma)) {
         await createPreworkMision({ estudioId, mision });
         creadas++;
       }
@@ -157,7 +159,8 @@ export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
           <p className="text-xs text-muted-foreground">Lo que cada persona recibe por día. Las de «Día N» cuentan desde que cada quien entra.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {/* Dos botones nada más: crear desde cero, o «Armar» (con IA, el plan de 3 días o una plantilla). */}
+          {estudioId && <BajarGuia estudioId={estudioId} disabled={!misiones.length} size="sm" />}
+          {/* «Bajar la guía» (Word o PDF del plan), «Armar» (con IA, el plan de 3 días o una plantilla) y crear desde cero. Las plantillas y el plan salen en el idioma del estudio. */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button type="button" variant="outline" size="sm"><Wand2 className="mr-1.5 h-4 w-4" />Armar<ChevronDown className="ml-1.5 h-3.5 w-3.5 opacity-60" /></Button>
@@ -173,7 +176,7 @@ export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuLabel className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Desde una plantilla</DropdownMenuLabel>
-              {PLANTILLAS.map((p) => (
+              {plantillas(idioma).map((p) => (
                 <DropdownMenuItem key={p.clave} className="flex-col items-start gap-0.5 py-2" onClick={() => setEditor(editorDesdePlantilla(p, diaNuevo, hoy))}>
                   <span className="text-sm font-medium">{p.nombre}</span>
                   <span className="text-xs text-muted-foreground">{p.para}</span>
@@ -227,7 +230,7 @@ export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
         </section>
       )}
 
-      {estudioId && <ArmarConIA estudioId={estudioId} open={armarIA} onClose={() => setArmarIA(false)} onCreadas={load} />}
+      {estudioId && <ArmarConIA estudioId={estudioId} idioma={idioma} open={armarIA} onClose={() => setArmarIA(false)} onCreadas={load} />}
 
       <EditorMision
         inicial={editor}

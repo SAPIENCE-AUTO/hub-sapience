@@ -36,6 +36,9 @@ su transcripción entre comillas. El servidor marca en claro lo que no se puede 
 - Sin adjetivos vacíos ni frases de efecto. Sin «podría indicar», «sugiere», «refleja», «denota», «diversidad», «conexión
   con su entorno», «vínculo personal». Sin «insights». Sin elogios a la persona. Sin repetir la instrucción del paso.
 - Lo que se repite entre personas vale más que lo que dice una sola; lo que dice una sola se cuenta como de una sola.
+- Las entregas pueden venir en inglés o portugués (un estudio puede correr en otro idioma). El análisis va en español igual,
+  con las citas textuales en el idioma en que la persona lo dijo, entre comillas, y si hace falta una traducción corta entre
+  paréntesis. No se traduce lo que no se entendió bien: se dice que no se entendió.
 
 ## Qué va en cada campo
 

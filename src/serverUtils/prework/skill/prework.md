@@ -47,6 +47,18 @@ Reglas de combinación que salen de los preworks de la agencia:
 - **Sin tono de IA**: ni «¡Hola! 👋», ni «¡Qué emocionante!», ni emojis, ni listas de beneficios, ni frases de manual («Tu opinión es muy valiosa»). Sobrio y cálido.
 - Los títulos de misión son cortos y concretos («Tu refri por dentro», «Misión de compra», «La última vez que…»), no eslóganes.
 
+## Cuando el participante no lee en español
+
+- El pedido dice en qué idioma lee el participante (inglés o portugués de Brasil) cuando no es español. Entonces **todo lo que lee el participante** (títulos de las misiones, instrucciones, preguntas y ayudas de los pasos, pistas del cuadro de texto, opciones, etiquetas de las escalas, estímulos de texto) va en ese idioma, con la misma voz: de tú («you» / «você»), sobrio y cálido, palabras de consumidor, sin tono de IA ni traducción literal del español. Nada se mezcla dentro de una misión.
+- Los `supuestos` siguen en español: son para el equipo, que trabaja en español.
+- Los ejemplos de misiones del pedido vienen ya en el idioma del participante; sirven por el tono y la forma, igual que en español.
+
+## Cuando se pide un ajuste
+
+- El pedido trae el plan tal como lo tiene el equipo (ya revisado y corregido a mano) y lo que quiere cambiar en una frase. Se aplica **solo ese cambio** y todo lo demás se conserva tal cual: mismos títulos, instrucciones, pasos, opciones, orden y días. No se agregan misiones ni pasos que nadie pidió, ni se «mejora» lo que no se pidió tocar.
+- Si el cambio no cabe, contradice esta referencia o no se entiende, se hace lo que sí se puede y se dice en `supuestos`.
+- Se contesta con el plan completo, no solo con lo que cambió.
+
 ## Lo que no se hace
 
 - Preguntar lo mismo en dos misiones.

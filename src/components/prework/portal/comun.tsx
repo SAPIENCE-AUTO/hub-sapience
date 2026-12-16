@@ -1,6 +1,23 @@
 // Las piezas que comparten las pantallas del portal del participante (docs/prework.md): el marco con la franja teal, el mensaje
-// centrado y las clases de los botones, para que las tres páginas se vean iguales en el celular.
-import type { ReactNode } from 'react';
+// centrado y las clases de los botones, para que las tres páginas se vean iguales en el celular. También el idioma que se
+// guarda en el celular (PREWORK_IDIOMA_KEY) y cómo se pone en el documento (<html lang> y el título).
+import { useEffect, type ReactNode } from 'react';
+import { idiomaOEspanol, type Idioma } from '@/lib/prework/idioma';
+import { PREWORK_IDIOMA_KEY } from '@/lib/prework/portal';
+
+/** El idioma guardado en este celular (español si no hay nada). */
+export const leerIdiomaGuardado = (): Idioma => idiomaOEspanol(localStorage.getItem(PREWORK_IDIOMA_KEY));
+export const guardarIdioma = (idioma: Idioma) => localStorage.setItem(PREWORK_IDIOMA_KEY, idioma);
+
+/** Pone el idioma y el título en el documento mientras la pantalla está abierta, y deja el idioma de antes al salir. */
+export function useDocumentoDelPortal(idioma: Idioma, titulo: string) {
+  useEffect(() => {
+    const antes = document.documentElement.lang;
+    document.documentElement.lang = idioma;
+    document.title = titulo;
+    return () => { document.documentElement.lang = antes; };
+  }, [idioma, titulo]);
+}
 
 export const LOGO_URL = 'https://qmqtjfhifzxvnhiyifyh.supabase.co/storage/v1/object/public/publico/logo%20sapience%20blanco%2015%20ene%2026.png';
 

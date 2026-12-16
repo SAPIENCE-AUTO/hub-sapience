@@ -37,6 +37,7 @@ const { SQL_PREWORK_V2 } = await import('./add-prework-v2');
 const { SQL_PREWORK_V3 } = await import('./add-prework-v3');
 const { SQL_PREWORK_V4 } = await import('./add-prework-v4');
 const { SQL_PREWORK_V5 } = await import('./add-prework-v5');
+const { SQL_PREWORK_V6 } = await import('./add-prework-v6');
 // Los endpoints devuelven `unknown` desde run(); aquí se miran como `any` para leer lo que contestan sin ceremonia.
 const ep: Record<string, { run: (input: any, context: any, ...resto: any[]) => Promise<any> }> = {
   pedir: (await import('../../src/api/preworkPedirCodigo')).default,
@@ -92,6 +93,7 @@ for (const sql of SQL_PREWORK_V2) await pg.exec(sql);
 for (const sql of SQL_PREWORK_V3) await pg.exec(sql);
 for (const sql of SQL_PREWORK_V4) await pg.exec(sql);
 for (const sql of SQL_PREWORK_V5) await pg.exec(sql);
+for (const sql of SQL_PREWORK_V6) await pg.exec(sql);
 
 const una = async (sql: string, params: unknown[] = []) => (await pg.query<any>(sql, params as any)).rows[0];
 const todas = async (sql: string, params: unknown[] = []) => (await pg.query<any>(sql, params as any)).rows;
@@ -1525,6 +1527,218 @@ await prueba('en el panel: cómo va cada follow-up (sin ver, visto, contestó), 
     pendientes: [{ id: 'm2', titulo: 'Momento' }, { id: 'm3', titulo: 'Compra' }],
     entregadas: [{ id: 'm1', titulo: 'Refri' }],
   });
+});
+
+// ── M. Idioma del estudio, plantillas traducidas, la propuesta editable y «Pedir un ajuste» (idioma.ts, plantillas.ts, panel.ts, ia.ts, adjustPreworkPlan, estudios) ──
+const plantillasMod = await import('../../src/lib/prework/plantillas');
+const idiomaMod = await import('../../src/lib/prework/idioma');
+ep.plan ??= (await import('../../src/api/generatePreworkPlan')).default;
+ep.ajustar = (await import('../../src/api/adjustPreworkPlan')).default;
+ep.estudioCrear = (await import('../../src/api/createPreworkEstudio')).default;
+ep.estudioActualizar = (await import('../../src/api/updatePreworkEstudio')).default;
+ep.estudios = (await import('../../src/api/getPreworkEstudios')).default;
+
+await prueba('las 12 plantillas salen completas en inglés y en portugués: ningún texto del participante se queda sin traducir y la estructura (pasos, ids, tipos, opciones) es la misma', () => {
+  for (const idioma of ['en', 'pt'] as const) {
+    for (const p of PLANTILLAS) assert.deepEqual(plantillasMod.sinTraducir(p.mision, idioma), [], `${p.clave} en ${idioma}`);
+    const lista = plantillasMod.plantillas(idioma);
+    assert.equal(lista.length, 12);
+    lista.forEach((p, i) => {
+      const es = PLANTILLAS[i].mision;
+      assert.equal(p.clave, PLANTILLAS[i].clave);
+      assert.equal(p.nombre, PLANTILLAS[i].nombre, 'el nombre del menú sigue en español');
+      assert.deepEqual(p.mision.pasos.map((x) => [x.id, x.tipo, x.obligatorio]), es.pasos.map((x) => [x.id, x.tipo, x.obligatorio]));
+      assert.notEqual(p.mision.titulo, es.titulo, `${p.clave}: el título cambió de idioma`);
+      assert.equal(tipos.MisionBaseZ.safeParse(p.mision).success, true, `${p.clave} en ${idioma} pasa el esquema`);
+      assert.equal(tipos.revisarPasos(p.mision.pasos), null);
+      p.mision.pasos.forEach((x, k) => {
+        if (x.tipo === 'opciones' || x.tipo === 'ordenar') assert.equal(x.config.opciones.length, (es.pasos[k] as typeof x).config.opciones.length);
+      });
+    });
+  }
+  assert.equal(plantillasMod.plantilla('refri', 'en')!.mision.titulo, 'Inside your fridge');
+  assert.equal(plantillasMod.plantilla('refri', 'pt')!.mision.titulo, 'Sua geladeira por dentro');
+  assert.equal(plantillasMod.plantilla('refri')!.mision.titulo, 'Tu refri por dentro', 'sin idioma, español');
+  assert.strictEqual(plantillasMod.plantillas('es'), PLANTILLAS, 'en español son las mismas, sin copiar');
+  const desayunoEn = plantillasMod.plantilla('desayuno', 'en')!.mision;
+  assert.deepEqual((desayunoEn.pasos[1] as any).config.opciones, ['Relaxed', 'In a rush', 'On the go', 'I almost skipped it']);
+  assert.equal((desayunoEn.pasos[0] as any).config.pistaTexto, 'Where are you, and who are you with?');
+  const conceptoPt = plantillasMod.plantilla('concepto', 'pt')!.mision;
+  assert.equal((conceptoPt.pasos[0] as any).config.etiquetaMax, 'Muito');
+  assert.equal(conceptoPt.estimulo?.tipo === 'texto' && conceptoPt.estimulo.texto, 'Aqui vai o conceito, a embalagem ou o anúncio (troque por uma imagem se tiver).');
+  // El plan de tres días en portugués: mismos días y orden, títulos en portugués.
+  const tres = panel.misionesDelPlanDeTresDias('pt');
+  const diaY = (m: { orden?: number }) => [(m as { diaRelativo?: number }).diaRelativo, m.orden];
+  assert.deepEqual(tres.map(diaY), panel.misionesDelPlanDeTresDias().map(diaY));
+  assert.equal(tres[0].titulo, 'Apresente a sua casa');
+  // Un texto que no esté en el diccionario se queda en español, sin tronar.
+  const rara = { ...PLANTILLAS[0].mision, titulo: 'Un título que nadie tradujo' };
+  assert.equal(plantillasMod.traducirMision(rara, 'en').titulo, 'Un título que nadie tradujo');
+  assert.deepEqual(plantillasMod.sinTraducir(rara, 'en'), ['Un título que nadie tradujo']);
+  assert.deepEqual(idiomaMod.IDIOMAS, ['es', 'en', 'pt']);
+  assert.equal(idiomaMod.idiomaOEspanol('fr'), 'es');
+  assert.equal(idiomaMod.idiomaOEspanol('pt'), 'pt');
+});
+
+await prueba('la IA recibe el idioma del participante: en inglés el pedido lo dice y los ejemplos van en inglés; en español el pedido queda como siempre', () => {
+  const es = ia.promptPlan({ dias: 3, proyecto: 'Cereal', idioma: 'es' });
+  const sinIdioma = ia.promptPlan({ dias: 3, proyecto: 'Cereal' });
+  assert.equal(es, sinIdioma, 'español = sin idioma');
+  assert.ok(!es.includes('Idioma del participante'));
+  assert.ok(es.includes('"Tu refri por dentro"'));
+  const en = ia.promptPlan({ dias: 3, proyecto: 'Cereal', idioma: 'en' });
+  assert.ok(en.includes('Idioma del participante: inglés'));
+  assert.ok(en.includes('Los «supuestos» siguen en español'));
+  assert.ok(en.includes('"Inside your fridge"') && en.includes('"Photos of your open fridge"') && !en.includes('"Fotos de tu refri abierto"'), 'los ejemplos van en inglés');
+  const pt = ia.promptPlan({ dias: 2, proyecto: 'Cereal', idioma: 'pt' });
+  assert.ok(pt.includes('Idioma del participante: portugués') && pt.includes('"Sua geladeira por dentro"'));
+  assert.equal(ia.instruccionDeIdioma(undefined), '');
+});
+
+await prueba('«Pedir un ajuste»: el pedido lleva el plan tal como está (aplanado como los ejemplos), el cambio y la regla de conservar lo demás', () => {
+  const plan = { supuestos: ['Cereal de caja'], misiones: panel.misionesDelPlanDeTresDias().slice(0, 2).map((m) => ({ ...m, titulo: m.titulo + ' (corregido a mano)' })) };
+  const texto = ia.promptAjuste({ plan, pedido: 'Que el día 1 solo tenga una misión', dias: 3, proyecto: 'Cereal' });
+  assert.ok(texto.startsWith('Este es el plan de prework actual de 3 días'));
+  assert.ok(texto.includes('Preséntanos tu casa (corregido a mano)'), 'lo corregido a mano viaja');
+  assert.ok(texto.includes('"supuestos":["Cereal de caja"]'));
+  assert.ok(texto.includes('"dia":1') && texto.includes('"tipo":"voz"') && texto.includes('"segundos":120'), 'los pasos aplanados');
+  assert.ok(texto.includes('"Que el día 1 solo tenga una misión"'));
+  assert.ok(texto.includes('conserva todo lo demás tal cual'));
+  assert.ok(texto.includes('Responde solo con este JSON'), 'el mismo formato de respuesta');
+  assert.ok(!texto.includes('Idioma del participante'));
+  const en = ia.promptAjuste({ plan, pedido: 'Shorter', dias: 3, proyecto: 'Cereal', idioma: 'en' });
+  assert.ok(en.includes('Idioma del participante: inglés'));
+  const aplanada = ia.aplanarMision(plan.misiones[0]);
+  assert.deepEqual(Object.keys(aplanada), ['dia', 'titulo', 'instruccion', 'pasos']);
+  const diario = ia.aplanarMision({ ...plan.misiones[0], permiteVarias: true, estimulo: { tipo: 'texto', texto: 'Un concepto' } });
+  assert.equal(diario.diario, true);
+  assert.equal(diario.estimuloTexto, 'Un concepto');
+});
+
+await prueba('la propuesta se corrige a mano: mover dentro del día (sin cruzar de día), cambiar de día (al final del nuevo), quitar un paso (nunca el último) y renumerar el orden', () => {
+  const base = panel.misionesDelPlanDeTresDias(); // [casa d1, refri d1, desayuno d2, momento d2, anaquel d3, no-puede-faltar d3]
+  const t = (l: typeof base) => l.map((m) => `${m.titulo.split(' ')[0]}:${(m as { diaRelativo?: number }).diaRelativo}/${m.orden}`);
+  assert.deepEqual(t(panel.moverMisionEnDia(base, 0, -1)), t(base), 'arriba del todo no se mueve');
+  assert.deepEqual(t(panel.moverMisionEnDia(base, 1, 1)), t(base), 'el último de su día no baja al día siguiente');
+  const bajada = panel.moverMisionEnDia(base, 0, 1);
+  assert.deepEqual(t(bajada).slice(0, 2), ['Tu:1/0', 'Preséntanos:1/1']);
+  assert.deepEqual(t(bajada).slice(2), t(base).slice(2), 'los otros días no cambian');
+  const subida = panel.moverMisionEnDia(bajada, 1, -1);
+  assert.deepEqual(t(subida), t(base), 'ida y vuelta');
+  // Cambiar de día: el refri pasa al día 2, al final del día 2.
+  const cambiada = panel.cambiarDiaDeMision(base, 1, 2);
+  assert.deepEqual(t(cambiada), ['Preséntanos:1/0', 'Tu:2/0', 'Un:2/1', 'Tu:2/2', 'El:3/0', 'Lo:3/1']);
+  assert.equal(cambiada[3].titulo, 'Tu refri por dentro');
+  // A un día nuevo (4): al final de todo.
+  const alCuatro = panel.cambiarDiaDeMision(base, 0, 4);
+  assert.deepEqual(t(alCuatro).slice(-1), ['Preséntanos:4/0']);
+  assert.deepEqual(panel.agruparPropuestaPorDia(alCuatro).map((g) => g.dia), [1, 2, 3, 4]);
+  // Quitar un paso.
+  const refri = base[1];
+  assert.equal(refri.pasos.length, 2);
+  assert.deepEqual(panel.quitarPasoDeMision(refri, 'p2').pasos.map((p) => p.id), ['p1']);
+  assert.strictEqual(panel.quitarPasoDeMision(panel.quitarPasoDeMision(refri, 'p2'), 'p1').pasos.length, 1, 'nunca se queda sin pasos');
+  assert.deepEqual(panel.renumerarOrden([{ modoProgramacion: 'relativo_inicio', diaRelativo: 2, orden: 9 }, { modoProgramacion: 'relativo_inicio', diaRelativo: 2 }, { modoProgramacion: 'fecha_fija' }]).map((m) => m.orden), [0, 1, 0]);
+  assert.strictEqual(panel.moverMisionEnDia(base, 99, 1), base);
+});
+
+await prueba('el estudio tiene idioma: nace en español si no se dice, se crea en inglés, se cambia a portugués, y un idioma que no existe se rechaza', async () => {
+  const creado: any = await ep.estudioCrear.run({ proyectoId: proyecto.id, nombre: 'Prework Brasil', idioma: 'pt' }, equipo);
+  const porDefecto: any = await ep.estudioCrear.run({ proyectoId: proyecto.id, nombre: 'Prework sin idioma' }, equipo);
+  const lista: any = await ep.estudios.run({ proyectoId: proyecto.id }, equipo);
+  const de = (id: string) => lista.estudios.find((e: any) => e.id === id);
+  assert.equal(de(creado.id).idioma, 'pt');
+  assert.equal(de(porDefecto.id).idioma, 'es');
+  assert.equal(de(estudio.id).idioma, 'es');
+  await ep.estudioActualizar.run({ id: creado.id, idioma: 'en' }, equipo);
+  const despues: any = await ep.estudios.run({ proyectoId: proyecto.id }, equipo);
+  assert.equal(despues.estudios.find((e: any) => e.id === creado.id).idioma, 'en');
+  await assert.rejects(() => ep.estudioCrear.run({ proyectoId: proyecto.id, nombre: 'Francés', idioma: 'fr' }, equipo));
+  await assert.rejects(() => ep.estudioActualizar.run({ id: creado.id, idioma: 'fr' }, equipo));
+  const conIdioma = await (await import('../../src/serverUtils/prework/insumos')).estudioConProyecto(creado.id);
+  assert.equal(conIdioma.idioma, 'en');
+  await q(`delete from prework_estudios where id in ($1, $2)`, [creado.id, porDefecto.id]);
+});
+
+await prueba('generatePreworkPlan manda el idioma del estudio a la IA (en inglés, el pedido lo dice y los ejemplos van en inglés)', async () => {
+  reiniciarCuota();
+  let recibido: { usuario: any[] } | null = null;
+  const llamarReal = ia.depsIA.llamar;
+  ia.depsIA.llamar = async (opts: any) => {
+    recibido = opts;
+    return ia.PlanIAZ.parse({ supuestos: [], misiones: [{ dia: 1, titulo: 'Inside your fridge', instruccion: 'Open it.', pasos: [{ tipo: 'foto', titulo: 'Photos', fotos: 2 }] }] });
+  };
+  try {
+    await ep.estudioActualizar.run({ id: estudio.id, idioma: 'en' }, equipo);
+    const r: any = await ep.plan.run({ estudioId: estudio.id, dias: 3 }, equipo);
+    const pedido = recibido!.usuario.at(-1).text as string;
+    assert.ok(pedido.includes('Idioma del participante: inglés'));
+    assert.ok(pedido.includes('"Inside your fridge"'));
+    assert.equal(r.misiones[0].titulo, 'Inside your fridge');
+  } finally {
+    ia.depsIA.llamar = llamarReal;
+    await ep.estudioActualizar.run({ id: estudio.id, idioma: 'es' }, equipo);
+  }
+});
+
+await prueba('la transcripción le dice al transcriptor el idioma del estudio (en, pt o es), para que no «oiga» otro idioma', async () => {
+  const idiomas: string[] = [];
+  const antes = transcribir.depsTranscribir.transcribir;
+  transcribir.depsTranscribir.transcribir = async (_a, nombre, idioma) => { idiomas.push(idioma); return `transcripción de ${nombre}`; };
+  try {
+    const f = await una(`select r.id, m.prework_estudio_id from prework_respuestas r join prework_misiones m on m.id = r.mision_id where r.transcripcion is not null limit 1`);
+    for (const idioma of ['pt', 'en', 'es']) {
+      await pg.query(`update prework_estudios set idioma = $2 where id = $1`, [f.prework_estudio_id, idioma]);
+      await pg.query(`update prework_respuestas set archivos = (select jsonb_agg((a - 'transcripcion') - 'sinVoz') from jsonb_array_elements(archivos) a) where id = $1`, [f.id]);
+      const r: any = await ep.transcribir.run({ respuestaId: f.id }, equipo);
+      assert.ok(r.transcritos >= 1, `volvió a transcribir en ${idioma}`);
+      assert.equal(idiomas[idiomas.length - 1], idioma, 'el transcriptor recibe el idioma del estudio');
+    }
+  } finally {
+    transcribir.depsTranscribir.transcribir = antes;
+  }
+});
+
+await prueba('adjustPreworkPlan: los insumos van primero si los hay, luego el plan corregido y el pedido; lo que contesta vuelve normalizado; sin misiones válidas el plan se queda como estaba; y sin insumos también funciona', async () => {
+  reiniciarCuota();
+  let recibido: { usuario: any[] } | null = null;
+  const llamarReal = ia.depsIA.llamar;
+  const plan = { supuestos: ['Cereal de caja'], misiones: panel.misionesDelPlanDeTresDias().slice(0, 3).map((m, i) => (i === 0 ? { ...m, titulo: 'Tu casa (corregido)' } : m)) };
+  ia.depsIA.llamar = async (opts: any) => {
+    recibido = opts;
+    return ia.PlanIAZ.parse({ supuestos: ['Se quitó la del refri como se pidió'], misiones: [
+      { dia: 1, titulo: 'Tu casa (corregido)', instruccion: 'Cuéntanos quién vive contigo.', pasos: [{ tipo: 'voz', titulo: '¿Quién vive contigo?', segundos: 120 }] },
+      { dia: 2, titulo: 'Tu desayuno de hoy', instruccion: 'Antes de comer, una foto.', pasos: [{ tipo: 'foto', titulo: 'Foto', fotos: 2 }, { tipo: 'nada', titulo: 'se descarta' }] },
+      { dia: 9, titulo: 'Sin pasos válidos', pasos: [{ tipo: 'nada', titulo: 'x' }] },
+    ] });
+  };
+  try {
+    const avances: any[] = [];
+    const r: any = await ep.ajustar.run({ estudioId: estudio.id, dias: 3, pedido: 'Quita la del refri', plan }, equipo, (c: any) => avances.push(c));
+    const bloques = recibido!.usuario;
+    assert.equal(bloques.length, 2, 'los insumos del estudio en un bloque y el pedido en otro');
+    assert.ok(bloques[0].text.startsWith('INSUMOS DEL ESTUDIO') && bloques[0].cache_control, 'los insumos primero y en caché');
+    assert.ok(bloques[1].text.startsWith('Este es el plan de prework actual de 3 días'));
+    assert.ok(bloques[1].text.includes('Tu casa (corregido)') && bloques[1].text.includes('"Quita la del refri"'));
+    assert.ok(bloques[1].text.includes('estudio: Prework desayunos'));
+    assert.ok(avances.some((a) => String(a?.paso ?? '').includes('Ajustando')), 'avisa el avance');
+    assert.deepEqual(r.misiones.map((m: any) => [m.titulo, m.diaRelativo, m.estado, m.pasos.length]), [['Tu casa (corregido)', 1, 'borrador', 1], ['Tu desayuno de hoy', 2, 'borrador', 1]]);
+    assert.equal(r.descartadas, 1);
+    assert.deepEqual(r.supuestos, ['Se quitó la del refri como se pidió']);
+    // Sin insumos (el estudio apagado no tiene): solo el pedido, y funciona igual.
+    recibido = null;
+    await ep.ajustar.run({ estudioId: estudioApagado.id, dias: 3, pedido: 'Quita la del refri', plan }, equipo);
+    assert.equal(recibido!.usuario.length, 1, 'sin insumos, solo el pedido');
+    // Nada válido: error en claro y el plan no cambia (la pantalla se queda con lo que tenía).
+    ia.depsIA.llamar = async () => ({ supuestos: [], misiones: [{ dia: 1, titulo: 'Nada', pasos: [{ tipo: 'nada', titulo: 'x' }] }] }) as any;
+    await rechaza(() => ep.ajustar.run({ estudioId: estudio.id, dias: 3, pedido: 'Algo', plan }, equipo), 'El plan se queda como estaba');
+    // Entradas que no pasan: pedido vacío o muy corto, plan sin misiones, estudio inexistente.
+    await assert.rejects(() => ep.ajustar.run({ estudioId: estudio.id, dias: 3, pedido: 'a', plan }, equipo));
+    await assert.rejects(() => ep.ajustar.run({ estudioId: estudio.id, dias: 3, pedido: 'Quita algo', plan: { misiones: [], supuestos: [] } }, equipo));
+    await rechaza(() => ep.ajustar.run({ estudioId: '00000000-0000-0000-0000-000000000000', dias: 3, pedido: 'Quita algo', plan }, equipo), 'Estudio no encontrado');
+  } finally {
+    ia.depsIA.llamar = llamarReal;
+  }
 });
 
 console.log(`\n${n - fallas} de ${n} pruebas pasaron${fallas ? `, ${fallas} FALLARON` : ''}`);

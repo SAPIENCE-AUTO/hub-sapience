@@ -4,6 +4,7 @@
 // texto) y reuniones de Notetaker (su transcripción se lee en cada llamada). Se leen y se guardan con las mismas piezas de
 // src/serverUtils/formularios/insumos.ts; aquí solo va lo propio del Prework: la tabla `prework_insumos`
 // (server/scripts/add-prework-v3.ts) y la carpeta `insumos/prework-<estudio>/`.
+import { idiomaOEspanol, type Idioma } from '../../lib/prework/idioma';
 import { randomUUID } from 'node:crypto';
 import { pool, ZiteError } from '../../../server/compat';
 import type { ArchivoInsumo, Insumos, ReunionInsumo } from '../../lib/formularios/generador';
@@ -28,10 +29,10 @@ function leerInsumos(json: unknown): Insumos {
 }
 
 /** El estudio con su proyecto (para las reuniones y el nombre que ve la IA). NOT_FOUND si no existe. */
-export async function estudioConProyecto(estudioId: string): Promise<{ id: string; proyectoId: string; nombre: string }> {
-  const { rows } = await pool.query<{ id: string; proyecto_id: string; nombre: string }>(`select id, proyecto_id, nombre from prework_estudios where id = $1`, [estudioId]);
+export async function estudioConProyecto(estudioId: string): Promise<{ id: string; proyectoId: string; nombre: string; idioma: Idioma }> {
+  const { rows } = await pool.query<{ id: string; proyecto_id: string; nombre: string; idioma: string | null }>(`select id, proyecto_id, nombre, idioma from prework_estudios where id = $1`, [estudioId]);
   if (!rows[0]) throw new ZiteError({ code: 'NOT_FOUND', message: 'Estudio no encontrado' });
-  return { id: rows[0].id, proyectoId: rows[0].proyecto_id, nombre: rows[0].nombre };
+  return { id: rows[0].id, proyectoId: rows[0].proyecto_id, nombre: rows[0].nombre, idioma: idiomaOEspanol(rows[0].idioma) };
 }
 
 const sinTabla = (e: unknown) => (e as { code?: string }).code === '42P01';

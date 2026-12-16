@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { createEndpoint, ZiteError, pool, Projects } from '../../server/compat';
+import { idiomaOEspanol } from '../lib/prework/idioma';
 import { correoDeInvitacion, depsCorreo, remitentePrework, urlDelPortal } from '../serverUtils/prework/correo';
 
 /**
  * Invita participantes a un estudio: crea su cuenta si no existe (solo nombre y correo: ya no hay contraseña), los incluye en el
  * estudio y les manda la invitación con la liga general. Para entrar escriben su correo y les llega un código (ver codigo.ts).
- * Acepta la lista que arma el panel desde los grupos de Reclutamiento o una lista a mano (nombre + correo).
+ * Acepta la lista que arma el panel desde los grupos de Reclutamiento o una lista a mano (nombre + correo). La invitación sale
+ * en el idioma del estudio, con la liga que abre la entrada en ese idioma (urlDelPortal).
  */
 export default createEndpoint({
   authenticated: true,
@@ -26,9 +28,10 @@ export default createEndpoint({
     fallosEnvio: z.array(z.string()),
   }),
   execute: async ({ input }) => {
-    const { rows: estudioRows } = await pool.query<{ proyecto_id: string; nombre: string }>(`select proyecto_id, nombre from prework_estudios where id = $1`, [input.estudioId]);
+    const { rows: estudioRows } = await pool.query<{ proyecto_id: string; nombre: string; idioma: string | null }>(`select proyecto_id, nombre, idioma from prework_estudios where id = $1`, [input.estudioId]);
     if (!estudioRows[0]) throw new ZiteError({ code: 'NOT_FOUND', message: 'Estudio no encontrado' });
     const { proyecto_id: proyectoId, nombre: estudioNombre } = estudioRows[0];
+    const idioma = idiomaOEspanol(estudioRows[0].idioma);
 
     const proyecto = await Projects.findOne({ id: proyectoId, fields: ['fullName', 'projectCode'] });
     if (!proyecto) throw new ZiteError({ code: 'NOT_FOUND', message: 'Proyecto no encontrado' });
@@ -69,7 +72,7 @@ export default createEndpoint({
 
       if (input.sinCorreo) continue;
       try {
-        const { asunto, html } = correoDeInvitacion({ nombre: p.nombre.trim(), estudioNombre, proyectoNombre, url: urlDelPortal() });
+        const { asunto, html } = correoDeInvitacion({ nombre: p.nombre.trim(), estudioNombre, proyectoNombre, url: urlDelPortal(idioma), idioma });
         await depsCorreo.enviar({ desde: remitentePrework(), para: email, asunto, html });
       } catch (e) {
         console.error('[prework] no se pudo mandar la invitación', { error: (e as Error).message });

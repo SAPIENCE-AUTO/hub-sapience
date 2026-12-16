@@ -4,6 +4,7 @@
 // fecha_lanzamiento, dia_relativo, orden, estado.
 import { z } from 'zod';
 import { pool } from '../../../server/compat';
+import { idiomaOEspanol, type Idioma } from '../../lib/prework/idioma';
 import {
   EstimuloZ, MisionBaseZ, PasoZ, diaDelEstudio, estaDisponible, fechaDisponible, numeroDeDia, revisarPasos,
   type Estimulo, type MisionBase, type Paso, type Programacion,
@@ -143,12 +144,12 @@ export interface MisionDelParticipante extends Mision {
   estimuloUrl?: string;
 }
 
-export interface EstudioDelParticipante { id: string; nombre: string; fechaInicio: string | null; dia: { hoy: number | null; total: number } }
+export interface EstudioDelParticipante { id: string; nombre: string; fechaInicio: string | null; dia: { hoy: number | null; total: number }; /** En qué idioma corre el estudio (lo que ve la persona). */ idioma: Idioma }
 
-/** Todo lo publicado de los estudios activos en los que la persona está incluida, con si ya se abrió para ella y cuántas veces entregó. */
+/** Todo lo publicado de los estudios activos en los que la persona está incluida, con si ya se abrió para ella y cuántas veces entregó, y el idioma de cada estudio. */
 export async function misionesDelParticipante(participanteId: string, hoy: string): Promise<{ estudios: EstudioDelParticipante[]; misiones: MisionDelParticipante[] }> {
-  const { rows } = await pool.query<FilaMision & { estudio_nombre: string; fecha_inicio: Date | string | null; entregas: number; ultima_entrega_at: Date | string | null }>(
-    `select ${COLUMNAS_MISION}, e.nombre as estudio_nombre, a.fecha_inicio,
+  const { rows } = await pool.query<FilaMision & { estudio_nombre: string; estudio_idioma: string | null; fecha_inicio: Date | string | null; entregas: number; ultima_entrega_at: Date | string | null }>(
+    `select ${COLUMNAS_MISION}, e.nombre as estudio_nombre, e.idioma as estudio_idioma, a.fecha_inicio,
             (select count(*)::int from prework_respuestas r where r.mision_id = m.id and r.prework_participante_id = $1) as entregas,
             (select max(r.entregada_at) from prework_respuestas r where r.mision_id = m.id and r.prework_participante_id = $1) as ultima_entrega_at
      from prework_misiones m
@@ -158,16 +159,16 @@ export async function misionesDelParticipante(participanteId: string, hoy: strin
      order by m.dia_relativo asc nulls last, m.fecha_lanzamiento asc nulls last, m.orden asc, m.created_at asc`,
     [participanteId],
   );
-  const porEstudio = new Map<string, { nombre: string; fechaInicio: string | null; filas: typeof rows }>();
+  const porEstudio = new Map<string, { nombre: string; idioma: Idioma; fechaInicio: string | null; filas: typeof rows }>();
   for (const f of rows) {
-    if (!porEstudio.has(f.prework_estudio_id)) porEstudio.set(f.prework_estudio_id, { nombre: f.estudio_nombre, fechaInicio: soloDia(f.fecha_inicio), filas: [] });
+    if (!porEstudio.has(f.prework_estudio_id)) porEstudio.set(f.prework_estudio_id, { nombre: f.estudio_nombre, idioma: idiomaOEspanol(f.estudio_idioma), fechaInicio: soloDia(f.fecha_inicio), filas: [] });
     porEstudio.get(f.prework_estudio_id)!.filas.push(f);
   }
   const estudios: EstudioDelParticipante[] = [];
   const misiones: MisionDelParticipante[] = [];
   for (const [id, e] of porEstudio) {
     const lista = e.filas.map(filaAMision);
-    estudios.push({ id, nombre: e.nombre, fechaInicio: e.fechaInicio, dia: diaDelEstudio(lista, e.fechaInicio, hoy) });
+    estudios.push({ id, nombre: e.nombre, fechaInicio: e.fechaInicio, dia: diaDelEstudio(lista, e.fechaInicio, hoy), idioma: e.idioma });
     e.filas.forEach((f, i) => {
       const m = lista[i];
       misiones.push({

@@ -133,12 +133,23 @@ export function armarCuerpo(guia) {
  * resuelve el paquete en cada entorno). Devuelve un Uint8Array.
  */
 export async function construirWord({ guia, plantilla, JSZip }) {
+  return construirWordDesdeCuerpo({ cuerpo: armarCuerpo(guia), plantilla, JSZip });
+}
+
+/**
+ * El .docx a partir de un cuerpo ya armado con los helpers de aquí (r, p, rich, tc, tblPr): sirve para otros documentos sobre la
+ * misma plantilla (la guía del prework, src/serverUtils/prework/guia.ts). Mismos `plantilla` y `JSZip` que construirWord.
+ */
+export async function construirWordDesdeCuerpo({ cuerpo, plantilla, JSZip }) {
   const zip = await JSZip.loadAsync(plantilla);
   const doc = await zip.file('word/document.xml').async('string');
   if (!doc.includes('{{BODY}}')) throw new Error('La plantilla no trae {{BODY}} en word/document.xml');
-  zip.file('word/document.xml', doc.replace('{{BODY}}', armarCuerpo(guia)));
+  zip.file('word/document.xml', doc.replace('{{BODY}}', () => cuerpo));
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
+
+// Los helpers, para armar otros documentos sobre la misma plantilla y con la misma tipografía.
+export { r, p, rich, tc, tblPr, empty, W };
 
 /** «Gamers y snacks - Guía de sesiones.docx», sin caracteres que los sistemas no aceptan. */
 export const nombreWord = (proyecto) =>

@@ -3,7 +3,9 @@ import { toast } from 'sonner';
 import { getPreworkEstudios, createPreworkEstudio, updatePreworkEstudio } from 'zite-endpoints-sdk';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { ArrowLeft, Plus } from 'lucide-react';
+import { ArrowLeft, Languages, Plus } from 'lucide-react';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { IDIOMAS, NOMBRE_IDIOMA, type Idioma } from '@/lib/prework/idioma';
 import { PreworkParticipantesTab } from './PreworkParticipantesTab';
 import { PreworkMisionesTab } from './PreworkMisionesTab';
 import { SeguimientoTab } from './prework/SeguimientoTab';
@@ -27,6 +29,8 @@ interface Estudio {
   id: string;
   nombre: string;
   activo: boolean;
+  /** En qué idioma corre (lo que ve el participante): español, inglés o portugués. */
+  idioma: Idioma;
   totalParticipantes: number;
   totalMisiones: number;
 }
@@ -44,6 +48,7 @@ export function PreworkPanel({ proyectoId }: { proyectoId?: string }) {
   const [selected, setSelected] = useState<Estudio | null>(null);
   const [innerTab, setInnerTab] = useState<InnerTab>('plan');
   const [nuevoNombre, setNuevoNombre] = useState('');
+  const [nuevoIdioma, setNuevoIdioma] = useState<Idioma>('es');
   const [creando, setCreando] = useState(false);
 
   const load = async () => {
@@ -51,7 +56,7 @@ export function PreworkPanel({ proyectoId }: { proyectoId?: string }) {
     setLoading(true);
     try {
       const res = await getPreworkEstudios({ proyectoId });
-      const nuevos: Estudio[] = res.estudios ?? [];
+      const nuevos: Estudio[] = (res.estudios ?? []).map((e: Estudio) => ({ ...e, idioma: e.idioma ?? 'es' }));
       setEstudios(nuevos);
       if (selected) setSelected(nuevos.find(e => e.id === selected.id) ?? null);
     } finally {
@@ -66,14 +71,29 @@ export function PreworkPanel({ proyectoId }: { proyectoId?: string }) {
     if (!proyectoId || !nuevoNombre.trim()) return;
     setCreando(true);
     try {
-      await createPreworkEstudio({ proyectoId, nombre: nuevoNombre.trim() });
+      await createPreworkEstudio({ proyectoId, nombre: nuevoNombre.trim(), idioma: nuevoIdioma });
       setNuevoNombre('');
+      setNuevoIdioma('es');
       toast.success('Prework creado');
       load();
     } catch (err) {
       toast.error((err as Error).message || 'No se pudo crear el estudio');
     } finally {
       setCreando(false);
+    }
+  };
+
+  // El idioma se puede cambiar después (por ejemplo, un estudio creado en español que resulta ser para Brasil); lo que ya
+  // está escrito en las misiones no se traduce solo: cambia lo que ve el participante en el portal y los correos, y en qué
+  // idioma salen las plantillas y lo que arma la IA de aquí en adelante.
+  const handleIdioma = async (estudio: Estudio, idioma: Idioma) => {
+    if (idioma === estudio.idioma) return;
+    try {
+      await updatePreworkEstudio({ id: estudio.id, idioma });
+      toast.success(`El prework corre en ${NOMBRE_IDIOMA[idioma].toLowerCase()}. Las misiones que ya existen no se traducen solas.`);
+      load();
+    } catch (err) {
+      toast.error((err as Error).message || 'No se pudo cambiar el idioma');
     }
   };
 
@@ -99,6 +119,13 @@ export function PreworkPanel({ proyectoId }: { proyectoId?: string }) {
           </button>
           <span className="text-sm font-semibold">{selected.nombre}</span>
           <Badge variant={selected.activo ? 'default' : 'secondary'}>{selected.activo ? 'activo' : 'inactivo'}</Badge>
+          <div className="ml-auto flex items-center gap-1.5" title="El idioma en que lo ve el participante (portal, correos, plantillas y lo que arma la IA)">
+            <Languages className="h-3.5 w-3.5 text-muted-foreground" />
+            <Select value={selected.idioma} onValueChange={(v) => handleIdioma(selected, v as Idioma)}>
+              <SelectTrigger aria-label="Idioma del prework" className="h-7 w-[7.5rem] text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>{IDIOMAS.map((i) => <SelectItem key={i} value={i}>{NOMBRE_IDIOMA[i]}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
         </div>
         {/* Cinco pestañas no caben en un celular: la fila se desliza en vez de cortarse. */}
         <div className="flex items-center gap-1 overflow-x-auto whitespace-nowrap border-b px-3 py-1.5 flex-shrink-0">
@@ -119,7 +146,7 @@ export function PreworkPanel({ proyectoId }: { proyectoId?: string }) {
           })}
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto">
-          {innerTab === 'plan' && <PreworkMisionesTab estudioId={selected.id} />}
+          {innerTab === 'plan' && <PreworkMisionesTab estudioId={selected.id} idioma={selected.idioma} />}
           {innerTab === 'personas' && <PreworkParticipantesTab estudioId={selected.id} />}
           {innerTab === 'seguimiento' && <SeguimientoTab estudioId={selected.id} estudioNombre={selected.nombre} />}
           {innerTab === 'material' && <MaterialTab estudioId={selected.id} estudioNombre={selected.nombre} />}
@@ -145,7 +172,7 @@ export function PreworkPanel({ proyectoId }: { proyectoId?: string }) {
           <div key={e.id} className="flex items-center gap-3 px-3 py-2.5">
             <button onClick={() => setSelected(e)} className="flex-1 min-w-0 text-left">
               <p className="text-sm font-medium truncate">{e.nombre}</p>
-              <p className="text-xs text-muted-foreground">{e.totalParticipantes} participante(s) · {e.totalMisiones} misión(es)</p>
+              <p className="text-xs text-muted-foreground">{e.totalParticipantes} participante(s) · {e.totalMisiones} misión(es){e.idioma !== 'es' ? ` · en ${NOMBRE_IDIOMA[e.idioma].toLowerCase()}` : ''}</p>
             </button>
             <Badge
               variant={e.activo ? 'default' : 'secondary'}
@@ -165,10 +192,15 @@ export function PreworkPanel({ proyectoId }: { proyectoId?: string }) {
           placeholder="Nombre del nuevo Prework (ej. Oleada 1)"
           className="h-9 flex-1 rounded-md border bg-transparent px-3 text-sm outline-none focus:border-primary"
         />
+        <Select value={nuevoIdioma} onValueChange={(v) => setNuevoIdioma(v as Idioma)}>
+          <SelectTrigger aria-label="Idioma del nuevo Prework" className="h-9 w-[8.5rem] text-sm"><SelectValue /></SelectTrigger>
+          <SelectContent>{IDIOMAS.map((i) => <SelectItem key={i} value={i}>{NOMBRE_IDIOMA[i]}</SelectItem>)}</SelectContent>
+        </Select>
         <Button type="submit" disabled={creando || !nuevoNombre.trim()}>
           <Plus className="h-4 w-4 mr-1.5" />{creando ? 'Creando…' : 'Nuevo Prework'}
         </Button>
       </form>
+      <p className="text-xs text-muted-foreground">El idioma es el que ve el participante (portal, correos, plantillas y lo que arma la IA). El panel del equipo siempre está en español.</p>
     </div>
   );
 }

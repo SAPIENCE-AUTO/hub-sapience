@@ -5,29 +5,36 @@
 import { pool } from '../../../server/compat';
 import type { ArchivoDeEntrega, ContenidoEntrega } from '../../lib/prework/tipos';
 import { textoDeEntrega } from '../../lib/prework/tipos';
+import { idiomaOEspanol, type Idioma } from '../../lib/prework/idioma';
 import { filaAMision, type FilaMision, COLUMNAS_MISION } from './misiones';
 import { descargar } from './storage';
 
 export type ArchivoGuardado = ArchivoDeEntrega & { transcripcion?: string; mimeType?: string; /** El transcriptor no oyó voz: no hay texto ni se vuelve a intentar. */ sinVoz?: boolean };
 
-/** Lo que las pruebas reemplazan: la llamada real al modelo. Recibe el archivo y su nombre; devuelve el texto. */
-export const depsTranscribir: { transcribir: (archivo: Buffer, nombre: string) => Promise<string>; activo: () => boolean } = {
+/**
+ * Lo que las pruebas reemplazan: la llamada real al modelo. Recibe el archivo, su nombre y el idioma del estudio (es, en o pt:
+ * decirle al transcriptor en qué idioma habla la persona evita que «oiga» otro idioma); devuelve el texto.
+ */
+export const depsTranscribir: { transcribir: (archivo: Buffer, nombre: string, idioma: Idioma) => Promise<string>; activo: () => boolean } = {
   activo: () => !!process.env.ZITE_OPENAI_ACCESS_TOKEN,
-  transcribir: async (archivo, nombre) => {
+  transcribir: async (archivo, nombre, idioma) => {
     const { default: OpenAI, toFile } = await import('openai');
     const client = new OpenAI({ apiKey: process.env.ZITE_OPENAI_ACCESS_TOKEN });
     const file = await toFile(archivo, nombre || 'audio');
-    const r = await client.audio.transcriptions.create({ file, model: 'gpt-4o-transcribe', language: 'es' });
+    const r = await client.audio.transcriptions.create({ file, model: 'gpt-4o-transcribe', language: idioma });
     return r.text.trim();
   },
 };
 
-/** Frases que el transcriptor «oye» cuando no hay voz: son de los subtítulos de internet con los que se entrenó. */
+/** Frases que el transcriptor «oye» cuando no hay voz: son de los subtítulos de internet con los que se entrenó (en español, inglés y portugués, los tres idiomas de un estudio). */
 const FRASES_INVENTADAS = [
   'subtítulos realizados por', 'subtitulos realizados por', 'amara.org', 'gracias por ver', 'suscríbete', 'suscribete', 'subtitles by',
-  'thank you for watching', 'thanks for watching', 'sous-titres', 'sous-titrage', 'untertitel',
+  'thank you for watching', 'thanks for watching', 'please subscribe', 'like and subscribe', 'sous-titres', 'sous-titrage', 'untertitel',
+  'obrigado por assistir', 'obrigada por assistir', 'valeu por assistir', 'legendas pela comunidade', 'legendas por', 'inscreva-se', 'se inscreva',
+  'até o próximo vídeo', 'ate o proximo video',
 ];
-const LETRAS_LATINAS = /[a-záéíóúüñ]/gi;
+/** Las letras del español, el inglés y el portugués (ã, õ, ç, â, ê, ô, à): lo que se escribe con otro alfabeto se toma como inventado. */
+const LETRAS_LATINAS = /[a-záéíóúüñãõçâêôàìòù]/gi;
 const LETRAS_DE_OTROS_ALFABETOS = /[\u0400-\u04FF\u0370-\u03FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g;
 
 /**
@@ -55,15 +62,18 @@ export function transcripcionDudosa(texto: string, segundos?: number): boolean {
  * transcriptor no pudo oír (quedan marcados y no se vuelven a intentar); 0 y 0 si no había nada pendiente o no hay llave.
  */
 export async function transcribirEntrega(respuestaId: string): Promise<{ transcritos: number; sinVoz: number; transcripcion: string }> {
-  const { rows } = await pool.query<{ contenido: ContenidoEntrega; archivos: ArchivoGuardado[]; mision: FilaMision }>(
-    `select r.contenido, r.archivos, row_to_json(m) as mision
-     from prework_respuestas r join (select ${COLUMNAS_MISION} from prework_misiones m) m on m.id = r.mision_id
+  const { rows } = await pool.query<{ contenido: ContenidoEntrega; archivos: ArchivoGuardado[]; mision: FilaMision; idioma: string | null }>(
+    `select r.contenido, r.archivos, row_to_json(m) as mision, e.idioma
+     from prework_respuestas r
+       join (select ${COLUMNAS_MISION} from prework_misiones m) m on m.id = r.mision_id
+       left join prework_estudios e on e.id = m.prework_estudio_id
      where r.id = $1`,
     [respuestaId],
   );
   const fila = rows[0];
   if (!fila) throw new Error('Respuesta no encontrada');
   const mision = filaAMision(fila.mision);
+  const idioma = idiomaOEspanol(fila.idioma);
   const archivos = Array.isArray(fila.archivos) ? fila.archivos : [];
   const pendientes = archivos.filter((a) => (a.tipo === 'audio' || a.tipo === 'video') && !a.transcripcion && !a.sinVoz);
 
@@ -72,7 +82,7 @@ export async function transcribirEntrega(respuestaId: string): Promise<{ transcr
   if (pendientes.length && depsTranscribir.activo()) {
     for (const a of pendientes) {
       try {
-        const texto = await depsTranscribir.transcribir(await descargar(a.ruta), a.nombre ?? a.ruta.split('/').pop() ?? 'audio');
+        const texto = await depsTranscribir.transcribir(await descargar(a.ruta), a.nombre ?? a.ruta.split('/').pop() ?? 'audio', idioma);
         if (transcripcionDudosa(texto, a.segundos)) { a.sinVoz = true; delete a.transcripcion; sinVoz++; }
         else { a.transcripcion = texto.trim(); delete a.sinVoz; transcritos++; }
       } catch (e) {

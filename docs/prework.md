@@ -15,7 +15,9 @@ El equipo arma un plan por días con misiones hechas de pasos; cada participante
 | Pieza | Archivos |
 |---|---|
 | Catálogo de pasos, validación y días del estudio (lo comparten servidor, celular y panel) | `src/lib/prework/tipos.ts` |
-| Plantillas de misiones y el plan de 3 días | `src/lib/prework/plantillas.ts` |
+| Plantillas de misiones y el plan de 3 días, en los tres idiomas | `src/lib/prework/plantillas.ts` |
+| El idioma del estudio (español, inglés, portugués) | `src/lib/prework/idioma.ts` (el tipo y los nombres), `src/lib/prework/textos.ts` (todo lo que lee el participante, en los tres idiomas) |
+| La guía del prework en Word o PDF | `src/lib/prework/guia.ts` (el modelo y el HTML), `src/serverUtils/prework/guia.ts` (Word y PDF), `src/api/exportPreworkGuia.ts`, `src/components/project-hub/prework/BajarGuia.tsx` (el botón) |
 | Entrada con código, misiones, archivos, correos, transcripción y texto para la IA | `src/serverUtils/prework/{codigo,misiones,storage,correo,transcribir,texto}.ts` |
 | «Armar con IA»: de los insumos a las misiones (insumos por estudio, el mensaje a la IA, lectura de lo que contesta, referencia del prework) | `src/serverUtils/prework/{ia,insumos}.ts`, `src/serverUtils/prework/skill/prework.md` (lee archivos y reuniones con `src/serverUtils/formularios/insumos.ts`, el mismo lector de los Filtros) |
 | Endpoints del participante (públicos, con su token) | `preworkPedirCodigo`, `preworkEntrarConCodigo`, `preworkGetMisiones`, `preworkSubmitRespuesta`, `preworkGetFeedSocial`, `preworkReaccionarRespuesta`, `preworkGetAblyToken` |
@@ -23,7 +25,7 @@ El equipo arma un plan por días con misiones hechas de pasos; cada participante
 | Portal del participante (sharpli.mx) | `src/pages/Prework{Login,Home,Mision}Page.tsx`, `src/components/prework/captura/*`, rutas en `src/SoloFormularios.tsx` (y las mismas en `App.tsx` para probar en el dominio del Hub) |
 | Panel del equipo (Tools → Prework), cinco secciones | `src/components/project-hub/PreworkPanel.tsx` (las pestañas), `PreworkMisionesTab.tsx` (Plan), `PreworkParticipantesTab.tsx` (Personas), `prework/SeguimientoTab.tsx`, `prework/MaterialTab.tsx`, `prework/AnalisisTab.tsx`; piezas en `prework/*` (`ArmarConIA.tsx` es el panel de insumos y propuesta, `FilaEntrega.tsx`, `AnalisisDelEstudio.tsx`, `EntregaPorPasos.tsx`); la lógica pura (plan por días, seguimiento persona por día, fotos y grabaciones con sus filtros) en `src/lib/prework/panel.ts` |
 | Tablas | `server/scripts/add-prework-tables.ts` (las crea) + `server/scripts/add-prework-v2.ts` (esta versión) + `server/scripts/add-prework-v3.ts` (los insumos de «Armar con IA») + `server/scripts/add-prework-v4.ts` (la estrella de inspirador). No salen de `generate.py`. |
-| Pruebas | `server/scripts/test-prework.ts` (79 pruebas con PGlite, correo, Storage e IA simulados, datos inventados) y `test-prework-portal.ts` (la lógica pura del celular, 22) |
+| Pruebas | `server/scripts/test-prework.ts` (87 pruebas con PGlite, correo, Storage e IA simulados, datos inventados), `test-prework-portal.ts` (la lógica pura del celular y los textos en los tres idiomas, 31), `test-prework-idioma.ts` (el idioma de punta a punta con PGlite, 15) y `test-prework-guia.ts` (la guía en Word y PDF, 11) |
 | Recordatorios por correo | `server/scripts/send-prework-reminders.ts` (a mano, sin cron) |
 
 Quién ve Prework en Tools: `TOOLS_ALLOWED_EMAILS` en `src/pages/ProjectHubPage.tsx` (hoy solo Sergio y Luis).
@@ -229,6 +231,25 @@ misión (todas marcadas), el resumen «N misiones en D días · unos M min por p
 como borrador» las crea una por una con `createPreworkMision`, igual que las plantillas, y nada llega al participante hasta
 que se publiquen. «Volver a los insumos» regresa al panel sin perder nada.
 
+**La propuesta se revisa antes de crear nada** (pedido de Sergio, 16-dic-2026: «poder ver los días, las actividades y poder
+editarlas, comentarlas y pedir ajustes, como en Guías»). En la misma pantalla, cada misión se corrige a mano: el título y la
+instrucción son cajas de texto, el día es un selector (la misión pasa al final del día elegido), la pregunta de cada paso se
+edita en su renglón y un paso se quita con su X (nunca el último), la misión se sube o baja dentro de su día con las flechas
+y la palomita decide si se crea. Nada de eso llama al servidor: es estado de la pantalla (`src/lib/prework/panel.ts`:
+`renumerarOrden`, `moverMisionEnDia`, `cambiarDiaDeMision`, `quitarPasoDeMision`). Abajo, **«Pedir un ajuste a la IA»**: una
+frase («que el día 2 sea sobre la compra», «menos pasos en la del refri», «quita la escala y pide una nota de voz») y
+«Ajustar» llama a `adjustPreworkPlan` (streaming, con avance y «Detener»), que manda a la IA los insumos del estudio (si los
+hay, primero y en caché), **el plan tal como está en pantalla** (solo las misiones con palomita, con lo ya corregido a mano,
+aplanadas con `aplanarMision` al mismo formato de los ejemplos) y el pedido, con la regla de aplicar solo ese cambio y
+conservar todo lo demás (`promptAjuste`; la referencia `skill/prework.md` tiene su sección «Cuando se pide un ajuste»). Lo que
+vuelve pasa por la misma `normalizarPlan` y reemplaza la propuesta (todas con palomita otra vez); si la IA no devuelve ni una
+misión válida, el error lo dice y la propuesta se queda como estaba. «Pedirle un cambio a la IA» en cada misión prellena la
+caja con «Sobre «título»: » para comentar una sola. El recuadro dorado «Lo que la IA asumió» se cierra con «Ya lo revisé».
+Y «Bajar la guía ▾» baja la propuesta tal como está (sin guardarla) en Word o PDF, igual que desde el Plan (ver «La guía del
+prework en Word o PDF»). Las misiones se crean en el idioma del estudio: si corre en inglés o portugués, la IA escribe en ese
+idioma lo que lee el participante y los ejemplos que recibe son las 12 plantillas ya traducidas (`promptPlan` con `idioma`,
+`instruccionDeIdioma`); los supuestos siguen en español.
+
 Cómo lo pide (`src/serverUtils/prework/ia.ts`, con el cliente de Claude de los Filtros, `formularios/claude.ts`): el mensaje
 es una lista de bloques armada por `contenidoDeInsumos` (`formularios/insumos.ts`): los PDF van completos como documento y
 las imágenes como imagen (la IA los lee tal cual, con tablas y fotos), y las notas, el texto del Word, del PowerPoint y del
@@ -246,6 +267,66 @@ niega en claro. Modelo: `claude-opus-5-5` (`PREWORK_MODELO_IA` lo cambia); cuota
 (`cuotaIA`). Calibrado solo con las 12 plantillas: **faltan 1 o 2 preworks reales que hayan salido bien** para afinar la
 referencia.
 
+## La guía del prework en Word o PDF
+
+Pedido de Sergio (16-dic-2026): «poder bajar esa guía de prework, de actividades, en un Word o PDF, igual que la guía de
+tópicos». En el Plan, el botón **«Bajar la guía ▾»** (junto a «Armar») ofrece **Word (.docx)**, sobre la plantilla de
+Sapience de las guías de tópicos, para corregirla o mandarla al cliente, y **PDF**, tal cual, para compartirlo por WhatsApp
+o imprimirlo. El mismo botón está al pie de la propuesta de «Armar con IA» y ahí baja la propuesta tal como está en
+pantalla (solo las misiones con palomita), sin guardar nada.
+
+Qué trae (`guiaDePlan` en `src/lib/prework/guia.ts`): una portada con el estudio, el proyecto y el cliente, el idioma en
+palabras, «N misiones en M días · unos X min por persona en total» y la fecha; la tabla **El plan** (día, misiones y
+minutos por persona); y después un encabezado por día con cada misión: el título, «Diario» si se entrega varias veces, los
+minutos, la instrucción tal cual la lee el participante, el estímulo (el texto completo, el pie de una imagen o la liga) y
+los pasos como lista, cada uno con lo que pide en palabras en español para el equipo («Hasta 3 fotos · con una línea de
+texto obligatoria», «Nota de voz, hasta 90 s», «Una opción: … · con "Otro"», «Del 1 al 5», «Ordena 4 opciones») y la ayuda
+como sub-viñeta. Las misiones de fecha fija van al final, bajo «Con fecha», con su fecha en palabras; las archivadas no van.
+Los textos del participante salen en el idioma del estudio y lo que describe cada paso, en español.
+
+Cómo se arma: `exportPreworkGuia` (`{ estudioId, formato: 'word' | 'pdf', misiones? }` → `{ nombre, base64 }`; sin
+`misiones` carga las del estudio, borradores y publicadas, y se niega si no hay ninguna). El Word lo construye
+`wordDeGuia` (`src/serverUtils/prework/guia.ts`) con los helpers de `src/serverUtils/guias/skill/scripts/word.mjs` (ahora
+exportados, más `construirWordDesdeCuerpo` para armar un documento sobre la plantilla a partir de un cuerpo ya hecho;
+`construirWord` de las guías sigue igual) y la plantilla `plantilla-guia.docx`; el PDF, `pdfDeGuia` con el mismo impresor
+de las fichas (`depsFichas.pdf`, Chrome) sobre `htmlDeGuia` con el look de las fichas (A4, cabecera teal, filo oro). El
+archivo se llama «<estudio> - Guía del prework - <fecha>.docx|pdf» y se baja en el navegador como el Word de la guía de
+tópicos (`base64ABlob` + `descargarArchivo`).
+
+## El idioma del estudio: español, inglés o portugués
+
+Pedido de Sergio (16-dic-2026): «poder ejecutar el prework en inglés o portugués, porque a veces tenemos participantes de
+otros países». Cada estudio tiene un idioma (`prework_estudios.idioma`: `es`, `en` o `pt`, español por defecto; el tipo y los
+nombres en `src/lib/prework/idioma.ts`): se elige al crear el estudio (selector junto al nombre) y se cambia en el
+encabezado del estudio (`updatePreworkEstudio`), con el aviso de que las misiones que ya existen no se traducen solas. El
+panel del equipo sigue en español siempre. El idioma manda en todo lo que lee el participante:
+
+- **El portal** (`sharpli.mx/prework`): cada texto de las tres pantallas y de los siete pasos sale de
+  `src/lib/prework/textos.ts` (`ES`, `EN` y `PT`, 208 llaves cada uno; el tipado obliga a que coincidan), con el `lang` del
+  documento y el título de la pestaña en el idioma. Cómo se decide: la invitación lleva `?idioma=en|pt` cuando el estudio no
+  es en español; la entrada toma la liga, si no lo guardado en el celular (`prework_idioma`), si no el idioma del navegador
+  (en*/pt*, lo demás español), y lo guarda; «Hoy» toma el idioma del estudio que trae `preworkGetMisiones` (el que tiene día
+  de hoy, si no el primero) y lo guarda; la misión, el de su estudio. Las pantallas mandan `idioma` al pedir el código,
+  entrar, entregar, contestar y marcar leídos, y los endpoints públicos contestan en ese idioma (los errores de entrega,
+  «ya entregaste», «no disponible», la sesión vencida, «Te quedan N intentos»). Lo que escribió el equipo (títulos,
+  instrucciones, opciones, follow-ups) va tal cual, en el idioma en que lo escribió.
+- **Los correos** (invitación, código y recordatorio, `src/serverUtils/prework/correo.ts`) salen en el idioma del estudio,
+  con `<html lang>`; el del código siempre en el del estudio activo con la invitación más reciente (`participanteInvitado`
+  en `codigo.ts`), aunque la persona esté en dos estudios; `send-prework-reminders.ts` igual.
+- **Las plantillas y el plan de 3 días** salen traducidos (`plantillas(idioma)` y `plantilla(clave, idioma)`, diccionarios
+  `EN` y `PT` en `plantillas.ts` con todo lo que lee el participante; el nombre y la descripción de cada plantilla, que ve el
+  equipo en el menú, siguen en español) y **«Armar con IA»** escribe las misiones en el idioma del estudio, con los
+  supuestos en español (`instruccionDeIdioma` en `ia.ts`, y la referencia tiene su sección «Cuando el participante no lee
+  en español»).
+- **La transcripción** le dice al transcriptor el idioma del estudio (`depsTranscribir.transcribir(archivo, nombre,
+  idioma)`: sin eso una nota en inglés o portugués se «oía» como español), y `transcripcionDudosa` reconoce las frases
+  inventadas en portugués y las letras ã, õ, ç.
+- **El análisis** sigue en español, con las citas en el idioma en que la persona lo dijo (`skill/analisis.md`).
+- **La guía** en Word o PDF lleva los textos del participante en su idioma y lo que describe cada paso en español.
+
+Lo que sigue en español aunque el estudio no lo sea: los errores de subida de archivos de `server/upload.ts` (en inglés y
+portugués el celular muestra un mensaje genérico), el nombre del archivo de la nota de voz y el campo del código.
+
 ## Base de datos
 
 Las tablas las crea `server/scripts/add-prework-tables.ts`; esta versión agrega con `server/scripts/add-prework-v2.ts`
@@ -257,6 +338,10 @@ Las tablas las crea `server/scripts/add-prework-tables.ts`; esta versión agrega
   `configuracion.pasos` y el estímulo en `configuracion.estimulo`) y llega `permite_varias`.
 - `prework_respuestas.contenido` = `{ pasos: { [pasoId]: respuesta } }` y `archivos` = los archivos aplanados
   (`{ pasoId, tipo, ruta, nombre?, segundos?, transcripcion? }`).
+
+La v6 (`server/scripts/add-prework-v6.ts`, 16-dic-2026) agrega `prework_estudios.idioma` (`text`, `'es'` por defecto, `CHECK`
+es/en/pt): el idioma en que corre el estudio. Idempotente, no se ejecuta solo y va antes del código que lo usa (sin la columna,
+listar o crear estudios truena).
 
 ```
 cd server && npx tsx --env-file=../.env scripts/add-prework-v2.ts
@@ -320,8 +405,17 @@ ida y vuelta (el equipo manda uno sobre una misión y otro general y la persona 
 nada; abrir la misión marca solo los suyos de esa misión y un general se marca por id; la respuesta queda con su hora y marca
 leído, se puede cambiar, y nadie contesta lo de otro ni manda vacío ni más de 2,000 letras; lo que mandó vuelve con ligas
 firmadas y solo lo suyo; y en el panel el estado de cada follow-up, la línea de la fila y las misiones «le faltan» / «ya
-entregó»). `test-prework-portal.ts` cuida además los avisos del celular: los mensajes por misión y los nuevos, el orden de las
-actividades con mensajes, los generales sin leer, las pastillas y que una entregada o próxima se abre si tiene mensaje.
+entregó»), y lo de este corte (la propuesta de «Armar con IA» que se corrige a mano con las funciones puras del panel, el pedido
+de ajuste con el plan aplanado y `adjustPreworkPlan` de punta a punta con una IA simulada, el idioma del estudio al crearlo,
+cambiarlo y leerlo, las plantillas completas en inglés y portugués, el idioma en el pedido a la IA y en el transcriptor).
+`test-prework-portal.ts` cuida además los avisos del celular (los mensajes por misión y los nuevos, el orden de las actividades
+con mensajes, los generales sin leer, las pastillas y que una entregada o próxima se abre si tiene mensaje) y los textos del
+portal en los tres idiomas (mismas llaves, los textos con número, `validarEntrega`, cómo se decide el idioma, las fechas).
+`test-prework-idioma.ts` (PGlite) sigue el idioma de punta a punta: invitación y código en inglés con `?idioma=en`, los
+mensajes de pantalla en el idioma del estudio o el que mande el celular, los errores de entrega y los follow-ups por idioma,
+una persona en dos estudios, el recordatorio y el transcriptor en portugués. `test-prework-guia.ts` cuida la guía: el modelo
+con los 7 tipos, diario, estímulos, fecha fija, archivadas y minutos, el HTML, un Word real abierto con JSZip, el PDF con el
+impresor simulado y el endpoint con y sin `misiones`.
 
 ## Variables de entorno
 
@@ -343,6 +437,8 @@ con IA»; por defecto `claude-opus-5-5`). Compartidas con otros módulos: `ZITE_
 - Los exportes se probaron con datos inventados y en el navegador con un servidor de mentira: falta bajar un zip, un PowerPoint
   y unas fichas de un prework real (fotos de celular de verdad, con EXIF) y abrirlos en PowerPoint y en Vista Previa.
 - Los exportes viejos no se borran solos del bucket (`prework/exportes/`); si algún día pesan, una limpieza por fecha.
+- La guía en Word solo se vio con Quick Look (sin Word en la máquina): falta abrir una en Word de verdad y en el celular.
+- «Pedir un ajuste» y las misiones en inglés o portugués tampoco se han corrido con la IA real.
 - Armar el plan desde la guía de tópicos (hoy desde los insumos: brief, propuesta, kick-off) y el Word del plan para correrlo
   por WhatsApp.
 - Aviso por correo o al celular cuando llega un follow-up (hoy solo se ve dentro del portal), aviso en el Hub cuando llegan

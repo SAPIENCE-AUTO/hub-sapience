@@ -1,13 +1,15 @@
+import { textos } from '@/lib/prework/textos';
 import { CAMPO } from '../portal/comun';
 import { Bloque, type PropsCaptura } from './comun';
 
 /** Paso de escala: botones del 1 al máximo, con las etiquetas de los extremos y, si se pide, un «¿Por qué?» opcional. */
-export function Escala({ paso, valor, onChange, error }: PropsCaptura<'escala'>) {
+export function Escala({ paso, valor, onChange, error, idioma }: PropsCaptura<'escala'>) {
+  const t = textos(idioma);
   const v = valor && 'valor' in valor ? valor : undefined;
   const numeros = Array.from({ length: paso.config.max }, (_, i) => i + 1);
   const elegir = (n: number) => onChange({ valor: n, ...(v?.porQue ? { porQue: v.porQue } : {}) });
   return (
-    <Bloque paso={paso} error={error}>
+    <Bloque paso={paso} error={error} idioma={idioma}>
       <div className={`grid gap-1.5 ${paso.config.max > 7 ? 'grid-cols-5' : 'grid-cols-7'}`} role="radiogroup">
         {numeros.map((n) => (
           <button
@@ -32,7 +34,7 @@ export function Escala({ paso, valor, onChange, error }: PropsCaptura<'escala'>)
         <textarea
           value={v.porQue ?? ''}
           onChange={(e) => onChange({ valor: v.valor, ...(e.target.value ? { porQue: e.target.value } : {}) })}
-          placeholder="¿Por qué? (si quieres)"
+          placeholder={t.porQueSiQuieres}
           rows={2}
           className={`${CAMPO} mt-3`}
         />

@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { createEndpoint, ZiteError, pool } from '../../server/compat';
 import { verifySessionToken } from '../../server/preworkAuth';
 import { publishEvent } from '../lib/ably';
+import { IdiomaZ, idiomaOEspanol } from '../lib/prework/idioma';
+import { textos } from '../lib/prework/textos';
 
 /**
  * El participante abrió una misión con mensajes del equipo (o le dio «Entendido» a un mensaje general en «Hoy»): esos
@@ -15,12 +17,15 @@ export default createEndpoint({
     token: z.string(),
     misionId: z.string().uuid().optional(),
     ids: z.array(z.string().uuid()).max(50).optional(),
+    /** En qué idioma contestar si algo falla (español si no viene). */
+    idioma: IdiomaZ.optional(),
   }),
   outputSchema: z.object({ marcados: z.number() }),
   execute: async ({ input }) => {
+    const t = textos(idiomaOEspanol(input.idioma));
     const session = verifySessionToken(input.token);
-    if (!session) throw new ZiteError({ code: 'UNAUTHORIZED', message: 'Sesión inválida o expirada.' });
-    if (!input.misionId && !input.ids?.length) throw new ZiteError({ code: 'BAD_REQUEST', message: 'Falta decir qué mensajes se leyeron.' });
+    if (!session) throw new ZiteError({ code: 'UNAUTHORIZED', message: t.sesionInvalida });
+    if (!input.misionId && !input.ids?.length) throw new ZiteError({ code: 'BAD_REQUEST', message: t.faltaDecirQueMensajes });
 
     const { rows } = await pool.query<{ id: string; prework_estudio_id: string; mision_id: string | null }>(
       `update prework_seguimientos

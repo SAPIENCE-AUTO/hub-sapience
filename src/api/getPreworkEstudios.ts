@@ -1,10 +1,13 @@
 import { z } from 'zod';
 import { createEndpoint, pool } from '../../server/compat';
+import { IdiomaZ, idiomaOEspanol } from '../lib/prework/idioma';
 
 const estudioSchema = z.object({
   id: z.string(),
   nombre: z.string(),
   activo: z.boolean(),
+  /** En qué idioma corre (lo que ve el participante): español, inglés o portugués. */
+  idioma: IdiomaZ,
   totalParticipantes: z.number(),
   totalMisiones: z.number(),
   createdAt: z.string(),
@@ -18,10 +21,10 @@ export default createEndpoint({
   outputSchema: z.object({ estudios: z.array(estudioSchema) }),
   execute: async ({ input }) => {
     const { rows } = await pool.query<{
-      id: string; nombre: string; activo: boolean; created_at: string;
+      id: string; nombre: string; activo: boolean; idioma: string | null; created_at: string;
       total_participantes: string; total_misiones: string;
     }>(
-      `select e.id, e.nombre, e.activo, e.created_at,
+      `select e.id, e.nombre, e.activo, e.idioma, e.created_at,
               count(distinct a.id) as total_participantes,
               count(distinct m.id) as total_misiones
        from prework_estudios e
@@ -38,6 +41,7 @@ export default createEndpoint({
         id: e.id,
         nombre: e.nombre,
         activo: e.activo,
+        idioma: idiomaOEspanol(e.idioma),
         totalParticipantes: Number(e.total_participantes ?? 0),
         totalMisiones: Number(e.total_misiones ?? 0),
         createdAt: e.created_at,

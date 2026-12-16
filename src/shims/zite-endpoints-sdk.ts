@@ -477,6 +477,8 @@ export const leerArchivoGuia = (input?: any): Promise<any> => call('leerArchivoG
 export const getGuiaWord = (input?: any): Promise<any> => call('getGuiaWord', input);
 export const generateGuiaRoadmap = (input?: any): Promise<any> & AsyncIterable<any> & { cancelar: () => void } => callStreaming('generateGuiaRoadmap', input);
 export const generatePreworkPlan = (input?: any): Promise<any> & AsyncIterable<any> & { cancelar: () => void } => callStreaming('generatePreworkPlan', input);
+export const adjustPreworkPlan = (input?: any): Promise<any> & AsyncIterable<any> & { cancelar: () => void } => callStreaming('adjustPreworkPlan', input);
+export const exportPreworkGuia = (input?: any): Promise<any> => call('exportPreworkGuia', input);
 export const getPreworkInsumos = (input?: any): Promise<any> => call('getPreworkInsumos', input);
 export const savePreworkInsumos = (input?: any): Promise<any> => call('savePreworkInsumos', input);
 export const adjustGuiaRoadmap = (input?: any): Promise<any> & AsyncIterable<any> & { cancelar: () => void } => callStreaming('adjustGuiaRoadmap', input);

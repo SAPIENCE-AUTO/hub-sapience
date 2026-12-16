@@ -6,10 +6,14 @@
 //  · No se puede pedir otro antes de 60 segundos (para no inundar un buzón ajeno).
 //  · Al entrar por primera vez arranca su «Día 1» (prework_asignaciones.fecha_inicio), igual que antes con la contraseña.
 // La sesión que se entrega es el mismo token firmado de siempre (server/preworkAuth.ts), que vale 30 días en ese celular.
+//  · El correo del código sale en el idioma del estudio al que está invitada la persona (participanteInvitado lo trae); lo que
+//    se le dice en pantalla (MENSAJES) va en el idioma que mande la pantalla o, si no manda, en el del estudio.
 import { createHmac, randomInt, timingSafeEqual } from 'crypto';
 import { pool } from '../../../server/compat';
 import { createSessionToken, secretoDePrework } from '../../../server/preworkAuth';
 import { fechaHoyMexico } from '../../../server/preworkDate';
+import { idiomaOEspanol, type Idioma } from '../../lib/prework/idioma';
+import { EN, ES, PT } from '../../lib/prework/textos';
 import { correoDeCodigo, depsCorreo, remitentePrework } from './correo';
 
 export const CODIGO_MINUTOS = 15;
@@ -29,12 +33,22 @@ const hashDe = (participanteId: string, codigo: string) => createHmac('sha256', 
 interface Fila {
   id: string; nombre: string; email: string;
   codigo_hash: string | null; codigo_expira: Date | string | null; codigo_intentos: number; codigo_pedido_at: Date | string | null;
+  /** El idioma del estudio activo al que está invitada (el de la invitación más reciente si está en varios). */
+  idioma: string | null;
 }
 
-/** La persona, si existe y está invitada (incluida) a algún estudio activo; quien fue excluida o cuyo estudio se apagó no entra. */
-async function participanteInvitado(email: string): Promise<Fila | null> {
+/**
+ * La persona, si existe y está invitada (incluida) a algún estudio activo, con el idioma de ese estudio; quien fue excluida o
+ * cuyo estudio se apagó no entra. Si está en varios estudios activos manda el de la invitación más reciente.
+ */
+export async function participanteInvitado(email: string): Promise<(Fila & { idioma: Idioma }) | null> {
   const { rows } = await pool.query<Fila>(
-    `select p.id, p.nombre, p.email, p.codigo_hash, p.codigo_expira, p.codigo_intentos, p.codigo_pedido_at
+    `select p.id, p.nombre, p.email, p.codigo_hash, p.codigo_expira, p.codigo_intentos, p.codigo_pedido_at,
+            (select e.idioma
+               from prework_asignaciones a join prework_estudios e on e.id = a.prework_estudio_id
+              where a.prework_participante_id = p.id and a.incluido = true and e.activo = true
+              order by a.invitado_at desc nulls last, a.created_at desc
+              limit 1) as idioma
      from prework_participantes p
      where lower(p.email) = $1
        and exists (
@@ -44,15 +58,16 @@ async function participanteInvitado(email: string): Promise<Fila | null> {
      limit 1`,
     [email],
   );
-  return rows[0] ?? null;
+  return rows[0] ? { ...rows[0], idioma: idiomaOEspanol(rows[0].idioma) } : null;
 }
 
 export type ResultadoPedir =
-  | { enviado: true }
-  | { enviado: false; motivo: 'no_invitado' | 'falla_envio' }
-  | { enviado: false; motivo: 'espera'; esperaSegundos: number };
+  | { enviado: true; idioma: Idioma }
+  | { enviado: false; motivo: 'no_invitado' }
+  | { enviado: false; motivo: 'falla_envio'; idioma: Idioma }
+  | { enviado: false; motivo: 'espera'; esperaSegundos: number; idioma: Idioma };
 
-/** Manda el código al correo. Nunca revela el código ni lo deja en registros. */
+/** Manda el código al correo, en el idioma del estudio (`idioma` en lo que devuelve). Nunca revela el código ni lo deja en registros. */
 export async function pedirCodigo(emailRaw: string): Promise<ResultadoPedir> {
   const email = normalizarCorreo(emailRaw);
   const p = await participanteInvitado(email);
@@ -61,7 +76,7 @@ export async function pedirCodigo(emailRaw: string): Promise<ResultadoPedir> {
   const ahora = depsCodigo.ahora();
   if (p.codigo_pedido_at) {
     const hace = (ahora.getTime() - new Date(p.codigo_pedido_at).getTime()) / 1000;
-    if (hace < CODIGO_ESPERA_SEGUNDOS) return { enviado: false, motivo: 'espera', esperaSegundos: Math.ceil(CODIGO_ESPERA_SEGUNDOS - hace) };
+    if (hace < CODIGO_ESPERA_SEGUNDOS) return { enviado: false, motivo: 'espera', esperaSegundos: Math.ceil(CODIGO_ESPERA_SEGUNDOS - hace), idioma: p.idioma };
   }
 
   const codigo = depsCodigo.generarCodigo();
@@ -70,15 +85,15 @@ export async function pedirCodigo(emailRaw: string): Promise<ResultadoPedir> {
     `update prework_participantes set codigo_hash = $2, codigo_expira = $3, codigo_intentos = 0, codigo_pedido_at = $4 where id = $1`,
     [p.id, hashDe(p.id, codigo), expira.toISOString(), ahora.toISOString()],
   );
-  const { asunto, html } = correoDeCodigo({ nombre: p.nombre, codigo, minutos: CODIGO_MINUTOS });
+  const { asunto, html } = correoDeCodigo({ nombre: p.nombre, codigo, minutos: CODIGO_MINUTOS, idioma: p.idioma });
   try {
     await depsCorreo.enviar({ desde: remitentePrework(), para: p.email, asunto, html });
   } catch (e) {
     // El código queda guardado por si el correo sí salió y Outlook solo contestó mal; quien no lo recibe pide otro en un minuto.
     console.error('[prework] no se pudo mandar el código', { error: (e as Error).message });
-    return { enviado: false, motivo: 'falla_envio' };
+    return { enviado: false, motivo: 'falla_envio', idioma: p.idioma };
   }
-  return { enviado: true };
+  return { enviado: true, idioma: p.idioma };
 }
 
 export type ResultadoEntrar =
@@ -128,12 +143,7 @@ export async function entrarConCodigo(emailRaw: string, codigoRaw: string): Prom
   return { ok: true, token: createSessionToken(p.id), participante: { id: p.id, nombre: p.nombre, email: p.email } };
 }
 
-/** Lo que se le dice en pantalla a la persona por cada motivo (en español llano, sin detalles técnicos). */
-export const MENSAJES = {
-  no_invitado: 'Este correo no está en ningún estudio. Escríbele a la persona que te invitó.',
-  espera: 'Ya te mandamos un código hace un momento. Revisa tu correo (también el spam) o espera un minuto para pedir otro.',
-  falla_envio: 'No pudimos mandar el correo. Inténtalo de nuevo en unos minutos.',
-  invalido: 'El código no coincide. Revisa los 6 dígitos del correo.',
-  vencido: 'Ese código ya venció. Pide uno nuevo.',
-  bloqueado: 'Hubo demasiados intentos. Pide un código nuevo.',
-} as const;
+export type MotivoCodigo = keyof typeof ES.motivo;
+
+/** Lo que se le dice en pantalla a la persona por cada motivo, por idioma (en lenguaje llano, sin detalles técnicos). */
+export const MENSAJES: Record<Idioma, Record<MotivoCodigo, string>> = { es: ES.motivo, en: EN.motivo, pt: PT.motivo };

@@ -8,6 +8,11 @@
 // propia skill (skill/prework.md). Lo que contesta la IA se normaliza con `normalizarPlan`: cada paso se vuelve un paso válido
 // del catálogo (ids p1, p2…, topes, opciones sin repetir) o se descarta, y una misión sin pasos válidos se descarta; así lo que
 // llega al panel siempre pasa por EntradaMisionZ y createPreworkMision no rechaza nada.
+//
+// «Pedir un ajuste» (16-dic-2026, como en Guías): el panel manda el plan tal como lo tiene (con lo que ya corrigió a mano) y
+// lo que pide en una frase; la IA devuelve el plan completo con ese cambio y lo demás intacto (ajustarPlanConIA). Y el idioma
+// del estudio (src/lib/prework/idioma.ts) manda sobre lo que lee el participante: la IA escribe títulos, instrucciones,
+// preguntas, opciones y etiquetas en ese idioma; los supuestos siguen en español porque son para el equipo.
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -16,7 +21,8 @@ import type { Insumos } from '../../lib/formularios/generador';
 import { llamarJSON, type Contenido } from '../formularios/claude';
 import { contenidoDeInsumos } from '../formularios/insumos';
 import { PasoZ, TIPOS_DE_PASO, type Paso, type TipoPaso } from '../../lib/prework/tipos';
-import { PLANTILLAS } from '../../lib/prework/plantillas';
+import { plantillas } from '../../lib/prework/plantillas';
+import { IDIOMA_PARA_IA, NOMBRE_IDIOMA, type Idioma } from '../../lib/prework/idioma';
 import { EntradaMisionZ, revisarEntrada, type EntradaMision } from './misiones';
 
 export const MODELO_PLAN = process.env.PREWORK_MODELO_IA || 'claude-opus-5-5';
@@ -208,9 +214,9 @@ function aplanarPaso(s: Paso): Record<string, unknown> {
   }
 }
 
-/** Las 12 misiones de siempre, como ejemplos de tono y forma (sin día: el brief decide). */
-export const ejemplosDePlantillas = () =>
-  PLANTILLAS.map((p) => ({
+/** Las 12 misiones de siempre, como ejemplos de tono y forma (sin día: el brief decide), en el idioma del estudio. */
+export const ejemplosDePlantillas = (idioma: Idioma = 'es') =>
+  plantillas(idioma).map((p) => ({
     titulo: p.mision.titulo,
     instruccion: p.mision.instruccion,
     ...(p.mision.permiteVarias ? { diario: true } : {}),
@@ -240,20 +246,70 @@ export interface PedidoDePlan {
   nota?: string;
   /** Nombre del proyecto y del estudio, para que la IA sepa de qué estudio es (no para nombrarlo frente al participante). */
   proyecto: string;
+  /** En qué idioma lee el participante (el del estudio); si no viene, español. */
+  idioma?: Idioma;
   signal?: AbortSignal;
 }
 
+/** La instrucción del idioma: solo cuando el participante no lee en español (así el pedido en español queda igual que siempre). */
+export function instruccionDeIdioma(idioma: Idioma | undefined): string {
+  if (!idioma || idioma === 'es') return '';
+  return `\nIdioma del participante: ${NOMBRE_IDIOMA[idioma].toLowerCase()}. Todo lo que lee el participante (títulos de las misiones, instrucciones, preguntas y ayudas de los pasos, pistas de texto, opciones, etiquetas de las escalas y estímulos de texto) va en ${IDIOMA_PARA_IA[idioma]}, con la misma voz: de tú, sobrio y cálido, sin tono de IA. Los «supuestos» siguen en español, porque son para el equipo. No mezcles idiomas dentro de una misión.`;
+}
+
 /** El pedido, que va como último bloque del mensaje, después de los insumos (contenidoDeInsumos). */
-export function promptPlan(e: Pick<PedidoDePlan, 'dias' | 'nota' | 'proyecto'>): string {
+export function promptPlan(e: Pick<PedidoDePlan, 'dias' | 'nota' | 'proyecto' | 'idioma'>): string {
   const dias = Math.min(MAX_DIAS, Math.max(1, e.dias));
   return `Arma el plan de prework de ${dias} día${dias === 1 ? '' : 's'} a partir de los insumos de arriba (el brief o las notas del equipo, la propuesta, la transcripción del kick-off; si van archivos adjuntos, léelos completos), con las reglas de la referencia: dos misiones por día (una ligera y una con más pasos), de 2 a 5 minutos cada una, pasos solo del catálogo, la foto primero y el porqué en nota de voz, de tú y con palabras de consumidor, primero lo espontáneo, sin nombrar la marca del cliente salvo que los insumos lo pidan. El día 1 abre con conocer a la persona; el último día cierra con lo que se llevará a la sesión. Las misiones se crean como borrador y el equipo las revisa, así que escríbelas completas, listas para publicar. Anota en «supuestos» lo que decidiste sin que los insumos lo resolvieran y lo que dejaste fuera por falta de días.
 
 Proyecto: ${linea(e.proyecto, 200) || 'sin nombre'}
-Días del prework: ${dias}${e.nota?.trim() ? `\nNota del equipo (manda sobre los insumos en lo que diga): ${parrafo(e.nota, 2000)}` : ''}
+Días del prework: ${dias}${e.nota?.trim() ? `\nNota del equipo (manda sobre los insumos en lo que diga): ${parrafo(e.nota, 2000)}` : ''}${instruccionDeIdioma(e.idioma)}
 
 Ejemplos de misiones de la agencia, por el tono y la forma (no las copies si los insumos piden otra cosa; adáptalas a la categoría del estudio):
-${JSON.stringify(ejemplosDePlantillas())}
+${JSON.stringify(ejemplosDePlantillas(e.idioma ?? 'es'))}
 
+${FORMATO}`;
+}
+
+// ── «Pedir un ajuste»: el plan que ya hay, con un cambio ──────────────────────────────────────────────────────────
+
+/** Una misión del panel en el formato plano que entiende la IA (el mismo de los ejemplos y de su respuesta). */
+export function aplanarMision(m: EntradaMision): Record<string, unknown> {
+  return {
+    dia: m.modoProgramacion === 'relativo_inicio' ? m.diaRelativo ?? 1 : 1,
+    titulo: m.titulo,
+    instruccion: m.instruccion,
+    ...(m.permiteVarias ? { diario: true } : {}),
+    ...(m.estimulo?.tipo === 'texto' ? { estimuloTexto: m.estimulo.texto } : {}),
+    pasos: m.pasos.map(aplanarPaso),
+  };
+}
+
+export interface PedidoDeAjuste {
+  /** Los insumos del estudio, si los hay (van primero, en caché, para que el ajuste no pierda el contexto del brief). */
+  insumos: Insumos | null;
+  /** El plan tal como lo tiene el panel ahorita, con lo que el equipo ya corrigió a mano. */
+  plan: { misiones: EntradaMision[]; supuestos: string[] };
+  /** Lo que se pide, en una frase («que el día 2 sea sobre la compra», «menos pasos en la del refri», «quita la escala»). */
+  pedido: string;
+  dias: number;
+  proyecto: string;
+  idioma?: Idioma;
+  signal?: AbortSignal;
+}
+
+/** El pedido del ajuste: el plan en JSON, el cambio, y la regla de conservar todo lo demás. */
+export function promptAjuste(e: Pick<PedidoDeAjuste, 'plan' | 'pedido' | 'dias' | 'proyecto' | 'idioma'>): string {
+  const dias = Math.min(MAX_DIAS, Math.max(1, e.dias));
+  return `Este es el plan de prework actual de ${dias} día${dias === 1 ? '' : 's'}, en JSON (el equipo ya lo revisó y corrigió a mano):
+${JSON.stringify({ supuestos: e.plan.supuestos, misiones: e.plan.misiones.map(aplanarMision) })}
+
+Proyecto: ${linea(e.proyecto, 200) || 'sin nombre'}${instruccionDeIdioma(e.idioma)}
+
+Se pide este ajuste:
+"${parrafo(e.pedido, 2000)}"
+
+Aplica el ajuste y conserva todo lo demás tal cual: los mismos títulos, instrucciones, pasos y opciones, en el mismo orden y en los mismos días, salvo lo que el ajuste pida cambiar. No agregues misiones ni pasos que no se pidieron. Si el ajuste pide algo que no cabe en ${dias} día${dias === 1 ? '' : 's'}, contradice la referencia o no se entiende, haz lo que sí se pueda y dilo en «supuestos». Responde con el plan completo.
 ${FORMATO}`;
 }
 
@@ -276,5 +332,16 @@ export async function armarPlanConIA(e: PedidoDePlan): Promise<PlanNormalizado> 
   const plan = await depsIA.llamar({ usuario, signal: e.signal });
   const r = normalizarPlan(plan, e.dias);
   if (r.misiones.length === 0) throw new ZiteError({ code: 'INTERNAL_ERROR', message: 'La IA no devolvió misiones válidas. Vuelve a intentar.' });
+  return r;
+}
+
+/** Pide a la IA el plan con un ajuste (los insumos primero si los hay, luego el plan y el cambio) y lo deja listo para el panel. */
+export async function ajustarPlanConIA(e: PedidoDeAjuste): Promise<PlanNormalizado> {
+  if (!e.pedido.trim()) throw new ZiteError({ code: 'BAD_REQUEST', message: 'Escribe qué quieres cambiar del plan.' });
+  if (e.plan.misiones.length === 0) throw new ZiteError({ code: 'BAD_REQUEST', message: 'No hay misiones que ajustar.' });
+  const usuario: Contenido = [...(e.insumos ? await contenidoDeInsumos(e.insumos) : []), { type: 'text', text: promptAjuste(e) }];
+  const plan = await depsIA.llamar({ usuario, signal: e.signal });
+  const r = normalizarPlan(plan, e.dias);
+  if (r.misiones.length === 0) throw new ZiteError({ code: 'INTERNAL_ERROR', message: 'La IA no devolvió misiones válidas con ese ajuste. El plan se queda como estaba; vuelve a intentar.' });
   return r;
 }

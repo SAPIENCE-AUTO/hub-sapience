@@ -17,7 +17,8 @@ const FOTOS_POR_ENTREGA = 6;
 
 const FUENTES = path.join(import.meta.dirname, '../formularios/marca/fuentes');
 let fuentes: string | undefined;
-const fuentesCss = () => (fuentes ??= ([['Regular', 400], ['Bold', 700]] as const)
+/** Montserrat (regular y bold) incrustada como @font-face, para los PDF que imprime Chrome (fichas, guía del prework). */
+export const fuentesCss = () => (fuentes ??= ([['Regular', 400], ['Bold', 700]] as const)
   .map(([v, peso]) => `@font-face { font-family: Montserrat; font-weight: ${peso}; font-style: normal; src: url(data:font/ttf;base64,${fs.readFileSync(path.join(FUENTES, `Montserrat-${v}.ttf`)).toString('base64')}) format('truetype'); }`)
   .join('\n'));
 

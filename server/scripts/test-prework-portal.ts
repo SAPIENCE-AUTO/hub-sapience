@@ -7,10 +7,12 @@ import {
   agruparPortal, AVISO_FOTO_OSCURA, AVISO_SIN_VOZ, avisoDeMensajes, BARRAS_DEL_MEDIDOR, barrasDeNivel, describirRespuesta, elegirMimeAudio, esNoAutorizado, estadoTarjeta,
   fechaCorta, formatearSegundos, fotosOscuras, fotosPorRevisar, hayVoz, mensajeDeError, mensajesDeMision, mensajesPorMision, modoDePasos, nivelDeMuestras, primerNombre,
   seAbre, sePuedeAbrir, sinLeer, subtituloTarjeta, textoDeAvisoActividad, textoDeMensajes, textoDePalabras, textoDia, textoSeAbre, UMBRAL_VOZ,
+  esYaEntregada, fechaHora, idiomaDeEntrada, idiomaDeEstudios, idiomaDeNavegador, idiomaDeUrl, resumenDePasosEn,
   type MisionPortal, type SeguimientoPortal,
 } from '../../src/lib/prework/portal';
-import { pasoNuevo, type PasoDe } from '../../src/lib/prework/tipos';
+import { pasoNuevo, validarEntrega, type PasoDe } from '../../src/lib/prework/tipos';
 import { plantilla } from '../../src/lib/prework/plantillas';
+import { EN, ES, PT, textos } from '../../src/lib/prework/textos';
 
 let n = 0;
 let fallas = 0;
@@ -268,6 +270,186 @@ prueba('seAbre: una misión entregada o que todavía no se abre se puede tocar s
   assert.equal(seAbre(proxima, { total: 2 }), true);
   assert.equal(seAbre(proxima, { total: 0 }), false);
   assert.equal(seAbre(base({}), undefined), true, 'una de hoy se abre como siempre');
+});
+
+// ═══ El idioma del portal: español, inglés o portugués (src/lib/prework/textos.ts, docs/prework.md) ═══════════════════
+console.log('\n— idioma —');
+
+/** La «forma» de un diccionario: las llaves (anidadas) y si cada una es texto, función o lista; sirve para comparar los tres idiomas. */
+const forma = (o: unknown): unknown => {
+  if (typeof o === 'function') return 'función';
+  if (Array.isArray(o)) return `lista de ${o.length}`;
+  if (o && typeof o === 'object') return Object.fromEntries(Object.keys(o as object).sort().map((k) => [k, forma((o as Record<string, unknown>)[k])]));
+  return typeof o;
+};
+const textosPlanos = (t: typeof ES): string[] => Object.values(t).flatMap((v) => (typeof v === 'string' ? [v] : typeof v === 'object' && v && !Array.isArray(v) ? Object.values(v as Record<string, string>) : []));
+
+prueba('los tres idiomas tienen exactamente las mismas llaves, del mismo tipo, y ningún texto vacío', () => {
+  assert.deepEqual(forma(EN), forma(ES), 'inglés = español');
+  assert.deepEqual(forma(PT), forma(ES), 'portugués = español');
+  for (const [nombre, t] of [['es', ES], ['en', EN], ['pt', PT]] as const) {
+    assert.ok(Object.keys(t).length > 150, `${nombre}: ${Object.keys(t).length} llaves`);
+    assert.equal(t.diasCortos.length, 7, nombre);
+    assert.equal(t.mesesCortos.length, 12, nombre);
+    for (const v of textosPlanos(t)) assert.ok(v.trim().length > 0, `${nombre}: texto vacío`);
+    assert.ok(!textosPlanos(t).some((v) => /[\u{1F300}-\u{1FAFF}]/u.test(v)), `${nombre}: sin emojis`);
+  }
+  assert.equal(textos('es'), ES);
+  assert.equal(textos('en'), EN);
+  assert.equal(textos('pt'), PT);
+  // El inglés y el portugués son de verdad otro idioma: los textos de la entrada no son los de español.
+  for (const k of ['entradaIntro', 'mandarmeCodigo', 'tuCorreo', 'yaEntregada', 'faltaFoto', 'seAbreManana', 'entregada'] as const) {
+    assert.notEqual(EN[k], ES[k], `en.${k}`);
+    assert.notEqual(PT[k], ES[k], `pt.${k}`);
+  }
+});
+
+prueba('los textos con número o nombre en inglés y portugués: día, intentos, mensajes, fotos, palabras, registros, ordinales', () => {
+  assert.equal(EN.diaDe(2, 3), 'Day 2 of 3');
+  assert.equal(PT.diaDe(2, 3), 'Dia 2 de 3');
+  assert.equal(EN.teQuedanIntentos(1), 'You have 1 attempt left.');
+  assert.equal(EN.teQuedanIntentos(4), 'You have 4 attempts left.');
+  assert.equal(PT.teQuedanIntentos(1), 'Você ainda tem 1 tentativa.');
+  assert.equal(PT.teQuedanIntentos(4), 'Você ainda tem 4 tentativas.');
+  assert.equal(EN.mensajesNuevos(2), '2 new messages');
+  assert.equal(PT.mensajesNuevos(2), '2 mensagens novas');
+  assert.equal(EN.hastaNFotos(3), 'You can upload up to 3 photos');
+  assert.equal(PT.hastaNFotos(3), 'Dá para enviar até 3 fotos');
+  assert.equal(EN.cuentanosMas(15), 'Tell us a bit more (at least 15 words)');
+  assert.equal(PT.cuentanosMas(15), 'Conte um pouco mais (pelo menos 15 palavras)');
+  assert.equal(EN.eligeTusPrimeras(3), 'Pick your top 3, in order');
+  assert.equal(PT.eligeTusPrimeras(3), 'Escolha suas 3 primeiras, em ordem');
+  assert.equal(EN.llevasRegistros(1), '1 entry so far');
+  assert.equal(EN.llevasRegistros(3), '3 entries so far');
+  assert.equal(PT.llevasRegistros(1), 'Você já fez 1 registro');
+  assert.equal(PT.llevasRegistros(3), 'Você já fez 3 registros');
+  assert.equal(EN.pasoDe(1, 3), 'Step 1 of 3');
+  assert.equal(PT.pasoDe(1, 3), 'Etapa 1 de 3');
+  assert.equal(EN.hola('Ana'), 'Hi Ana');
+  assert.equal(EN.hola(''), 'Hi');
+  assert.equal(PT.hola('Ana'), 'Oi, Ana');
+  assert.equal(ES.hola('Ana'), 'Hola, Ana');
+  assert.deepEqual([1, 2, 3, 4, 11, 12, 13, 21, 22, 23].map(EN.ordinal), ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '23rd']);
+  assert.equal(PT.ordinal(2), '2.º');
+  assert.equal(EN.respuestaMuyLarga(2000), 'Your reply is too long: the limit is 2,000 characters.');
+  assert.equal(PT.respuestaMuyLarga(2000), 'Sua resposta é longa demais: o limite é 2.000 letras.');
+  assert.equal(EN.correoCodigoAsunto('123456'), 'Your sign-in code: 123456');
+  assert.equal(PT.correoCodigoAsunto('123456'), 'Seu código para entrar: 123456');
+  assert.equal(EN.correoInvitacionAsunto('Prework'), "You're invited to Prework");
+  assert.equal(PT.correoRecordatorioAsunto('Prework'), 'Atividade nova — Prework');
+  assert.equal(EN.correoCodigoVale(15), "It's valid for 15 minutes. If you didn't request it, you can ignore this email.");
+});
+
+prueba('validarEntrega habla el idioma que se le pide: inglés y portugués; sin idioma, español como hoy', () => {
+  const pasos = plantilla('refri')!.mision.pasos; // hasta 3 fotos + texto largo de 15 palabras
+  const en = validarEntrega({ pasos }, { pasos: { p1: { fotos: [] }, p2: { texto: 'short' } } }, 'en');
+  assert.equal(en.ok, false);
+  if (!en.ok) {
+    assert.equal(en.errores.p1, 'The photo is missing');
+    assert.equal(en.errores.p2, 'Tell us a bit more (at least 15 words)');
+  }
+  const pt = validarEntrega({ pasos }, { pasos: { p1: { fotos: [] } } }, 'pt');
+  assert.equal(pt.ok, false);
+  if (!pt.ok) {
+    assert.equal(pt.errores.p1, 'Falta a foto');
+    assert.equal(pt.errores.p2, 'Falta responder esta etapa');
+  }
+  const es = validarEntrega({ pasos }, { pasos: { p1: { fotos: [] } } });
+  assert.equal(es.ok, false);
+  if (!es.ok) assert.equal(es.errores.p1, 'Falta la foto');
+  const muchas = validarEntrega({ pasos }, { pasos: { p1: { fotos: [1, 2, 3, 4].map((i) => ({ ruta: `prework/x/${i}.jpg` })) } } }, 'en');
+  if (!muchas.ok) assert.equal(muchas.errores.p1, 'You can upload up to 3 photos');
+  const ordenar = pasoNuevo('ordenar', 'o1') as PasoDe<'ordenar'>;
+  ordenar.config = { ...ordenar.config, opciones: ['A', 'B', 'C', 'D'], cuantas: 2 };
+  const top = validarEntrega({ pasos: [ordenar] }, { pasos: { o1: { orden: ['A'] } } }, 'en');
+  if (!top.ok) assert.equal(top.errores.o1, 'Pick your top 2, in order');
+});
+
+prueba('cómo se decide el idioma al entrar: la liga manda, luego lo guardado, luego el navegador; lo raro cae a español', () => {
+  assert.equal(idiomaDeUrl('?idioma=en'), 'en');
+  assert.equal(idiomaDeUrl('?x=1&idioma=pt'), 'pt');
+  assert.equal(idiomaDeUrl('?idioma=fr'), null);
+  assert.equal(idiomaDeUrl(''), null);
+  assert.equal(idiomaDeNavegador('en-US'), 'en');
+  assert.equal(idiomaDeNavegador('pt-BR'), 'pt');
+  assert.equal(idiomaDeNavegador('es-MX'), 'es');
+  assert.equal(idiomaDeNavegador('fr'), 'es');
+  assert.equal(idiomaDeNavegador(undefined), 'es');
+  assert.equal(idiomaDeEntrada({ search: '?idioma=pt', guardado: 'en', navegador: 'en-US' }), 'pt');
+  assert.equal(idiomaDeEntrada({ search: '', guardado: 'en', navegador: 'pt-BR' }), 'en');
+  assert.equal(idiomaDeEntrada({ search: '', guardado: 'raro', navegador: 'pt-BR' }), 'pt');
+  assert.equal(idiomaDeEntrada({ search: '', guardado: null, navegador: 'de-DE' }), 'es');
+});
+
+prueba('idiomaDeEstudios: manda el estudio que corre hoy; si ninguno corre, el primero; sin estudios, nada', () => {
+  const a = { dia: { total: 3 }, idioma: 'en' as const };
+  const b = { dia: { hoy: 2, total: 3 }, idioma: 'pt' as const };
+  assert.equal(idiomaDeEstudios([a, b]), 'pt');
+  assert.equal(idiomaDeEstudios([a, { dia: { total: 2 }, idioma: 'pt' }]), 'en');
+  assert.equal(idiomaDeEstudios([{ dia: { hoy: 1, total: 2 } }]), 'es', 'un estudio sin idioma (servidor viejo) es español');
+  assert.equal(idiomaDeEstudios([]), null);
+});
+
+prueba('la lista en inglés y portugués: «Día N de M», «se abre», las pastillas, el resumen de pasos y los mensajes', () => {
+  assert.equal(textoDia({ hoy: 2, total: 3 }, 'en'), 'Day 2 of 3');
+  assert.equal(textoDia({ total: 0 }, 'pt'), 'Ainda sem atividades');
+  assert.equal(textoDia({ hoy: null, total: 3 }, 'en'), 'Starting soon');
+  assert.equal(textoSeAbre({ fechaDisponible: '2026-12-11', dia: 2 }, '2026-12-10', 'en'), 'Opens tomorrow');
+  assert.equal(textoSeAbre({ fechaDisponible: '2026-12-13', dia: 4 }, '2026-12-10', 'en'), 'Opens Sun, Dec 13');
+  assert.equal(textoSeAbre({ fechaDisponible: '2026-12-13', dia: 4 }, '2026-12-10', 'pt'), 'Abre dom, 13 dez');
+  assert.equal(textoSeAbre({ fechaDisponible: undefined, dia: 3 }, '2026-12-10', 'pt'), 'Abre no dia 3');
+  assert.equal(fechaCorta('2027-01-01', 'en'), 'Fri, Jan 1');
+  assert.equal(fechaCorta('2027-01-01', 'pt'), 'sex, 1 jan');
+  assert.equal(fechaCorta('2027-01-01'), 'vie 1 ene', 'sin idioma, igual que hoy');
+  assert.deepEqual(estadoTarjeta(base({ entregas: 1 }), 'en'), { texto: 'Completed', tono: 'lista' });
+  assert.deepEqual(estadoTarjeta(base({ disponible: false }), 'pt'), { texto: 'Em breve', tono: 'proxima' });
+  assert.equal(estadoTarjeta(base({}), 'en').texto, 'New');
+  const pasos = plantilla('momento')!.mision.pasos; // foto + nota de voz
+  assert.equal(resumenDePasosEn(pasos, 'en'), 'Photo and voice note');
+  assert.equal(resumenDePasosEn(pasos, 'pt'), 'Foto e nota de voz');
+  assert.equal(resumenDePasosEn(pasos), 'Foto y nota de voz');
+  assert.ok(subtituloTarjeta(pasos, 'en').startsWith('Photo and voice note · ~'));
+  assert.equal(subtituloTarjeta([], 'en'), EN.sinPasosTodavia);
+  assert.equal(textoDeMensajes({ total: 1, nuevos: 1 }, 'en'), '1 new message');
+  assert.equal(textoDeMensajes({ total: 3, nuevos: 2 }, 'pt'), '2 mensagens novas');
+  assert.equal(textoDeMensajes({ total: 1, nuevos: 0 }, 'en'), 'Message from the team');
+  assert.equal(textoDeAvisoActividad(2, 'en'), '2 new messages · Open it to read and reply');
+  assert.equal(textoDePalabras('one two three', 15, 'en'), '3 of 15 words');
+  assert.equal(textoDePalabras('uma duas três', 15, 'pt'), '3 de 15 palavras');
+});
+
+prueba('describirRespuesta en inglés: fotos, nota de voz, video, escala y el «otro»', () => {
+  const foto = pasoNuevo('foto', 'f') as PasoDe<'foto'>;
+  assert.equal(describirRespuesta(foto, { fotos: [{ ruta: 'a' }, { ruta: 'b' }] }, 'en'), EN.nFotos(2));
+  assert.notEqual(EN.nFotos(2), ES.nFotos(2));
+  const voz = pasoNuevo('voz', 'v') as PasoDe<'voz'>;
+  assert.equal(describirRespuesta(voz, { audio: { ruta: 'a' } }, 'en'), EN.notaDeVoz);
+  assert.equal(describirRespuesta(voz, { audio: { ruta: 'a' } }, 'pt'), PT.notaDeVoz);
+  const escala = pasoNuevo('escala', 'e') as PasoDe<'escala'>;
+  assert.equal(describirRespuesta(escala, { valor: 4 }, 'en'), EN.valorDe(4, escala.config.max));
+  const opciones = pasoNuevo('opciones', 'o') as PasoDe<'opciones'>;
+  assert.equal(describirRespuesta(opciones, { elegidas: ['A'], otro: 'tea' }, 'en'), 'A, Other: tea');
+  assert.equal(describirRespuesta(opciones, undefined, 'en'), '');
+});
+
+prueba('esYaEntregada reconoce «ya entregaste esta actividad» en los tres idiomas (así el celular no lo enseña como error)', () => {
+  assert.equal(esYaEntregada('Ya entregaste esta actividad.'), true);
+  assert.equal(esYaEntregada(EN.yaEntregada), true);
+  assert.equal(esYaEntregada(PT.yaEntregada), true);
+  assert.equal(esYaEntregada('Esta actividad no está disponible.'), false);
+});
+
+prueba('fechaHora: la hora de México en el idioma que toque; vacío si no hay fecha', () => {
+  const iso = '2026-12-10T15:05:00Z'; // 09:05 en la Ciudad de México
+  const es = fechaHora(iso);
+  const en = fechaHora(iso, 'en');
+  const pt = fechaHora(iso, 'pt');
+  for (const v of [es, en, pt]) { assert.ok(v.includes('2026'), v); assert.ok(v.includes('09:05') || v.includes('9:05'), v); }
+  assert.ok(en.includes('Dec'), en);
+  assert.ok(pt.includes('dez'), pt);
+  assert.ok(es.includes('dic'), es);
+  assert.equal(fechaHora(null), '');
+  assert.equal(fechaHora('raro', 'en'), '');
 });
 
 console.log(`\n${n - fallas} de ${n} pruebas pasaron${fallas ? `, ${fallas} FALLARON` : ''}`);

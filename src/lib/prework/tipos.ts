@@ -12,6 +12,8 @@
 // (solo para listar), prework_respuestas.contenido = { pasos: { [pasoId]: respuesta } } y prework_respuestas.archivos = los
 // archivos de la entrega aplanados (ver archivosDeEntrega). Los archivos son rutas en el bucket privado, nunca ligas públicas.
 import { z } from 'zod';
+import type { Idioma } from './idioma';
+import { textos } from './textos';
 
 export const TIPOS_DE_PASO = ['foto', 'voz', 'video', 'texto', 'escala', 'opciones', 'ordenar'] as const;
 export type TipoPaso = (typeof TIPOS_DE_PASO)[number];
@@ -177,74 +179,75 @@ const palabras = (t: string) => t.trim().split(/\s+/).filter(Boolean).length;
 
 /**
  * Revisa una entrega contra los pasos de su misión. Devuelve el contenido limpio (solo los pasos que existen, sin basura)
- * o un error por paso, en palabras para el participante. Es puro: lo usan el servidor antes de guardar y el celular
- * antes de mandar, así los dos dicen lo mismo.
+ * o un error por paso, en palabras para el participante, en el idioma del estudio (src/lib/prework/textos.ts; español si no
+ * se dice). Es puro: lo usan el servidor antes de guardar y el celular antes de mandar, así los dos dicen lo mismo.
  */
-export function validarEntrega(mision: Pick<MisionBase, 'pasos'>, contenido: unknown):
+export function validarEntrega(mision: Pick<MisionBase, 'pasos'>, contenido: unknown, idioma: Idioma = 'es'):
   | { ok: true; contenido: ContenidoEntrega }
   | { ok: false; errores: Record<string, string> } {
+  const t = textos(idioma);
   const leido = ContenidoEntregaZ.safeParse(contenido);
-  if (!leido.success) return { ok: false, errores: { _: 'La respuesta no tiene la forma esperada' } };
+  if (!leido.success) return { ok: false, errores: { _: t.formaInesperada } };
   const errores: Record<string, string> = {};
   const limpio: ContenidoEntrega = { pasos: {} };
 
   for (const paso of mision.pasos) {
     const r = leido.data.pasos[paso.id];
-    const falta = (msj = 'Falta contestar este paso') => { if (paso.obligatorio) errores[paso.id] = msj; };
+    const falta = (msj = t.faltaContestar) => { if (paso.obligatorio) errores[paso.id] = msj; };
     if (r === undefined) { falta(); continue; }
     switch (paso.tipo) {
       case 'foto': {
-        if (!('fotos' in r)) { errores[paso.id] = 'Aquí va una foto'; break; }
-        if (r.fotos.length === 0) { if (paso.obligatorio) errores[paso.id] = 'Falta la foto'; else if (r.texto?.trim()) limpio.pasos[paso.id] = { fotos: [], texto: r.texto.trim() }; break; }
-        if (r.fotos.length > paso.config.max) { errores[paso.id] = paso.config.max === 1 ? 'Solo se puede subir una foto' : `Se pueden subir hasta ${paso.config.max} fotos`; break; }
+        if (!('fotos' in r)) { errores[paso.id] = t.aquiVaFoto; break; }
+        if (r.fotos.length === 0) { if (paso.obligatorio) errores[paso.id] = t.faltaFoto; else if (r.texto?.trim()) limpio.pasos[paso.id] = { fotos: [], texto: r.texto.trim() }; break; }
+        if (r.fotos.length > paso.config.max) { errores[paso.id] = paso.config.max === 1 ? t.soloUnaFoto : t.hastaNFotos(paso.config.max); break; }
         const texto = r.texto?.trim() || undefined;
-        if (paso.config.texto === 'obligatorio' && !texto) { errores[paso.id] = 'Falta escribir la línea de texto'; break; }
+        if (paso.config.texto === 'obligatorio' && !texto) { errores[paso.id] = t.faltaLinea; break; }
         limpio.pasos[paso.id] = { fotos: r.fotos, ...(paso.config.texto !== 'no' && texto ? { texto } : {}) };
         break;
       }
       case 'voz': {
-        if (!('audio' in r)) { errores[paso.id] = 'Aquí va una nota de voz'; break; }
+        if (!('audio' in r)) { errores[paso.id] = t.aquiVaVoz; break; }
         limpio.pasos[paso.id] = { audio: r.audio };
         break;
       }
       case 'video': {
-        if (!('video' in r)) { errores[paso.id] = 'Aquí va un video'; break; }
+        if (!('video' in r)) { errores[paso.id] = t.aquiVaVideo; break; }
         limpio.pasos[paso.id] = { video: r.video };
         break;
       }
       case 'texto': {
-        if (!('texto' in r) || 'fotos' in r) { errores[paso.id] = 'Aquí va un texto'; break; }
+        if (!('texto' in r) || 'fotos' in r) { errores[paso.id] = t.aquiVaTexto; break; }
         const texto = r.texto.trim();
-        if (!texto) { falta('Falta escribir la respuesta'); break; }
-        if (paso.config.minPalabras > 0 && palabras(texto) < paso.config.minPalabras) { errores[paso.id] = `Cuéntanos un poco más (al menos ${paso.config.minPalabras} palabras)`; break; }
+        if (!texto) { falta(t.faltaRespuesta); break; }
+        if (paso.config.minPalabras > 0 && palabras(texto) < paso.config.minPalabras) { errores[paso.id] = t.cuentanosMas(paso.config.minPalabras); break; }
         limpio.pasos[paso.id] = { texto };
         break;
       }
       case 'escala': {
-        if (!('valor' in r)) { errores[paso.id] = 'Falta elegir un número'; break; }
-        if (r.valor < 1 || r.valor > paso.config.max) { errores[paso.id] = `Elige un número del 1 al ${paso.config.max}`; break; }
+        if (!('valor' in r)) { errores[paso.id] = t.faltaNumero; break; }
+        if (r.valor < 1 || r.valor > paso.config.max) { errores[paso.id] = t.eligeNumero(paso.config.max); break; }
         const porQue = paso.config.porQue ? r.porQue?.trim() || undefined : undefined;
         limpio.pasos[paso.id] = { valor: r.valor, ...(porQue ? { porQue } : {}) };
         break;
       }
       case 'opciones': {
-        if (!('elegidas' in r)) { errores[paso.id] = 'Falta elegir una opción'; break; }
+        if (!('elegidas' in r)) { errores[paso.id] = t.faltaOpcion; break; }
         const validas = new Set(paso.config.opciones);
         const elegidas = [...new Set(r.elegidas)].filter((o) => validas.has(o));
         const otro = paso.config.otro ? r.otro?.trim() || undefined : undefined;
-        if (elegidas.length + (otro ? 1 : 0) === 0) { falta('Falta elegir una opción'); break; }
-        if (!paso.config.varias && elegidas.length + (otro ? 1 : 0) > 1) { errores[paso.id] = 'Elige solo una opción'; break; }
-        if (paso.config.varias && paso.config.max && elegidas.length + (otro ? 1 : 0) > paso.config.max) { errores[paso.id] = `Marca hasta ${paso.config.max}`; break; }
+        if (elegidas.length + (otro ? 1 : 0) === 0) { falta(t.faltaOpcion); break; }
+        if (!paso.config.varias && elegidas.length + (otro ? 1 : 0) > 1) { errores[paso.id] = t.soloUnaOpcion; break; }
+        if (paso.config.varias && paso.config.max && elegidas.length + (otro ? 1 : 0) > paso.config.max) { errores[paso.id] = t.marcaHasta(paso.config.max); break; }
         limpio.pasos[paso.id] = { elegidas, ...(otro ? { otro } : {}) };
         break;
       }
       case 'ordenar': {
-        if (!('orden' in r)) { errores[paso.id] = 'Falta ordenar las opciones'; break; }
+        if (!('orden' in r)) { errores[paso.id] = t.faltaOrdenar; break; }
         const validas = new Set(paso.config.opciones);
         const orden = [...new Set(r.orden)].filter((o) => validas.has(o));
         const esperadas = paso.config.cuantas ?? paso.config.opciones.length;
-        if (orden.length === 0) { falta('Falta ordenar las opciones'); break; }
-        if (orden.length !== esperadas) { errores[paso.id] = esperadas === paso.config.opciones.length ? 'Ordena todas las opciones' : `Elige tus ${esperadas} primeras en orden`; break; }
+        if (orden.length === 0) { falta(t.faltaOrdenar); break; }
+        if (orden.length !== esperadas) { errores[paso.id] = esperadas === paso.config.opciones.length ? t.ordenaTodas : t.eligeTusPrimeras(esperadas); break; }
         limpio.pasos[paso.id] = { orden };
         break;
       }

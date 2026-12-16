@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { Check } from 'lucide-react';
+import { textos } from '@/lib/prework/textos';
 import { CAMPO } from '../portal/comun';
 import { Bloque, type PropsCaptura } from './comun';
 
 /** Paso de opciones: botones grandes; una sola o varias (con tope), y «Otro» con su cuadro si se permite. */
-export function Opciones({ paso, valor, onChange, error }: PropsCaptura<'opciones'>) {
+export function Opciones({ paso, valor, onChange, error, idioma }: PropsCaptura<'opciones'>) {
+  const t = textos(idioma);
   const v = valor && 'elegidas' in valor ? valor : { elegidas: [] as string[], otro: undefined as string | undefined };
   const [otroActivo, setOtroActivo] = useState(!!v.otro);
   const { varias, otro: permiteOtro, max } = paso.config;
@@ -33,8 +35,8 @@ export function Opciones({ paso, valor, onChange, error }: PropsCaptura<'opcione
   };
 
   return (
-    <Bloque paso={paso} error={error}>
-      {varias && <p className="-mt-1 mb-2 text-[12px] text-[#8B93A1]">{max ? `Marca hasta ${max}` : 'Marca todas las que apliquen'}</p>}
+    <Bloque paso={paso} error={error} idioma={idioma}>
+      {varias && <p className="-mt-1 mb-2 text-[12px] text-[#8B93A1]">{max ? t.marcaHasta(max) : t.marcaTodas}</p>}
       <div className="space-y-2">
         {paso.config.opciones.map((o) => {
           const activa = v.elegidas.includes(o);
@@ -61,7 +63,7 @@ export function Opciones({ paso, valor, onChange, error }: PropsCaptura<'opcione
             onClick={tocarOtro}
             className={`flex w-full items-center justify-between rounded-xl border-[1.5px] px-4 py-3.5 text-left text-[15px] transition-colors disabled:opacity-40 ${otroActivo ? 'border-[#0F3D4D] bg-[#0F3D4D] text-white' : 'border-dashed border-[#B7C7CC] bg-white text-[#0F3D4D]'}`}
           >
-            <span>Otro</span>
+            <span>{t.otro}</span>
             {otroActivo && <Check className="h-5 w-5 shrink-0" />}
           </button>
         )}
@@ -71,7 +73,7 @@ export function Opciones({ paso, valor, onChange, error }: PropsCaptura<'opcione
           autoFocus
           value={v.otro ?? ''}
           onChange={(e) => emitir(v.elegidas, e.target.value || undefined, true)}
-          placeholder="¿Cuál?"
+          placeholder={t.cual}
           className={`${CAMPO} mt-2`}
         />
       )}

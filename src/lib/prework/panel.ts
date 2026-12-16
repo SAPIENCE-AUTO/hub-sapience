@@ -9,6 +9,7 @@ import {
   type Estimulo, type MisionBase, type Paso, type RespuestaPaso, type TipoPaso,
 } from './tipos';
 import { PLAN_TRES_DIAS, plantilla, type Plantilla } from './plantillas';
+import type { Idioma } from './idioma';
 
 /** La liga general que se le da a los participantes (la misma para todos; entran con su correo y un código). */
 export const LIGA_GENERAL_PREWORK = 'https://sharpli.mx/prework';
@@ -93,10 +94,10 @@ export function textoDeEntregas(m: Pick<MisionPanel, 'entregas' | 'personas'>): 
   return `${m.entregas} entrega${m.entregas === 1 ? '' : 's'} · ${m.personas} persona${m.personas === 1 ? '' : 's'}`;
 }
 
-/** Las misiones del prework de tres días de siempre, listas para crear como borrador. */
-export function misionesDelPlanDeTresDias(): MisionParaGuardar[] {
+/** Las misiones del prework de tres días de siempre, listas para crear como borrador, en el idioma del estudio. */
+export function misionesDelPlanDeTresDias(idioma: Idioma = 'es'): MisionParaGuardar[] {
   return PLAN_TRES_DIAS.flatMap((d) => d.claves.map((clave, i): MisionParaGuardar => ({
-    ...plantilla(clave)!.mision,
+    ...plantilla(clave, idioma)!.mision,
     modoProgramacion: 'relativo_inicio',
     diaRelativo: d.dia,
     estado: 'borrador',
@@ -105,6 +106,56 @@ export function misionesDelPlanDeTresDias(): MisionParaGuardar[] {
 }
 
 // ── «Armar con IA»: la propuesta antes de crearla ───────────────────────────────────────────────
+
+// La propuesta se corrige a mano antes de crearla (16-dic-2026, como el roadmap de Guías): título, instrucción, día, la pregunta
+// de cada paso, quitar un paso o una misión, y moverla dentro de su día. Todo sobre la lista de misiones de la propuesta; el
+// orden dentro del día es el de la lista (renumerarOrden lo vuelve a escribir en `orden`).
+
+/** Las misiones con `orden` 0, 1, 2… según su posición en la lista, día por día. */
+export function renumerarOrden<M extends { modoProgramacion: string; diaRelativo?: number; orden?: number }>(misiones: M[]): M[] {
+  const cuenta = new Map<number, number>();
+  return misiones.map((m) => {
+    const dia = m.modoProgramacion === 'relativo_inicio' ? m.diaRelativo ?? 1 : 1;
+    const orden = cuenta.get(dia) ?? 0;
+    cuenta.set(dia, orden + 1);
+    return { ...m, orden };
+  });
+}
+
+/** Una misión movida un lugar arriba (-1) o abajo (+1) dentro de su día; si ya está en la orilla, la lista queda igual. */
+export function moverMisionEnDia<M extends { modoProgramacion: string; diaRelativo?: number; orden?: number }>(misiones: M[], indice: number, direccion: -1 | 1): M[] {
+  const dia = (m: M) => (m.modoProgramacion === 'relativo_inicio' ? m.diaRelativo ?? 1 : 1);
+  const actual = misiones[indice];
+  if (!actual) return misiones;
+  const vecinos = misiones.map((m, i) => ({ m, i })).filter(({ m }) => dia(m) === dia(actual));
+  const pos = vecinos.findIndex(({ i }) => i === indice);
+  const destino = vecinos[pos + direccion];
+  if (!destino) return misiones;
+  const lista = [...misiones];
+  lista[indice] = destino.m;
+  lista[destino.i] = actual;
+  return renumerarOrden(lista);
+}
+
+/** Una misión pasada a otro día (al final de ese día). */
+export function cambiarDiaDeMision<M extends { modoProgramacion: string; diaRelativo?: number; orden?: number }>(misiones: M[], indice: number, dia: number): M[] {
+  const actual = misiones[indice];
+  if (!actual) return misiones;
+  const sinElla = misiones.filter((_, i) => i !== indice);
+  const movida = { ...actual, modoProgramacion: 'relativo_inicio', diaRelativo: Math.max(1, Math.round(dia)) } as M;
+  // Al final de su día nuevo: después de la última misión de ese día (o al final de todo si el día todavía no existe).
+  const diaDe = (m: M) => (m.modoProgramacion === 'relativo_inicio' ? m.diaRelativo ?? 1 : 1);
+  let pos = 0;
+  for (let i = 0; i < sinElla.length; i++) if (diaDe(sinElla[i]) <= movida.diaRelativo!) pos = i + 1;
+  const lista = [...sinElla.slice(0, pos), movida, ...sinElla.slice(pos)];
+  return renumerarOrden(lista);
+}
+
+/** La misión sin ese paso (nunca se queda sin pasos: con uno solo, se devuelve igual). */
+export function quitarPasoDeMision<M extends { pasos: Paso[] }>(mision: M, pasoId: string): M {
+  if (mision.pasos.length <= 1) return mision;
+  return { ...mision, pasos: mision.pasos.filter((p) => p.id !== pasoId) };
+}
 
 /** Las misiones propuestas agrupadas por día, con su índice en la lista original (para marcar cuáles se crean). */
 export function agruparPropuestaPorDia<M extends { modoProgramacion: string; diaRelativo?: number }>(misiones: M[]): { dia: number; misiones: { indice: number; mision: M }[] }[] {

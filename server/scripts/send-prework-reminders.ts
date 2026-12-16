@@ -16,6 +16,8 @@
 
 import { Pool } from 'pg';
 // La plantilla del correo vive con las demás de Prework (src/serverUtils/prework/correo.ts); la liga es la general del portal.
+// Cada correo sale en el idioma del estudio (prework_estudios.idioma), con la liga que abre la entrada en ese idioma.
+import { idiomaOEspanol } from '../../src/lib/prework/idioma';
 import { correoDeRecordatorio, urlDelPortal } from '../../src/serverUtils/prework/correo';
 
 if (!process.env.DATABASE_URL) {
@@ -61,10 +63,11 @@ async function main() {
   // puede tener varios estudios (Prework) — el nombre que se muestra es el
   // del estudio, con el proyecto entre paréntesis para dar contexto.
   const { rows: pendientes } = await pool.query<{
-    mision_id: string; titulo: string; participante_id: string; nombre: string; email: string; estudio_nombre: string;
+    mision_id: string; titulo: string; participante_id: string; nombre: string; email: string; estudio_nombre: string; estudio_idioma: string | null;
   }>(
     `select m.id as mision_id, m.titulo, a.prework_participante_id as participante_id, p.nombre, p.email,
-            e.nombre || ' (' || coalesce(proj.full_name, proj.project_code, 'proyecto') || ')' as estudio_nombre
+            e.nombre || ' (' || coalesce(proj.full_name, proj.project_code, 'proyecto') || ')' as estudio_nombre,
+            e.idioma as estudio_idioma
      from prework_misiones m
      join prework_asignaciones a on a.prework_estudio_id = m.prework_estudio_id
      join prework_participantes p on p.id = a.prework_participante_id
@@ -97,7 +100,8 @@ async function main() {
   let enviados = 0;
 
   for (const p of pendientes) {
-    const correo = correoDeRecordatorio({ nombre: p.nombre, misionTitulo: p.titulo, estudioNombre: p.estudio_nombre, url: urlDelPortal() });
+    const idioma = idiomaOEspanol(p.estudio_idioma);
+    const correo = correoDeRecordatorio({ nombre: p.nombre, misionTitulo: p.titulo, estudioNombre: p.estudio_nombre, url: urlDelPortal(idioma), idioma });
     const resp = await fetch(`https://graph.microsoft.com/v1.0/users/${sendAsEmail}/sendMail`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Mic, MicOff, RotateCcw, Square, Upload } from 'lucide-react';
 import { uploadFile } from 'zite-file-upload-sdk';
-import { AVISO_SIN_VOZ, BARRAS_DEL_MEDIDOR, barrasDeNivel, elegirMimeAudio, formatearSegundos, hayVoz, nivelDeMuestras } from '@/lib/prework/portal';
+import { BARRAS_DEL_MEDIDOR, barrasDeNivel, elegirMimeAudio, formatearSegundos, hayVoz, nivelDeMuestras } from '@/lib/prework/portal';
+import { textos } from '@/lib/prework/textos';
+import type { Idioma } from '@/lib/prework/idioma';
 import { BOTON_PRIMARIO } from '../portal/comun';
-import { Bloque, type PropsCaptura } from './comun';
+import { Bloque, mensajeDeSubida, type PropsCaptura } from './comun';
 
 type Estado = 'inicio' | 'grabando' | 'sinVoz' | 'subiendo' | 'listo' | 'sinMicro';
 
@@ -19,7 +21,8 @@ type Estado = 'inicio' | 'grabando' | 'sinVoz' | 'subiendo' | 'listo' | 'sinMicr
  * navegador no da el medidor o falla a medias, se graba igual y no se revisa nada. Los audios subidos desde archivo tampoco
  * pasan por el medidor. En la primera prueba real una nota sin sonido se aceptó sin avisar y el transcriptor inventó texto.
  */
-export function Voz({ paso, valor, onChange, error, token }: PropsCaptura<'voz'>) {
+export function Voz({ paso, valor, onChange, error, token, idioma }: PropsCaptura<'voz'>) {
+  const t = textos(idioma);
   const v = valor && 'audio' in valor ? valor : undefined;
   const [estado, setEstado] = useState<Estado>(v ? 'listo' : 'inicio');
   const [segundos, setSegundos] = useState(v?.audio.segundos ?? 0);
@@ -104,7 +107,7 @@ export function Voz({ paso, valor, onChange, error, token }: PropsCaptura<'voz'>
       onChange({ audio: { ruta: fileUrl, nombre, ...(duracion > 0 ? { segundos: duracion } : {}) } });
       setEstado('listo');
     } catch (e) {
-      setFalla((e as Error).message?.startsWith('Falló la subida') || !(e as Error).message ? 'No se pudo subir la nota de voz, inténtalo de nuevo.' : (e as Error).message);
+      setFalla(mensajeDeSubida(e, t.noSePudoSubirVoz, idioma));
       setEstado('inicio');
     }
   };
@@ -118,7 +121,7 @@ export function Voz({ paso, valor, onChange, error, token }: PropsCaptura<'voz'>
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
       setEstado('sinMicro');
-      setFalla('No pudimos usar el micrófono. Revisa el permiso o sube un audio.');
+      setFalla(t.sinMicrofono);
       return;
     }
     const { mime, extension } = elegirMimeAudio((m) => MediaRecorder.isTypeSupported(m));
@@ -141,7 +144,7 @@ export function Voz({ paso, valor, onChange, error, token }: PropsCaptura<'voz'>
       setBarras(null);
       const duracion = Math.min(max, Math.round((Date.now() - inicio.current) / 1000));
       const blob = new Blob(trozos.current, { type: rec.mimeType || mime || 'audio/webm' });
-      if (blob.size === 0) { setEstado('inicio'); setFalla('No se grabó nada. Inténtalo de nuevo.'); return; }
+      if (blob.size === 0) { setEstado('inicio'); setFalla(t.noSeGraboNada); return; }
       const nombre = `nota-de-voz.${extension}`;
       if (revisada && !hayVoz(maximo)) {
         // Salió muda: no se sube todavía. La persona decide si la repite o la manda así.
@@ -186,33 +189,33 @@ export function Voz({ paso, valor, onChange, error, token }: PropsCaptura<'voz'>
 
   const subirArchivo = (f: File | undefined) => {
     if (!f) return;
-    if (!f.type.startsWith('audio/') && !f.type.startsWith('video/')) { setFalla('Elige un archivo de audio.'); return; }
+    if (!f.type.startsWith('audio/') && !f.type.startsWith('video/')) { setFalla(t.eligeUnAudio); return; }
     void subir(f, f.name, 0);
   };
 
   return (
-    <Bloque paso={paso} error={error}>
+    <Bloque paso={paso} error={error} idioma={idioma}>
       <div className="rounded-2xl border border-[#D5DFE3] bg-white p-5">
         {estado === 'listo' && v ? (
           <div className="space-y-3">
-            <p className="text-[14px] font-semibold text-[#257E55]">Nota de voz lista{v.audio.segundos ? ` · ${formatearSegundos(v.audio.segundos)}` : ''}</p>
-            {urlLocal ? <audio controls src={urlLocal} className="w-full" /> : <p className="text-[13px] text-[#5B687B]">{v.audio.nombre ?? 'Audio subido'}</p>}
+            <p className="text-[14px] font-semibold text-[#257E55]">{t.notaDeVozLista}{v.audio.segundos ? ` · ${formatearSegundos(v.audio.segundos)}` : ''}</p>
+            {urlLocal ? <audio controls src={urlLocal} className="w-full" /> : <p className="text-[13px] text-[#5B687B]">{v.audio.nombre ?? t.audioSubido}</p>}
             <button type="button" onClick={deNuevo} className="flex items-center gap-2 text-[14px] font-medium text-[#0F3D4D] underline underline-offset-2">
-              <RotateCcw className="h-4 w-4" />Grabar de nuevo
+              <RotateCcw className="h-4 w-4" />{t.grabarDeNuevo}
             </button>
           </div>
         ) : estado === 'subiendo' ? (
-          <div className="flex items-center justify-center gap-2 py-4 text-[15px] text-[#5B687B]"><Loader2 className="h-5 w-5 animate-spin" />Guardando tu nota de voz…</div>
+          <div className="flex items-center justify-center gap-2 py-4 text-[15px] text-[#5B687B]"><Loader2 className="h-5 w-5 animate-spin" />{t.guardandoNota}</div>
         ) : estado === 'sinVoz' ? (
           <div className="space-y-3">
             <p role="alert" className="flex items-start gap-2 text-[14px] font-semibold text-[#D32222]">
-              <MicOff className="mt-0.5 h-4 w-4 shrink-0" />{AVISO_SIN_VOZ}
+              <MicOff className="mt-0.5 h-4 w-4 shrink-0" />{t.avisoSinVoz}
             </p>
             <button type="button" onClick={empezar} className={BOTON_PRIMARIO}>
-              <Mic className="h-5 w-5" />Grabar de nuevo
+              <Mic className="h-5 w-5" />{t.grabarDeNuevo}
             </button>
             <button type="button" onClick={mandarAsi} className="mx-auto block text-[14px] font-medium text-[#5B687B] underline underline-offset-2">
-              Mandarla así
+              {t.mandarlaAsi}
             </button>
           </div>
         ) : (
@@ -220,25 +223,25 @@ export function Voz({ paso, valor, onChange, error, token }: PropsCaptura<'voz'>
             <button
               type="button"
               onClick={estado === 'grabando' ? parar : empezar}
-              aria-label={estado === 'grabando' ? 'Parar la grabación' : 'Grabar'}
+              aria-label={estado === 'grabando' ? t.pararGrabacion : t.grabar}
               className={`flex h-20 w-20 items-center justify-center rounded-full text-white shadow-md transition-colors ${estado === 'grabando' ? 'bg-[#D32222]' : 'bg-[#0F3D4D]'}`}
             >
               {estado === 'grabando' ? <Square className="h-7 w-7 fill-current" /> : <Mic className="h-8 w-8" />}
             </button>
             {estado === 'grabando' ? (
-              <p className="text-[16px] font-semibold tabular-nums text-[#D32222]">● {formatearSegundos(segundos)} <span className="text-[13px] font-normal text-[#5B687B]">de {formatearSegundos(max)}</span></p>
+              <p className="text-[16px] font-semibold tabular-nums text-[#D32222]">● {formatearSegundos(segundos)} <span className="text-[13px] font-normal text-[#5B687B]">{t.deMax(formatearSegundos(max))}</span></p>
             ) : (
-              <p className="text-[14px] text-[#5B687B]">Toca para grabar · hasta {formatearSegundos(max)}</p>
+              <p className="text-[14px] text-[#5B687B]">{t.tocaParaGrabar(formatearSegundos(max))}</p>
             )}
-            {estado === 'grabando' && barras !== null && <Medidor barras={barras} />}
-            {estado === 'grabando' && <p className="text-[13px] text-[#5B687B]">Toca el cuadro cuando termines</p>}
+            {estado === 'grabando' && barras !== null && <Medidor barras={barras} idioma={idioma} />}
+            {estado === 'grabando' && <p className="text-[13px] text-[#5B687B]">{t.tocaCuandoTermines}</p>}
           </div>
         )}
       </div>
       {estado !== 'grabando' && estado !== 'subiendo' && estado !== 'sinVoz' && !(estado === 'listo' && v) && (
         <div className="mt-3">
           <button type="button" onClick={() => archivo.current?.click()} className="flex items-center gap-2 text-[14px] font-medium text-[#0F3D4D] underline underline-offset-2">
-            <Upload className="h-4 w-4" />{estado === 'sinMicro' ? 'Subir un audio' : '¿Prefieres subir un audio grabado?'}
+            <Upload className="h-4 w-4" />{estado === 'sinMicro' ? t.subirUnAudio : t.prefieresSubirAudio}
           </button>
           <input ref={archivo} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; subirArchivo(f); }} />
         </div>
@@ -249,9 +252,9 @@ export function Voz({ paso, valor, onChange, error, token }: PropsCaptura<'voz'>
 }
 
 /** Cinco barritas que se encienden con el nivel del micrófono, para que la persona vea que sí se le escucha mientras habla. */
-function Medidor({ barras }: { barras: number }) {
+function Medidor({ barras, idioma }: { barras: number; idioma: Idioma }) {
   return (
-    <div className="flex h-6 items-end gap-1" role="img" aria-label="Nivel del micrófono">
+    <div className="flex h-6 items-end gap-1" role="img" aria-label={textos(idioma).nivelDelMicrofono}>
       {Array.from({ length: BARRAS_DEL_MEDIDOR }, (_, i) => (
         <span key={i} className={`w-1.5 rounded-sm transition-colors ${i < barras ? 'bg-[#0F3D4D]' : 'bg-[#D5DFE3]'}`} style={{ height: 8 + i * 4 }} />
       ))}

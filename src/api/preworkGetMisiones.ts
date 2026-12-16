@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { createEndpoint, ZiteError, pool } from '../../server/compat';
 import { verifySessionToken } from '../../server/preworkAuth';
 import { fechaHoyMexico } from '../../server/preworkDate';
+import { IdiomaZ } from '../lib/prework/idioma';
 import { EstimuloZ, PasoZ } from '../lib/prework/tipos';
 import { misionesDelParticipante } from '../serverUtils/prework/misiones';
 
@@ -46,7 +47,8 @@ const seguimientoSchema = z.object({
 /**
  * Portal del participante: todo lo publicado de sus estudios activos (lo de hoy, lo pendiente, lo que viene y lo ya entregado
  * se separan en el celular con agruparMisiones de src/lib/prework/tipos.ts), «Día N de M» por estudio y sus follow-ups.
- * «Hoy» es la fecha de México (server/preworkDate.ts); no hay cron: lo que se abre se abre al consultar.
+ * «Hoy» es la fecha de México (server/preworkDate.ts); no hay cron: lo que se abre se abre al consultar. Cada estudio trae su
+ * `idioma` (español, inglés o portugués): el celular lo usa para todo lo que lee (src/lib/prework/textos.ts).
  */
 export default createEndpoint({
   authenticated: false,
@@ -58,6 +60,8 @@ export default createEndpoint({
     estudios: z.array(z.object({
       id: z.string(), nombre: z.string(), fechaInicio: z.string().optional(),
       dia: z.object({ hoy: z.number().optional(), total: z.number() }),
+      /** En qué idioma corre el estudio: el celular lo usa para todo lo que lee. */
+      idioma: IdiomaZ,
     })),
     misiones: z.array(misionSchema),
     seguimientos: z.array(seguimientoSchema),
@@ -88,7 +92,7 @@ export default createEndpoint({
     return {
       participanteNombre: participanteRows[0].nombre,
       hoy,
-      estudios: estudios.map((e) => ({ id: e.id, nombre: e.nombre, fechaInicio: e.fechaInicio ?? undefined, dia: { hoy: e.dia.hoy ?? undefined, total: e.dia.total } })),
+      estudios: estudios.map((e) => ({ id: e.id, nombre: e.nombre, fechaInicio: e.fechaInicio ?? undefined, dia: { hoy: e.dia.hoy ?? undefined, total: e.dia.total }, idioma: e.idioma })),
       misiones: misiones.map((m) => ({
         id: m.id,
         estudioId: m.estudioId,
