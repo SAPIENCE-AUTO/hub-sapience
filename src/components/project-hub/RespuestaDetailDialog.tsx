@@ -1,14 +1,10 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
-import {
-  transcribirPreworkRespuesta, analizarPreworkRespuesta, tagPreworkRespuesta,
-  updatePreworkRespuestaEstado, createPreworkSeguimiento,
-} from 'zite-endpoints-sdk';
+import { transcribirPreworkRespuesta, analizarPreworkRespuesta, tagPreworkRespuesta, createPreworkSeguimiento } from 'zite-endpoints-sdk';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
 import { X } from 'lucide-react';
 import { textoDeHace, type Entrega } from '@/lib/prework/panel';
 import { EntregaPorPasos } from './prework/EntregaPorPasos';
@@ -20,19 +16,24 @@ const SENTIMIENTO_VARIANT: Record<string, 'default' | 'secondary' | 'destructive
   positivo: 'default', neutral: 'secondary', negativo: 'destructive',
 };
 
-/** El detalle de una entrega: paso por paso, su estado, tags, transcripción, análisis con IA y un follow-up a la persona. */
+/**
+ * El detalle de una entrega: paso por paso, transcripción, análisis con IA, los tags (los pone la IA y aquí solo se quitan o se
+ * aceptan los sugeridos) y un follow-up a la persona. Ya no hay estado manual (Pendiente/Entregada/Revisada): una entrega está
+ * o no está, y lo demás lo dice Seguimiento.
+ */
 export function RespuestaDetailDialog({
-  respuesta, open, onClose, estudioId, onUpdated,
+  respuesta, open, onClose, estudioId, onUpdated, dia,
 }: {
   respuesta: Respuesta | null;
   open: boolean;
   onClose: () => void;
   estudioId: string;
   onUpdated: () => void;
+  /** El día del plan de la misión, si quien abre el detalle lo sabe (Material y Seguimiento lo mandan). */
+  dia?: number;
 }) {
   const [transcribiendo, setTranscribiendo] = useState(false);
   const [analizando, setAnalizando] = useState(false);
-  const [nuevoTag, setNuevoTag] = useState('');
   const [seguimiento, setSeguimiento] = useState('');
   const [enviandoSeguimiento, setEnviandoSeguimiento] = useState(false);
 
@@ -83,21 +84,6 @@ export function RespuestaDetailDialog({
     }
   };
 
-  const handleAddTag = async () => {
-    if (!nuevoTag.trim()) return;
-    await handleToggleTag(nuevoTag.trim());
-    setNuevoTag('');
-  };
-
-  const handleEstadoChange = async (estado: string) => {
-    try {
-      await updatePreworkRespuestaEstado({ respuestaId: respuesta.id, estado });
-      onUpdated();
-    } catch (err) {
-      toast.error((err as Error).message || 'No se pudo actualizar el estado');
-    }
-  };
-
   const handleEnviarSeguimiento = async () => {
     if (!seguimiento.trim()) return;
     setEnviandoSeguimiento(true);
@@ -128,16 +114,9 @@ export function RespuestaDetailDialog({
               <p className="text-xs text-muted-foreground">
                 {respuesta.participanteEmail}
                 {respuesta.entregadaAt && ` · entregó ${textoDeHace(respuesta.entregadaAt)}`}
+                {dia !== undefined && <> · Día {dia}</>}
               </p>
             </div>
-            <Select value={respuesta.estado} onValueChange={handleEstadoChange}>
-              <SelectTrigger className="h-8 w-36 text-xs"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="pendiente">Pendiente</SelectItem>
-                <SelectItem value="entregada">Entregada</SelectItem>
-                <SelectItem value="revisada">Revisada</SelectItem>
-              </SelectContent>
-            </Select>
           </div>
 
           <div className="rounded-lg border p-3">
@@ -159,16 +138,7 @@ export function RespuestaDetailDialog({
                   <button type="button" onClick={() => handleToggleTag(t.nombre)} title="Quitar"><X className="h-3 w-3" /></button>
                 </Badge>
               ))}
-              <input
-                value={nuevoTag}
-                onChange={(e) => setNuevoTag(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddTag(); } }}
-                placeholder="Agregar tag…"
-                className="h-7 w-32 rounded-md border bg-transparent px-2 text-xs outline-none focus:border-primary"
-              />
-              <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={handleAddTag} disabled={!nuevoTag.trim()}>
-                Agregar
-              </Button>
+              {respuesta.tags.length === 0 && <span className="text-xs text-muted-foreground">Sin tags todavía: la IA los sugiere al analizar.</span>}
             </div>
           </div>
 

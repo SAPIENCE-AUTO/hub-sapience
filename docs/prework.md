@@ -21,9 +21,9 @@ El equipo arma un plan por días con misiones hechas de pasos; cada participante
 | Endpoints del participante (públicos, con su token) | `preworkPedirCodigo`, `preworkEntrarConCodigo`, `preworkGetMisiones`, `preworkSubmitRespuesta`, `preworkGetFeedSocial`, `preworkReaccionarRespuesta`, `preworkGetAblyToken` |
 | Endpoints del equipo | `getPreworkEstudios`, `createPreworkEstudio`, `updatePreworkEstudio`, `getPreworkMisiones`, `createPreworkMision`, `updatePreworkMision`, `getPreworkRespuestas`, `transcribirPreworkRespuesta`, `analizarPreworkRespuesta`, `analizarPreworkEstudio`, `preworkInvitarParticipantes`, `getPreworkParticipacionStatus`, `getPreworkParticipantesCandidatos`, `generatePreworkPlan` (streaming), `getPreworkInsumos`, `savePreworkInsumos`, tags, seguimientos… |
 | Portal del participante (sharpli.mx) | `src/pages/Prework{Login,Home,Mision}Page.tsx`, `src/components/prework/captura/*`, rutas en `src/SoloFormularios.tsx` (y las mismas en `App.tsx` para probar en el dominio del Hub) |
-| Panel del equipo (Tools → Prework) | `src/components/project-hub/Prework*.tsx`, `src/components/project-hub/prework/*` (`ArmarConIA.tsx` es el panel de insumos y propuesta), lógica pura en `src/lib/prework/panel.ts` |
-| Tablas | `server/scripts/add-prework-tables.ts` (las crea) + `server/scripts/add-prework-v2.ts` (esta versión) + `server/scripts/add-prework-v3.ts` (los insumos de «Armar con IA»). No salen de `generate.py`. |
-| Pruebas | `server/scripts/test-prework.ts` (61 pruebas con PGlite, correo, Storage e IA simulados, datos inventados) y `test-prework-portal.ts` (la lógica pura del celular) |
+| Panel del equipo (Tools → Prework), cinco secciones | `src/components/project-hub/PreworkPanel.tsx` (las pestañas), `PreworkMisionesTab.tsx` (Plan), `PreworkParticipantesTab.tsx` (Personas), `prework/SeguimientoTab.tsx`, `prework/MaterialTab.tsx`, `prework/AnalisisTab.tsx`; piezas en `prework/*` (`ArmarConIA.tsx` es el panel de insumos y propuesta, `FilaEntrega.tsx`, `AnalisisDelEstudio.tsx`, `EntregaPorPasos.tsx`); la lógica pura (plan por días, seguimiento persona por día, fotos y grabaciones con sus filtros) en `src/lib/prework/panel.ts` |
+| Tablas | `server/scripts/add-prework-tables.ts` (las crea) + `server/scripts/add-prework-v2.ts` (esta versión) + `server/scripts/add-prework-v3.ts` (los insumos de «Armar con IA») + `server/scripts/add-prework-v4.ts` (la estrella de inspirador). No salen de `generate.py`. |
+| Pruebas | `server/scripts/test-prework.ts` (66 pruebas con PGlite, correo, Storage e IA simulados, datos inventados) y `test-prework-portal.ts` (la lógica pura del celular) |
 | Recordatorios por correo | `server/scripts/send-prework-reminders.ts` (a mano, sin cron) |
 
 Quién ve Prework en Tools: `TOOLS_ALLOWED_EMAILS` en `src/pages/ProjectHubPage.tsx` (hoy solo Sergio y Luis).
@@ -65,6 +65,37 @@ bien, de ahí se afinan las plantillas.
   el…») y entregadas (`agruparMisiones` en `tipos.ts`). Un diario entregado sigue en «hoy». Los borradores no existen para él.
 - Una misión que no permite varias se entrega **una sola vez** («Ya entregaste esta actividad»). La validación es la misma en el
   celular y en el servidor (`validarEntrega`): los dos dicen el mismo error.
+
+## El panel del equipo: cinco secciones
+
+Tools → Prework → un estudio. Cada sección tiene un solo trabajo, en el orden en que se usa un prework (antes «Entregas»
+mezclaba filtros, vistas, segmentación, comparación y el análisis en una misma pantalla):
+
+1. **Plan**: las misiones por día, como tarjetas (`PreworkMisionesTab.tsx`). Dos botones: «Nueva misión» y «Armar ▾» (Armar con
+   IA, Armar el plan de 3 días, o una de las 12 plantillas). Publicar, archivar, editar.
+2. **Personas**: la liga general, invitar (desde un grupo de Reclutamiento o a mano), quién ya entró, reenviar la invitación, y la
+   ficha de cada quien (incluir/excluir, estado, sus entregas, follow-ups).
+3. **Seguimiento**: la cuadrícula persona × día (`prework/SeguimientoTab.tsx`, lógica en `armarSeguimiento` de `panel.ts`). Cada
+   celda dice si ese día la persona **entregó todo**, **una parte**, lo tiene **pendiente**, **todavía no se le abre** o **no ha
+   entrado** (misiones relativas sin fecha de inicio). Una persona va **atrasada** si dejó pendiente un día que se le abrió antes
+   de hoy; **al día** si no; **sin entrar** si nunca entró y nada fijo se le abrió; **fuera** si está excluida, pausada o en
+   abandono (se ve, pero no cuenta). Arriba, los totales; en cada fila, la estrella de «inspirador» (a quién llevarse a la
+   sesión, `prework_asignaciones.inspirador`, se pone y quita con `updatePreworkAsignacion`), «Reenviar invitación» para quien
+   no ha entrado y «Follow-up» (con la misión pendiente, opcional). Solo cuentan las misiones publicadas; un diario entregado
+   varias veces cuenta una.
+4. **Material**: todo lo que ha llegado, por tipo (`prework/MaterialTab.tsx`). **Fotos** en galería (quién, día, «Muy oscura», la
+   línea que escribió la persona; clic → en grande con ‹ › y las flechas del teclado, la estrella y «Ver la entrega completa»),
+   **Voz y video** (reproductor, transcripción o «Sin sonido» o «Transcribir», y buscar una palabra en las transcripciones) y
+   **Todo** (cada entrega completa, la más reciente primero). Los mismos filtros para las tres vistas: misión, persona, día,
+   perfil de Reclutamiento (género, edad, NSE, región, como en `getPreworkPerfilesEstudio`) y «Solo inspiradores»
+   (`fotosDeEntregas`, `grabacionesDeEntregas`, `filtrarMaterial`, `buscarEnGrabaciones` en `panel.ts`). Las ligas firmadas duran
+   10 minutos: la pestaña las vuelve a pedir cada 9 y, si una venció, la tarjeta dice «La liga venció · Recargar».
+5. **Análisis**: «Analizar el estudio con IA» con avance y «Detener», y la tarjeta de resultado (`prework/AnalisisTab.tsx`).
+   Todavía no se guarda.
+
+El detalle de una entrega (`RespuestaDetailDialog.tsx`) ya no tiene el estado manual (entregada/revisada/destacada) ni el tag
+escrito a mano: quedan las pastillas de tags con su X, los «+ tag» que sugiere la IA, el análisis y el follow-up. La estrella
+reemplaza a «destacada».
 
 ## Entrar: liga general, correo y código (sin contraseña)
 
@@ -190,13 +221,21 @@ texto en el jsonb.
 cd server && npx tsx --env-file=../.env scripts/add-prework-v3.ts
 ```
 
+La estrella de «inspirador» es `prework_asignaciones.inspirador` (boolean, por persona y por estudio), que agrega
+`server/scripts/add-prework-v4.ts` (idempotente, una sola columna, **no se ejecuta solo y va antes de desplegar**; sin ella,
+Seguimiento y Material truenan al cargar porque `getPreworkParticipacionStatus` la lee).
+
+```
+cd server && npx tsx --env-file=../.env scripts/add-prework-v4.ts
+```
+
 ## Pruebas
 
 ```
 node server/node_modules/.bin/tsx server/scripts/test-prework.ts
 ```
 
-Base en memoria con el esquema real y el SQL real de los tres scripts; correo, Storage y transcripción simulados; datos
+Base en memoria con el esquema real y el SQL real de los cuatro scripts; correo, Storage y transcripción simulados; datos
 inventados. Cuidan el catálogo (qué se valida de cada tipo, archivos aplanados, texto para la IA), los días del estudio, las
 plantillas, la entrada con código (solo invitados, 15 minutos, 5 intentos, un minuto entre códigos, el código se gasta y nunca
 queda en claro), las misiones con pasos (panel y participante), las entregas (una sola vez salvo diario, archivos solo de su
@@ -206,7 +245,10 @@ Notetaker, quitar y el aviso si falta la tabla, y el endpoint con una IA simulad
 al final, con las misiones creadas tal cual), y lo que no se puede leer (qué transcripciones se toman como «sin voz», una
 grabación que el transcriptor «oye» como «Он былем.» marcada y sin reintento, el brillo de fotos negras, grises y de noche
 hechas con sharp, la copia de 1024 para la IA, el análisis de una entrega con las fotos como imagen y la referencia, el de una
-entrega sin nada legible que no llama a la IA, el del estudio en streaming con lo ilegible unido y el tope de 40 fotos).
+entrega sin nada legible que no llama a la IA, el del estudio en streaming con lo ilegible unido y el tope de 40 fotos), y el
+panel en cinco secciones (la cuadrícula de Seguimiento con personas al día, atrasadas, sin entrar y fuera, misiones relativas y
+fijas, un diario que cuenta una vez; las fotos y grabaciones de las entregas reales con quién, misión, paso, día, línea, «oscura»
+y «sin voz»; los filtros y la búsqueda sin acentos; la estrella que se pone y se quita y vuelve en el estatus).
 
 ## Variables de entorno
 
@@ -224,8 +266,10 @@ con IA»; por defecto `claude-opus-5-5`). Compartidas con otros módulos: `ZITE_
 
 ## Lo que sigue (no está hecho)
 
-- PowerPoint con fotos y frases por misión; Excel y zip de fotos; la ficha de una página por persona y la estrella de
-  «inspirador» para elegir a quién llevar a la sesión. Guardar el análisis del estudio (hoy se calcula cada vez).
+- Etapa 2 del panel: la ficha de una página por persona (sus fotos y frases, para la sesión), bajar las fotos en zip, Excel,
+  PowerPoint con fotos y frases por misión, y guardar el análisis del estudio (hoy se calcula cada vez).
+- Etapa 3: «Texto» por pregunta (todas las respuestas de un paso de texto, escala u opciones, una debajo de otra) y buscar una
+  palabra en todo el material, no solo en las transcripciones.
 - El análisis con IA nunca se ha corrido con la IA real: la primera corrida de verdad dirá si la referencia aguanta.
 - Armar el plan desde la guía de tópicos (hoy desde los insumos: brief, propuesta, kick-off) y el Word del plan para correrlo
   por WhatsApp.

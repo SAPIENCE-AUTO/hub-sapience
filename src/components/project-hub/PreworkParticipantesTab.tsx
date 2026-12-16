@@ -214,7 +214,7 @@ export function PreworkParticipantesTab({ estudioId }: { estudioId?: string }) {
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold">Invitar participantes</h3>
+            <h3 className="text-sm font-semibold">Invitar</h3>
             <p className="text-xs text-muted-foreground">
               Desde los grupos de Reclutamiento (elige el grupo y luego a la gente) o a mano, con nombre y correo.
             </p>
@@ -334,8 +334,8 @@ export function PreworkParticipantesTab({ estudioId }: { estudioId?: string }) {
 
       <div className="space-y-2 border-t pt-4">
         <div className="flex items-baseline justify-between">
-          <h3 className="text-sm font-semibold">Participantes ({activos.length})</h3>
-          {activos.length > 0 && <span className="text-xs text-muted-foreground">{entraron} de {activos.length} ya entraron</span>}
+          <h3 className="text-sm font-semibold">Personas ({activos.length})</h3>
+          {activos.length > 0 && <span className="text-xs text-muted-foreground">{entraron} de {activos.length} ya entraron · el avance día por día está en Seguimiento</span>}
         </div>
         {loadingActivos && <p className="text-sm text-muted-foreground">Cargando…</p>}
         {!loadingActivos && activos.length === 0 && <p className="text-sm text-muted-foreground">Todavía no hay nadie invitado.</p>}

@@ -12,6 +12,8 @@ const filaSchema = z.object({
   misionesAsignadas: z.number(),
   misionesCompletadas: z.number(),
   ultimaActividad: z.string().optional(),
+  /** La estrella: a quién llevarse a la sesión (Seguimiento y Material). */
+  inspirador: z.boolean(),
 });
 
 /**
@@ -33,8 +35,9 @@ export default createEndpoint({
     const { rows } = await pool.query<{
       participante_id: string; nombre: string; email: string; incluido: boolean; estado_participacion: string;
       fecha_inicio: string | null; misiones_asignadas: string; misiones_completadas: string; ultima_actividad: string | null;
+      inspirador: boolean;
     }>(
-      `select a.prework_participante_id as participante_id, p.nombre, p.email, a.incluido, a.estado_participacion, a.fecha_inicio,
+      `select a.prework_participante_id as participante_id, p.nombre, p.email, a.incluido, a.estado_participacion, a.fecha_inicio, a.inspirador,
               count(distinct m.id) filter (where m.estado = 'publicada' and (
                 (m.modo_programacion = 'fecha_fija' and m.fecha_lanzamiento <= $2)
                 or (m.modo_programacion = 'relativo_inicio' and a.fecha_inicio is not null
@@ -47,7 +50,7 @@ export default createEndpoint({
        left join prework_misiones m on m.prework_estudio_id = a.prework_estudio_id
        left join prework_respuestas r on r.prework_participante_id = a.prework_participante_id and r.prework_estudio_id = a.prework_estudio_id
        where a.prework_estudio_id = $1
-       group by a.prework_participante_id, p.nombre, p.email, a.incluido, a.estado_participacion, a.fecha_inicio
+       group by a.prework_participante_id, p.nombre, p.email, a.incluido, a.estado_participacion, a.fecha_inicio, a.inspirador
        order by p.nombre`,
       [input.estudioId, hoy],
     );
@@ -63,6 +66,7 @@ export default createEndpoint({
         misionesAsignadas: Number(r.misiones_asignadas ?? 0),
         misionesCompletadas: Number(r.misiones_completadas ?? 0),
         ultimaActividad: r.ultima_actividad ?? undefined,
+        inspirador: !!r.inspirador,
       })),
     };
   },

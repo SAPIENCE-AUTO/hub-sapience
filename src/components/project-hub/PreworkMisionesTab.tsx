@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { getPreworkMisiones, createPreworkMision, updatePreworkMision } from 'zite-endpoints-sdk';
-import { Archive, BookOpen, CalendarDays, Eye, Plus, Repeat, Send, Sparkles } from 'lucide-react';
+import { Archive, CalendarDays, ChevronDown, Eye, Plus, Repeat, Send, Sparkles, Wand2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
@@ -155,11 +157,22 @@ export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
           <p className="text-xs text-muted-foreground">Lo que cada persona recibe por día. Las de «Día N» cuentan desde que cada quien entra.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {/* Dos botones nada más: crear desde cero, o «Armar» (con IA, el plan de 3 días o una plantilla). */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="sm"><BookOpen className="mr-1.5 h-4 w-4" />Plantillas</Button>
+              <Button type="button" variant="outline" size="sm"><Wand2 className="mr-1.5 h-4 w-4" />Armar<ChevronDown className="ml-1.5 h-3.5 w-3.5 opacity-60" /></Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="max-h-96 w-80 overflow-y-auto">
+              <DropdownMenuItem className="flex-col items-start gap-0.5 py-2" disabled={!estudioId} onClick={() => setArmarIA(true)}>
+                <span className="inline-flex items-center gap-1.5 text-sm font-medium"><Sparkles className="h-4 w-4 text-[#F4C025]" />Armar con IA</span>
+                <span className="text-xs text-muted-foreground">Desde el brief, la propuesta o el kick-off</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem className="flex-col items-start gap-0.5 py-2" onClick={() => setConfirmarPlan(true)}>
+                <span className="inline-flex items-center gap-1.5 text-sm font-medium"><CalendarDays className="h-4 w-4" />Armar el plan de 3 días</span>
+                <span className="text-xs text-muted-foreground">El prework de siempre: refri, desayuno, momento de consumo…</span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Desde una plantilla</DropdownMenuLabel>
               {PLANTILLAS.map((p) => (
                 <DropdownMenuItem key={p.clave} className="flex-col items-start gap-0.5 py-2" onClick={() => setEditor(editorDesdePlantilla(p, diaNuevo, hoy))}>
                   <span className="text-sm font-medium">{p.nombre}</span>
@@ -168,14 +181,8 @@ export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button type="button" variant="outline" size="sm" onClick={() => setConfirmarPlan(true)}>
-            <CalendarDays className="mr-1.5 h-4 w-4" />Armar plan de 3 días
-          </Button>
-          <Button type="button" variant="outline" size="sm" disabled={!estudioId} onClick={() => setArmarIA(true)}>
-            <Sparkles className="mr-1.5 h-4 w-4 text-[#F4C025]" />Armar con IA
-          </Button>
           <Button type="button" size="sm" className="bg-[#0F3D4D] hover:bg-[#0A303D]" onClick={() => setEditor(editorVacio(diaNuevo, hoy))}>
-            <Plus className="mr-1.5 h-4 w-4" />Agregar misión
+            <Plus className="mr-1.5 h-4 w-4" />Nueva misión
           </Button>
         </div>
       </div>
@@ -184,7 +191,7 @@ export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
       {!loading && misiones.length === 0 && (
         <div className="rounded-lg border border-dashed p-6 text-center">
           <p className="text-sm font-medium">Todavía no hay misiones.</p>
-          <p className="mt-1 text-xs text-muted-foreground">Empieza con una plantilla, arma el plan de 3 días de siempre, pídeselo a la IA con el brief, la propuesta o el kick-off, o agrega una misión desde cero.</p>
+          <p className="mt-1 text-xs text-muted-foreground">Empieza con «Armar» (con IA, el plan de 3 días o una plantilla) o crea una misión desde cero.</p>
         </div>
       )}
 

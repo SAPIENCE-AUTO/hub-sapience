@@ -1,9 +1,10 @@
 // La lógica del panel del equipo del Prework (Tools → Prework), sin React, para probarla sin navegador: cómo se agrupa el plan
 // por días, el estado del editor de una misión y cómo se convierte en lo que se manda al servidor, el plan de tres días, la
-// lista de invitados escrita a mano y cómo se resume una entrega en una línea. Los componentes (src/components/project-hub/
-// Prework*.tsx y prework/*) solo dibujan y llaman endpoints.
+// lista de invitados escrita a mano, cómo se resume una entrega en una línea, la cuadrícula de Seguimiento (persona por día)
+// y el Material (todas las fotos y grabaciones con sus filtros). Los componentes (src/components/project-hub/Prework*.tsx y
+// prework/*) solo dibujan y llaman endpoints.
 import {
-  MisionBaseZ, PASOS, idDePasoNuevo, minutosDePasos, pasoNuevo, resumenDePasos, revisarPasos,
+  MisionBaseZ, PASOS, estaDisponible, fechaDisponible, idDePasoNuevo, minutosDePasos, pasoNuevo, resumenDePasos, revisarPasos,
   type Estimulo, type MisionBase, type Paso, type RespuestaPaso, type TipoPaso,
 } from './tipos';
 import { PLAN_TRES_DIAS, plantilla, type Plantilla } from './plantillas';
@@ -431,4 +432,284 @@ export function textoDeHace(iso: string | undefined, ahora: Date = new Date()): 
   if (d === 1) return 'ayer';
   if (d < 7) return `hace ${d} días`;
   return fechaCorta(new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }));
+}
+
+// ── Hoy, en México ────────────────────────────────────────────────────────────�
+
+/** YYYY-MM-DD de hoy en hora de México ('en-CA' da ese formato), para no adelantar el día desde media tarde (UTC-6). */
+export const hoyMexico = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+
+// ── Perfil de Reclutamiento (género, edad, NSE, región) ─────────────────────────────────────�
+
+export type Dimension = 'genero' | 'edad' | 'nse' | 'region';
+export const DIMENSIONES: { key: Dimension; label: string }[] = [
+  { key: 'genero', label: 'Género' }, { key: 'edad', label: 'Edad' }, { key: 'nse', label: 'NSE' }, { key: 'region', label: 'Región' },
+];
+/** El perfil de una persona como lo manda getPreworkPerfilesEstudio (jalado de su fila de Reclutamiento). */
+export interface Perfil { participanteId: string; genero?: string; edad?: string; nse?: string; region?: string }
+
+/** Los valores distintos de cada dimensión, en orden alfabético, para armar los filtros. */
+export function valoresDePerfil(perfiles: Perfil[]): Record<Dimension, string[]> {
+  const r: Record<Dimension, string[]> = { genero: [], edad: [], nse: [], region: [] };
+  for (const { key } of DIMENSIONES) {
+    r[key] = [...new Set(perfiles.map((p) => p[key]).filter((v): v is string => !!v))].sort((a, b) => a.localeCompare(b, 'es'));
+  }
+  return r;
+}
+
+/** Las opciones del filtro «Perfil», planas: «Género: Mujer», «Edad: 25 a 34»… (clave `dimension=valor`). */
+export function opcionesDePerfil(perfiles: Perfil[]): { clave: string; dimension: Dimension; label: string; valor: string }[] {
+  const valores = valoresDePerfil(perfiles);
+  return DIMENSIONES.flatMap((d) => valores[d.key].map((valor) => ({ clave: `${d.key}=${valor}`, dimension: d.key, label: d.label, valor })));
+}
+
+// ── Seguimiento: persona por día ──────────────────────────────────────────────────�
+
+/** Una persona como la manda getPreworkParticipacionStatus (lo que Seguimiento necesita de ella). */
+export interface ParticipanteSeguimiento {
+  participanteId: string;
+  nombre: string;
+  email: string;
+  incluido: boolean;
+  estadoParticipacion: string;
+  fechaInicio?: string;
+  ultimaActividad?: string;
+  /** La estrella: a quién llevarse a la sesión. */
+  inspirador?: boolean;
+}
+
+export type EstadoDia = 'entrego' | 'parcial' | 'pendiente' | 'futuro' | 'sin_entrar';
+export const ETIQUETA_DIA: Record<EstadoDia, string> = {
+  entrego: 'Entregó todo', parcial: 'Entregó una parte', pendiente: 'Pendiente', futuro: 'Todavía no se abre', sin_entrar: 'No ha entrado',
+};
+
+export interface DiaSeguimiento {
+  dia: number;
+  estado: EstadoDia;
+  /** Misiones de ese día ya abiertas para esta persona y cuántas entregó. */
+  abiertas: number;
+  entregadas: number;
+  /** Las abiertas que todavía no entrega (para el follow-up). */
+  pendientes: { id: string; titulo: string }[];
+  /** El día en que se abrió (o se abre) la primera misión del día para esta persona, si se sabe. */
+  abreEl?: string;
+}
+
+export type Situacion = 'atrasada' | 'al_dia' | 'sin_entrar' | 'fuera';
+export const ETIQUETA_SITUACION: Record<Situacion, string> = { atrasada: 'Atrasada', al_dia: 'Al día', sin_entrar: 'No ha entrado', fuera: 'Fuera' };
+
+export interface FilaSeguimiento extends ParticipanteSeguimiento {
+  dias: DiaSeguimiento[];
+  entregadas: number;
+  abiertas: number;
+  situacion: Situacion;
+}
+
+export interface Seguimiento {
+  /** Los días con misiones publicadas, en orden. */
+  dias: number[];
+  filas: FilaSeguimiento[];
+  resumen: { personas: number; entraron: number; alDia: number; atrasadas: number; sinEntrar: number; fuera: number };
+}
+
+type MisionSeguimiento = Pick<MisionPanel, 'id' | 'titulo' | 'dia' | 'estado' | 'modoProgramacion' | 'fechaLanzamiento' | 'diaRelativo'>;
+
+const ORDEN_SITUACION: Record<Situacion, number> = { atrasada: 0, al_dia: 1, sin_entrar: 2, fuera: 3 };
+
+/**
+ * La cuadrícula de Seguimiento: cada persona por día («entregó todo», «una parte», «pendiente», «todavía no se abre», «no ha
+ * entrado») a partir de las misiones publicadas, de cuándo entró cada quien y de sus entregas. Una persona va «atrasada» si
+ * dejó pendiente un día que se abrió antes de hoy; «fuera» si está excluida, pausada o en abandono (se ve, pero no cuenta).
+ */
+export function armarSeguimiento(
+  participantes: ParticipanteSeguimiento[],
+  misiones: MisionSeguimiento[],
+  entregas: { participanteId: string; misionId: string }[],
+  hoy: string,
+): Seguimiento {
+  const vivas = misiones.filter((m) => m.estado === 'publicada');
+  const dias = [...new Set(vivas.map((m) => m.dia))].sort((a, b) => a - b);
+  const entregadasPor = new Map<string, Set<string>>();
+  for (const e of entregas) {
+    if (!entregadasPor.has(e.participanteId)) entregadasPor.set(e.participanteId, new Set());
+    entregadasPor.get(e.participanteId)!.add(e.misionId);
+  }
+
+  const filas = participantes.map((p): FilaSeguimiento => {
+    const hechas = entregadasPor.get(p.participanteId) ?? new Set<string>();
+    const fuera = !p.incluido || p.estadoParticipacion === 'pausado' || p.estadoParticipacion === 'abandono';
+    let atrasada = false;
+    const porDia = dias.map((dia): DiaSeguimiento => {
+      const delDia = vivas.filter((m) => m.dia === dia);
+      const abiertas = delDia.filter((m) => estaDisponible(m, p.fechaInicio, hoy));
+      const fechas = delDia.map((m) => fechaDisponible(m, p.fechaInicio)).filter((f): f is string => f !== null).sort();
+      const abreEl = fechas[0];
+      if (abiertas.length === 0) {
+        const sinEntrar = !p.fechaInicio && delDia.some((m) => m.modoProgramacion === 'relativo_inicio');
+        return { dia, estado: sinEntrar ? 'sin_entrar' : 'futuro', abiertas: 0, entregadas: 0, pendientes: [], abreEl };
+      }
+      const pendientes = abiertas.filter((m) => !hechas.has(m.id)).map((m) => ({ id: m.id, titulo: m.titulo }));
+      const entregadas = abiertas.length - pendientes.length;
+      const estado: EstadoDia = pendientes.length === 0 ? 'entrego' : entregadas > 0 ? 'parcial' : 'pendiente';
+      if (estado !== 'entrego' && abreEl && abreEl < hoy) atrasada = true;
+      return { dia, estado, abiertas: abiertas.length, entregadas, pendientes, abreEl };
+    });
+    const abiertasTotal = porDia.reduce((t, d) => t + d.abiertas, 0);
+    const entregadasTotal = porDia.reduce((t, d) => t + d.entregadas, 0);
+    const situacion: Situacion = fuera ? 'fuera' : (!p.fechaInicio && abiertasTotal === 0) ? 'sin_entrar' : atrasada ? 'atrasada' : 'al_dia';
+    return { ...p, dias: porDia, abiertas: abiertasTotal, entregadas: entregadasTotal, situacion };
+  });
+  filas.sort((a, b) => ORDEN_SITUACION[a.situacion] - ORDEN_SITUACION[b.situacion] || a.nombre.localeCompare(b.nombre, 'es'));
+
+  const cuenta = (s: Situacion) => filas.filter((f) => f.situacion === s).length;
+  const dentro = filas.filter((f) => f.situacion !== 'fuera');
+  return {
+    dias,
+    filas,
+    resumen: {
+      personas: dentro.length,
+      entraron: dentro.filter((f) => !!f.fechaInicio).length,
+      alDia: cuenta('al_dia'),
+      atrasadas: cuenta('atrasada'),
+      sinEntrar: cuenta('sin_entrar'),
+      fuera: cuenta('fuera'),
+    },
+  };
+}
+
+/** «3 al día · 1 atrasada · 2 sin entrar» para el encabezado. */
+export function textoDeResumenSeguimiento(r: Seguimiento['resumen']): string {
+  if (r.personas === 0) return 'Todavía no hay nadie invitado';
+  const partes = [
+    `${r.alDia} al día`,
+    r.atrasadas ? `${r.atrasadas} ${r.atrasadas === 1 ? 'atrasada' : 'atrasadas'}` : '',
+    r.sinEntrar ? `${r.sinEntrar} sin entrar` : '',
+    r.fuera ? `${r.fuera} fuera` : '',
+  ].filter(Boolean);
+  return partes.join(' · ');
+}
+
+// ── Material: las fotos y las grabaciones de todas las entregas ────────────────────────────�
+
+interface BaseMaterial {
+  /** Única por entrega y archivo (una misma ruta no se repite entre entregas, pero por si acaso lleva la entrega). */
+  clave: string;
+  ruta: string;
+  /** Liga firmada (10 min); sin ella no se puede mostrar. */
+  url?: string;
+  entregaId: string;
+  participanteId: string;
+  participanteNombre: string;
+  misionId: string;
+  misionTitulo: string;
+  pasoId: string;
+  pasoTitulo: string;
+  dia: number;
+  entregadaAt?: string;
+}
+
+export interface FotoMaterial extends BaseMaterial {
+  /** La línea que escribió la persona con sus fotos (es una por paso, no por foto). */
+  linea?: string;
+  oscura: boolean;
+  /** Foto n de m dentro del paso. */
+  indice: number;
+  total: number;
+}
+
+export interface GrabacionMaterial extends BaseMaterial {
+  tipo: 'audio' | 'video';
+  segundos?: number;
+  transcripcion?: string;
+  sinVoz: boolean;
+}
+
+const porReciente = (a: { entregadaAt?: string }, b: { entregadaAt?: string }) => (b.entregadaAt ?? '').localeCompare(a.entregadaAt ?? '');
+
+/** Todas las fotos de las entregas, de la más reciente a la más vieja, con quién, qué misión, qué paso, su línea y su día. */
+export function fotosDeEntregas(entregas: Entrega[], diaDe: (misionId: string) => number | undefined): FotoMaterial[] {
+  const fotos: FotoMaterial[] = [];
+  for (const e of [...entregas].sort(porReciente)) {
+    for (const paso of e.pasos ?? []) {
+      if (paso.tipo !== 'foto') continue;
+      const r = respuestaDelPaso(e, paso.id);
+      if (!r || !('fotos' in r)) continue;
+      r.fotos.forEach((f, i) => {
+        const a = (e.archivos ?? []).find((x) => x.ruta === f.ruta);
+        fotos.push({
+          clave: `${e.id}:${f.ruta}`, ruta: f.ruta, url: a?.url,
+          entregaId: e.id, participanteId: e.participanteId, participanteNombre: e.participanteNombre,
+          misionId: e.misionId, misionTitulo: e.misionTitulo, pasoId: paso.id, pasoTitulo: paso.titulo,
+          dia: diaDe(e.misionId) ?? 1, entregadaAt: e.entregadaAt,
+          linea: r.texto?.trim() || undefined, oscura: f.aviso === 'oscura' || a?.aviso === 'oscura', indice: i + 1, total: r.fotos.length,
+        });
+      });
+    }
+  }
+  return fotos;
+}
+
+/** Todas las notas de voz y videos de las entregas, de la más reciente a la más vieja, con su transcripción si ya existe. */
+export function grabacionesDeEntregas(entregas: Entrega[], diaDe: (misionId: string) => number | undefined): GrabacionMaterial[] {
+  const lista: GrabacionMaterial[] = [];
+  for (const e of [...entregas].sort(porReciente)) {
+    for (const paso of e.pasos ?? []) {
+      if (paso.tipo !== 'voz' && paso.tipo !== 'video') continue;
+      const r = respuestaDelPaso(e, paso.id);
+      if (!r || !('audio' in r || 'video' in r)) continue;
+      const archivo = 'audio' in r ? r.audio : r.video;
+      const a = (e.archivos ?? []).find((x) => x.ruta === archivo.ruta);
+      lista.push({
+        clave: `${e.id}:${archivo.ruta}`, ruta: archivo.ruta, url: a?.url, tipo: 'audio' in r ? 'audio' : 'video',
+        entregaId: e.id, participanteId: e.participanteId, participanteNombre: e.participanteNombre,
+        misionId: e.misionId, misionTitulo: e.misionTitulo, pasoId: paso.id, pasoTitulo: paso.titulo,
+        dia: diaDe(e.misionId) ?? 1, entregadaAt: e.entregadaAt,
+        segundos: a?.segundos ?? archivo.segundos, transcripcion: a?.transcripcion, sinVoz: !!a?.sinVoz,
+      });
+    }
+  }
+  return lista;
+}
+
+/** Lo que se puede filtrar en Material (una opción por filtro; vacío = todo). */
+export interface FiltroMaterial {
+  misionId?: string;
+  participanteId?: string;
+  dia?: number;
+  /** «dimension=valor», como lo arma opcionesDePerfil. */
+  perfil?: string;
+  soloInspiradores?: boolean;
+}
+
+/** Aplica el filtro a fotos, grabaciones o entregas (cualquier cosa con persona, misión y día). */
+export function filtrarMaterial<T extends { participanteId: string; misionId: string; dia: number }>(
+  items: T[], f: FiltroMaterial, perfilDe: (participanteId: string) => Perfil | undefined = () => undefined, inspiradores: ReadonlySet<string> = new Set(),
+): T[] {
+  const [dimension, valor] = f.perfil ? (f.perfil.split('=') as [Dimension, string]) : [undefined, undefined];
+  return items.filter((x) =>
+    (!f.misionId || x.misionId === f.misionId)
+    && (!f.participanteId || x.participanteId === f.participanteId)
+    && (f.dia === undefined || x.dia === f.dia)
+    && (!dimension || perfilDe(x.participanteId)?.[dimension] === valor)
+    && (!f.soloInspiradores || inspiradores.has(x.participanteId)));
+}
+
+/** Las grabaciones que dicen una palabra (en la transcripción, el nombre o la misión), sin acentos ni mayúsculas. */
+export function buscarEnGrabaciones(grabaciones: GrabacionMaterial[], texto: string): GrabacionMaterial[] {
+  const t = normalizar(texto);
+  if (!t) return grabaciones;
+  return grabaciones.filter((g) => normalizar(`${g.transcripcion ?? ''} ${g.participanteNombre} ${g.misionTitulo}`).includes(t));
+}
+
+const normalizar = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+
+/** Las entregas con su día (para la lista «Todo» y sus filtros). */
+export const entregasConDia = (entregas: Entrega[], diaDe: (misionId: string) => number | undefined) =>
+  [...entregas].sort(porReciente).map((e) => ({ ...e, dia: diaDe(e.misionId) ?? 1 }));
+
+/** «0:42» para una grabación. */
+export function textoDeDuracion(segundos: number | undefined): string {
+  if (!segundos || segundos <= 0) return '';
+  const s = Math.round(segundos);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }

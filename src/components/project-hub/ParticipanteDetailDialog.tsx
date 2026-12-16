@@ -21,6 +21,8 @@ export interface ParticipanteFila {
   misionesAsignadas: number;
   misionesCompletadas: number;
   ultimaActividad?: string;
+  /** La estrella de Seguimiento y Material. */
+  inspirador?: boolean;
 }
 
 const ESTADOS = ['activo', 'pausado', 'completado', 'abandono'] as const;

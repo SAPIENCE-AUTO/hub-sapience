@@ -6,20 +6,21 @@ import { Badge } from '@/components/ui/badge';
 import { ArrowLeft, Plus } from 'lucide-react';
 import { PreworkParticipantesTab } from './PreworkParticipantesTab';
 import { PreworkMisionesTab } from './PreworkMisionesTab';
-import { PreworkRespuestasTab } from './PreworkRespuestasTab';
+import { SeguimientoTab } from './prework/SeguimientoTab';
+import { MaterialTab } from './prework/MaterialTab';
+import { AnalisisTab } from './prework/AnalisisTab';
 
-type InnerTab = 'misiones' | 'participantes' | 'respuestas';
+type InnerTab = 'plan' | 'personas' | 'seguimiento' | 'material' | 'analisis';
 
-// Orden a propósito: primero se arma el plan (las misiones por día), luego se invita
-// (para no invitar a nadie a un estudio todavía sin actividades), y al
-// final lo que ya entregaron y su análisis. "Participación" ya no es una
-// pestaña aparte — se fusionó dentro de Participantes (ver
-// PreworkParticipantesTab.tsx): status, progreso, entregas y follow-ups
-// de cada quien en un solo lugar.
-const INNER_TABS: { id: InnerTab; label: string }[] = [
-  { id: 'misiones', label: 'Plan' },
-  { id: 'participantes', label: 'Participantes' },
-  { id: 'respuestas', label: 'Entregas' },
+// Cinco secciones en el orden en que se usa un prework: primero se arma el plan (las misiones por día), luego se invita a la
+// gente, durante el estudio se sigue quién va al día (Seguimiento), se mira lo que llega (Material: fotos, voz y video, cada
+// entrega) y al final se pide el análisis con IA. Cada una tiene un solo trabajo; antes «Entregas» mezclaba todo.
+const INNER_TABS: { id: InnerTab; label: string; titulo: string }[] = [
+  { id: 'plan', label: 'Plan', titulo: 'Las misiones por día' },
+  { id: 'personas', label: 'Personas', titulo: 'Invitar y la liga de entrada' },
+  { id: 'seguimiento', label: 'Seguimiento', titulo: 'Quién va al día, persona por día' },
+  { id: 'material', label: 'Material', titulo: 'Fotos, voz y video, y cada entrega' },
+  { id: 'analisis', label: 'Análisis', titulo: 'Resumen del estudio con IA' },
 ];
 
 interface Estudio {
@@ -35,13 +36,13 @@ interface Estudio {
  * "Prework" (estudios) — cada uno con su propio nombre, participantes y
  * misiones, independientes entre sí (p.ej. "Oleada 1" y "Oleada 2" del mismo
  * proyecto). Esta pantalla primero lista los estudios existentes; al elegir
- * uno entra a sus sub-pestañas Misiones/Participantes/Análisis.
+ * uno entra a sus cinco secciones: Plan, Personas, Seguimiento, Material y Análisis.
  */
 export function PreworkPanel({ proyectoId }: { proyectoId?: string }) {
   const [estudios, setEstudios] = useState<Estudio[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Estudio | null>(null);
-  const [innerTab, setInnerTab] = useState<InnerTab>('misiones');
+  const [innerTab, setInnerTab] = useState<InnerTab>('plan');
   const [nuevoNombre, setNuevoNombre] = useState('');
   const [creando, setCreando] = useState(false);
 
@@ -99,15 +100,17 @@ export function PreworkPanel({ proyectoId }: { proyectoId?: string }) {
           <span className="text-sm font-semibold">{selected.nombre}</span>
           <Badge variant={selected.activo ? 'default' : 'secondary'}>{selected.activo ? 'activo' : 'inactivo'}</Badge>
         </div>
-        <div className="flex items-center gap-1 border-b px-3 py-1.5 flex-shrink-0">
+        {/* Cinco pestañas no caben en un celular: la fila se desliza en vez de cortarse. */}
+        <div className="flex items-center gap-1 overflow-x-auto whitespace-nowrap border-b px-3 py-1.5 flex-shrink-0">
           {INNER_TABS.map(tab => {
             const active = innerTab === tab.id;
             return (
               <button
                 key={tab.id}
+                title={tab.titulo}
                 onClick={() => setInnerTab(tab.id)}
                 className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
-                  active ? 'bg-primary text-white' : 'text-muted-foreground hover:text-foreground hover:bg-muted'
+                  active ? 'bg-[#0F3D4D] text-white' : 'text-muted-foreground hover:text-foreground hover:bg-muted'
                 }`}
               >
                 {tab.label}
@@ -116,9 +119,11 @@ export function PreworkPanel({ proyectoId }: { proyectoId?: string }) {
           })}
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto">
-          {innerTab === 'misiones' && <PreworkMisionesTab estudioId={selected.id} />}
-          {innerTab === 'participantes' && <PreworkParticipantesTab estudioId={selected.id} />}
-          {innerTab === 'respuestas' && <PreworkRespuestasTab estudioId={selected.id} />}
+          {innerTab === 'plan' && <PreworkMisionesTab estudioId={selected.id} />}
+          {innerTab === 'personas' && <PreworkParticipantesTab estudioId={selected.id} />}
+          {innerTab === 'seguimiento' && <SeguimientoTab estudioId={selected.id} />}
+          {innerTab === 'material' && <MaterialTab estudioId={selected.id} />}
+          {innerTab === 'analisis' && <AnalisisTab estudioId={selected.id} />}
         </div>
       </div>
     );
