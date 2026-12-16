@@ -14,6 +14,10 @@ const archivoSchema = z.object({
   nombre: z.string().optional(),
   segundos: z.number().optional(),
   transcripcion: z.string().optional(),
+  /** La nota de voz o el video no tenían voz (el transcriptor no oyó nada): no hay transcripción ni la va a haber. */
+  sinVoz: z.boolean().optional(),
+  /** La foto salió casi negra y la persona la dejó así. */
+  aviso: z.enum(['oscura']).optional(),
   /** Liga firmada para verlo u oírlo (10 minutos). */
   url: z.string().optional(),
 });
@@ -109,7 +113,7 @@ export default createEndpoint({
           contenido: r.contenido,
           archivos: archivosDe(r).map((a) => ({
             pasoId: a.pasoId ?? '', tipo: a.tipo ?? 'foto', ruta: a.ruta, nombre: a.nombre, segundos: a.segundos,
-            transcripcion: a.transcripcion, url: urls[a.ruta],
+            transcripcion: a.transcripcion, ...(a.sinVoz ? { sinVoz: true } : {}), ...(a.aviso ? { aviso: a.aviso } : {}), url: urls[a.ruta],
           })),
           estado: r.estado,
           transcripcion: r.transcripcion ?? undefined,

@@ -4,8 +4,9 @@
 // uso: node server/node_modules/.bin/tsx server/scripts/test-prework-portal.ts
 import assert from 'node:assert/strict';
 import {
-  agruparPortal, describirRespuesta, elegirMimeAudio, esNoAutorizado, estadoTarjeta, fechaCorta, formatearSegundos, mensajeDeError, modoDePasos,
-  primerNombre, sePuedeAbrir, sinLeer, subtituloTarjeta, textoDePalabras, textoDia, textoSeAbre, type MisionPortal,
+  agruparPortal, AVISO_FOTO_OSCURA, AVISO_SIN_VOZ, BARRAS_DEL_MEDIDOR, barrasDeNivel, describirRespuesta, elegirMimeAudio, esNoAutorizado, estadoTarjeta,
+  fechaCorta, formatearSegundos, fotosOscuras, fotosPorRevisar, hayVoz, mensajeDeError, modoDePasos, nivelDeMuestras, primerNombre, sePuedeAbrir, sinLeer,
+  subtituloTarjeta, textoDePalabras, textoDia, textoSeAbre, UMBRAL_VOZ, type MisionPortal,
 } from '../../src/lib/prework/portal';
 import { pasoNuevo, type PasoDe } from '../../src/lib/prework/tipos';
 import { plantilla } from '../../src/lib/prework/plantillas';
@@ -131,6 +132,73 @@ prueba('describirRespuesta: cada tipo en una línea', () => {
   assert.equal(describirRespuesta(pasoNuevo('ordenar', 'p1'), { orden: ['B', 'A'] }), '1. B · 2. A');
   assert.equal(describirRespuesta(pasoNuevo('opciones', 'p1'), { elegidas: ['Súper'], otro: 'tianguis' }), 'Súper, Otro: tianguis');
   assert.equal(describirRespuesta(pasoNuevo('texto', 'p1'), undefined), '');
+});
+
+// ── Nota de voz sin sonido ──────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Una ventana de muestras como la da el micrófono: bytes 0–255 con el silencio en 128. */
+const ventana = (valor: (i: number) => number, largo = 1024) => Uint8Array.from({ length: largo }, (_, i) => valor(i));
+
+prueba('nivelDeMuestras: el silencio (todo 128) da 0, el tope del micrófono casi 1, ±13 alrededor de 128 cerca de 0.1 y sin muestras 0', () => {
+  assert.equal(nivelDeMuestras(ventana(() => 128)), 0);
+  const tope = nivelDeMuestras(ventana((i) => (i % 2 ? 255 : 0)));
+  assert.ok(tope > 0.99 && tope <= 1, `tope ${tope}`);
+  const bajito = nivelDeMuestras(ventana((i) => (i % 2 ? 141 : 115)));
+  assert.ok(Math.abs(bajito - 0.1) < 0.005, `bajito ${bajito}`);
+  assert.equal(nivelDeMuestras(new Uint8Array(0)), 0);
+  // El zumbido de un cuarto (±2 alrededor de 128, unos 0.016) se queda debajo del umbral; ±3 (unos 0.023) ya cuenta como algo.
+  assert.equal(hayVoz(nivelDeMuestras(ventana((i) => (i % 2 ? 130 : 126)))), false);
+  assert.equal(hayVoz(nivelDeMuestras(ventana((i) => (i % 2 ? 131 : 125)))), true);
+});
+
+prueba('hayVoz: un micrófono tapado o el ruido del cuarto no pasan, una voz bajita sí, y el umbral se puede cambiar', () => {
+  assert.equal(UMBRAL_VOZ, 0.02);
+  assert.equal(hayVoz(0), false);
+  assert.equal(hayVoz(0.005), false);
+  assert.equal(hayVoz(0.019), false);
+  assert.equal(hayVoz(0.02), true);
+  assert.equal(hayVoz(0.2), true);
+  assert.equal(hayVoz(0.03, 0.05), false);
+  assert.equal(hayVoz(0.05, 0.05), true);
+});
+
+prueba('barrasDeNivel: la primera barrita prende justo en el umbral y las cinco con una voz fuerte', () => {
+  assert.equal(BARRAS_DEL_MEDIDOR, 5);
+  assert.equal(barrasDeNivel(0), 0);
+  assert.equal(barrasDeNivel(0.019), 0);
+  assert.equal(barrasDeNivel(UMBRAL_VOZ), 1);
+  assert.equal(barrasDeNivel(0.05), 2);
+  assert.equal(barrasDeNivel(0.1), 3);
+  assert.equal(barrasDeNivel(0.2), 4);
+  assert.equal(barrasDeNivel(0.35), 5);
+  assert.equal(barrasDeNivel(1), 5);
+});
+
+// ── Fotos que salieron casi negras ──────────────────────────────────────────────────────────────────────────────────────
+
+prueba('fotosOscuras y fotosPorRevisar: cada foto oscura lleva su aviso hasta que la persona la toma otra vez o la deja así', () => {
+  const fotos = [{ ruta: 'a', aviso: 'oscura' as const }, { ruta: 'b', nombre: 'refri.jpg' }, { ruta: 'c', aviso: 'oscura' as const }];
+  assert.equal(fotosOscuras(fotos), 2);
+  assert.equal(fotosOscuras([]), 0);
+  assert.deepEqual(fotosPorRevisar(fotos, []).map((f) => f.ruta), ['a', 'c']);
+  // «Dejarla así» esconde solo ese aviso; la foto sigue en la respuesta con su marca.
+  assert.deepEqual(fotosPorRevisar(fotos, ['a']).map((f) => f.ruta), ['c']);
+  assert.equal(fotosOscuras(fotos), 2);
+  // Subir otra foto normal no borra el aviso pendiente.
+  assert.deepEqual(fotosPorRevisar([...fotos, { ruta: 'd' }], ['a']).map((f) => f.ruta), ['c']);
+  // «Tomar otra» la quita de la respuesta y con ella se va el aviso.
+  assert.deepEqual(fotosPorRevisar(fotos.filter((f) => f.ruta !== 'c'), ['a']), []);
+  assert.deepEqual(fotosPorRevisar(fotos, new Set(['a', 'c'])), []);
+  assert.deepEqual(fotosPorRevisar([{ ruta: 'x' }, { ruta: 'y' }], []), []);
+});
+
+prueba('los avisos al participante son cortos, de tú y sin tecnicismos', () => {
+  for (const t of [AVISO_SIN_VOZ, AVISO_FOTO_OSCURA]) {
+    assert.ok(t.length < 120, t);
+    assert.doesNotMatch(t, /RMS|AudioContext|MediaRecorder|umbral|nivel|servidor|usted/i);
+  }
+  assert.match(AVISO_SIN_VOZ, /graba de nuevo\.$/);
+  assert.match(AVISO_FOTO_OSCURA, /¿La tomas otra vez\?$/);
 });
 
 console.log(`\n${n - fallas} de ${n} pruebas pasaron${fallas ? `, ${fallas} FALLARON` : ''}`);

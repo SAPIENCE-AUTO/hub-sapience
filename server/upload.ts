@@ -6,6 +6,7 @@ import { Suppliers, pool } from './compat';
 import { verifySessionToken } from './preworkAuth';
 import { subirFoto } from '../src/serverUtils/formularios/storage';
 import { CARPETA_ESTIMULOS as CARPETA_ESTIMULOS_PREWORK, carpetaDe as carpetaDePrework, subirArchivo as subirArchivoPrework } from '../src/serverUtils/prework/storage';
+import { revisarFoto } from '../src/serverUtils/prework/fotos';
 
 /**
  * POST /api/upload — ruta dedicada, NO pasa por el dispatcher genérico de
@@ -135,13 +136,17 @@ uploadApp.post(
         return c.json({ message: `El archivo pesa más de ${MAX_ARCHIVO_PREWORK / (1024 * 1024)} MB; graba un video más corto o elige otra foto` }, 413);
       }
       const ruta = `${carpetaDePrework(sesion.participanteId)}${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${sanitizeFilename(file.name)}`;
+      const datos = Buffer.from(await file.arrayBuffer());
+      // Una foto casi negra (lente tapado, sin luz) se sube igual, pero se le avisa a la persona en el momento para que la repita
+      // (captura/Foto.tsx); si la deja, el aviso viaja con la foto y el equipo y la IA lo ven.
+      const aviso = tipo.startsWith('image/') ? await revisarFoto(datos) : undefined;
       try {
-        await subirArchivoPrework(ruta, Buffer.from(await file.arrayBuffer()), tipo);
+        await subirArchivoPrework(ruta, datos, tipo);
       } catch (err) {
         console.error('[upload] Falló un archivo de Prework', { ruta, error: (err as Error).message });
         return c.json({ message: 'No se pudo subir el archivo' }, 500);
       }
-      return c.json({ fileUrl: ruta, name: file.name, size: file.size, mimeType: tipo });
+      return c.json({ fileUrl: ruta, name: file.name, size: file.size, mimeType: tipo, ...(aviso ? { aviso } : {}) });
     }
 
     if (portalToken) {

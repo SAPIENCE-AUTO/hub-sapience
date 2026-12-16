@@ -37,12 +37,22 @@ export function RespuestaDetailDialog({
   const [enviandoSeguimiento, setEnviandoSeguimiento] = useState(false);
 
   if (!respuesta) return null;
+  // El análisis guardado aguanta los dos formatos: los nuevos traen porPaso y sinLeer; los de antes del 16-dic-2026 solo
+  // resumen, sentimiento y tagsSugeridos.
+  const analisis = respuesta.analisisAi;
+  const tagsSugeridos = analisis?.tagsSugeridos ?? [];
 
   const handleTranscribir = async () => {
     setTranscribiendo(true);
     try {
       const r = await transcribirPreworkRespuesta({ respuestaId: respuesta.id });
-      toast.success(r.transcritos > 0 ? 'Transcripción lista' : 'No había nada nuevo que transcribir');
+      // sinVoz: grabaciones en las que no se escuchó nada (no hay transcripción ni la va a haber).
+      const transcritos = Number(r.transcritos ?? 0);
+      const sinVoz = Number(r.sinVoz ?? 0);
+      if (transcritos > 0 && sinVoz > 0) toast.success(`Transcripción lista; ${sinVoz === 1 ? 'una grabación no tenía voz' : `${sinVoz} grabaciones no tenían voz`}`);
+      else if (sinVoz > 0) toast.info('La grabación no tiene voz: no hay nada que transcribir');
+      else if (transcritos > 0) toast.success('Transcripción lista');
+      else toast.info('No había nada nuevo que transcribir');
       onUpdated();
     } catch (err) {
       toast.error((err as Error).message || 'No se pudo transcribir');
@@ -166,24 +176,42 @@ export function RespuestaDetailDialog({
             <div className="flex items-center justify-between">
               <p className="text-xs font-medium text-muted-foreground">Análisis con IA</p>
               <Button size="sm" variant="outline" onClick={handleAnalizar} disabled={analizando}>
-                {analizando ? 'Analizando…' : respuesta.analisisAi ? 'Volver a analizar' : 'Analizar con IA'}
+                {analizando ? 'Analizando…' : analisis ? 'Volver a analizar' : 'Analizar con IA'}
               </Button>
             </div>
-            {respuesta.analisisAi && (
-              <div className="space-y-2 rounded-md border p-3">
-                <Badge variant={SENTIMIENTO_VARIANT[respuesta.analisisAi.sentimiento] ?? 'secondary'}>
-                  {respuesta.analisisAi.sentimiento}
-                </Badge>
-                <p className="text-sm">{respuesta.analisisAi.resumen}</p>
-                {respuesta.analisisAi.tagsSugeridos?.length > 0 && (
+            {analisis && (
+              <div className="space-y-2.5 rounded-md border p-3">
+                {analisis.sentimiento && (
+                  <Badge variant={SENTIMIENTO_VARIANT[analisis.sentimiento] ?? 'secondary'}>{analisis.sentimiento}</Badge>
+                )}
+                <p className="text-sm leading-relaxed">{analisis.resumen}</p>
+                {!!analisis.porPaso?.length && (
+                  <ul className="space-y-1">
+                    {analisis.porPaso.map((p, i) => (
+                      <li key={i} className="text-sm leading-snug">
+                        <span className="font-semibold">{p.paso}:</span> {p.loQueHay}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {!!analisis.sinLeer?.length && (
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-amber-700">No se pudo leer</p>
+                    <ul className="list-disc space-y-0.5 pl-4 text-sm text-amber-700">
+                      {analisis.sinLeer.map((s, i) => <li key={i}>{s}</li>)}
+                    </ul>
+                  </div>
+                )}
+                {tagsSugeridos.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
-                    {respuesta.analisisAi.tagsSugeridos.map(s => (
+                    {tagsSugeridos.map(s => (
                       <button type="button" key={s} onClick={() => handleToggleTag(s)}>
                         <Badge variant="outline" className="cursor-pointer hover:bg-muted">+ {s}</Badge>
                       </button>
                     ))}
                   </div>
                 )}
+                {analisis.generadoAt && <p className="text-[11px] text-muted-foreground">Generado {textoDeHace(analisis.generadoAt)}</p>}
               </div>
             )}
           </div>

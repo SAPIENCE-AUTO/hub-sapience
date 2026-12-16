@@ -336,6 +336,10 @@ export interface ArchivoEntrega {
   nombre?: string;
   segundos?: number;
   transcripcion?: string;
+  /** La grabación no tenía voz: no hay transcripción ni la va a haber. */
+  sinVoz?: boolean;
+  /** La foto salió casi negra y la persona la dejó así. */
+  aviso?: 'oscura';
   /** Liga firmada (10 min); sin ella no se puede mostrar. */
   url?: string;
 }
@@ -354,23 +358,47 @@ export interface Entrega {
   estado: string;
   transcripcion?: string;
   transcripcionGeneradaAt?: string;
-  analisisAi?: { resumen: string; sentimiento: string; tagsSugeridos: string[] };
+  /** El análisis con IA guardado (AnalisisEntrega de src/serverUtils/prework/analisis.ts); los de antes del 16-dic-2026 traen además sentimiento. */
+  analisisAi?: AnalisisEntregaGuardado;
   entregadaAt?: string;
   tags: { id: string; nombre: string; color?: string }[];
+}
+
+/** Lo que guarda analizarPreworkRespuesta. porPaso y sinLeer llegaron el 16-dic-2026; sentimiento es de los análisis viejos. */
+export interface AnalisisEntregaGuardado {
+  resumen: string;
+  porPaso?: { paso: string; loQueHay: string }[];
+  sinLeer?: string[];
+  tagsSugeridos?: string[];
+  sentimiento?: string;
+  generadoAt?: string;
+}
+
+/** Lo que contesta analizarPreworkEstudio (streaming). */
+export interface AnalisisEstudio {
+  resumenGeneral: string;
+  porMision: { mision: string; loQueSeVe: string }[];
+  porPersona: { persona: string; loQueDice: string }[];
+  temas: { tema: string; detalle: string }[];
+  sinLeer: string[];
+  alertas: string[];
 }
 
 export const respuestaDelPaso = (e: Pick<Entrega, 'contenido'>, pasoId: string): RespuestaPaso | undefined => e.contenido?.pasos?.[pasoId];
 export const archivosDelPaso = (e: Pick<Entrega, 'archivos'>, pasoId: string): ArchivoEntrega[] => (e.archivos ?? []).filter((a) => a.pasoId === pasoId);
 
 /** Si hay una nota de voz o un video sin transcribir. */
-export const faltaTranscribir = (e: Pick<Entrega, 'archivos'>) => (e.archivos ?? []).some((a) => (a.tipo === 'audio' || a.tipo === 'video') && !a.transcripcion);
+export const faltaTranscribir = (e: Pick<Entrega, 'archivos'>) => (e.archivos ?? []).some((a) => (a.tipo === 'audio' || a.tipo === 'video') && !a.transcripcion && !a.sinVoz);
 
 /** Una línea por paso, para listas: «2 fotos — «arriba y la puerta»». */
 export function lineaDeRespuesta(paso: Paso, r: RespuestaPaso | undefined, archivos: ArchivoEntrega[]): string {
   if (!r) return 'Sin contestar';
-  if ('fotos' in r) return `${r.fotos.length} foto${r.fotos.length === 1 ? '' : 's'}${r.texto ? ` — «${r.texto}»` : ''}`;
-  if ('audio' in r) { const t = archivos.find((a) => a.ruta === r.audio.ruta)?.transcripcion; return t ? `«${t}»` : 'Nota de voz sin transcribir'; }
-  if ('video' in r) { const t = archivos.find((a) => a.ruta === r.video.ruta)?.transcripcion; return t ? `Video: «${t}»` : 'Video sin transcribir'; }
+  if ('fotos' in r) {
+    const oscuras = r.fotos.filter((f) => f.aviso === 'oscura').length;
+    return `${r.fotos.length} foto${r.fotos.length === 1 ? '' : 's'}${oscuras ? ` (${oscuras === 1 && r.fotos.length === 1 ? 'muy oscura' : `${oscuras} muy oscura${oscuras === 1 ? '' : 's'}`})` : ''}${r.texto ? ` — «${r.texto}»` : ''}`;
+  }
+  if ('audio' in r) { const a = archivos.find((x) => x.ruta === r.audio.ruta); return a?.transcripcion ? `«${a.transcripcion}»` : a?.sinVoz ? 'Nota de voz sin sonido' : 'Nota de voz sin transcribir'; }
+  if ('video' in r) { const a = archivos.find((x) => x.ruta === r.video.ruta); return a?.transcripcion ? `Video: «${a.transcripcion}»` : a?.sinVoz ? 'Video sin sonido' : 'Video sin transcribir'; }
   if ('texto' in r) return `«${r.texto}»`;
   if ('valor' in r) {
     const escala = paso.tipo === 'escala' ? `${r.valor} de ${paso.config.max}` : String(r.valor);

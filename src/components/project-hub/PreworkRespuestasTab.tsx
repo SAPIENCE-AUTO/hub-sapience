@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { getPreworkRespuestas, getPreworkMisiones, getPreworkTags, getPreworkPerfilesEstudio, analizarPreworkEstudio } from 'zite-endpoints-sdk';
+import { Sparkles, Square } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
 import { getGroupColor } from '@/components/table/tableUtils';
-import { resumenDeEntrega, textoDeHace } from '@/lib/prework/panel';
+import { resumenDeEntrega, textoDeHace, type AnalisisEstudio } from '@/lib/prework/panel';
+import { Progreso } from '../propuestas/PasoUi';
+import { useLlamadaLarga } from '../propuestas/useLlamadaLarga';
 import { RespuestaDetailDialog, type Respuesta } from './RespuestaDetailDialog';
 import { COLOR_ESTADO_ENTREGA, ICONO_PASO } from './prework/iconos';
 import { useRealtimePreworkModerador } from '@/hooks/useRealtimePrework';
@@ -25,37 +28,12 @@ const VISTAS: { id: Vista; label: string }[] = [
   { id: 'lista', label: 'Por entrega' }, { id: 'mision', label: 'Por misión' }, { id: 'persona', label: 'Por persona' },
 ];
 
-const SENTIMIENTO_COLOR: Record<string, string> = {
-  positivo: 'hsl(var(--primary))', neutral: 'hsl(var(--muted-foreground))', negativo: 'hsl(var(--destructive))',
-};
-
 // Colores para valores de perfil (género/edad/NSE/región): la misma paleta validada de grupos (GROUP_COLORS/getGroupColor,
 // la de Gantt/Timeline) en orden fijo de aparición, nunca al azar.
 const PERFIL_COLOR_IDS = ['blue-2', 'orange-2', 'green-2', 'purple-2', 'red-2', 'yellow-2', 'blue-4', 'orange-4', 'green-4', 'purple-4'];
 
 const ALL = '__all__';
 const SIN_COMPARAR = '__none__';
-
-function BarList({ items, colorFor }: { items: { label: string; count: number }[]; colorFor?: (label: string) => string }) {
-  const max = Math.max(1, ...items.map(i => i.count));
-  if (items.length === 0) return <p className="text-xs text-muted-foreground">Sin datos todavía.</p>;
-  return (
-    <div className="space-y-1">
-      {items.map(i => (
-        <div key={i.label} className="flex items-center gap-2 text-xs">
-          <span className="w-20 truncate text-muted-foreground" title={i.label}>{i.label}</span>
-          <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full rounded-full"
-              style={{ width: `${(i.count / max) * 100}%`, background: colorFor ? colorFor(i.label) : 'hsl(var(--primary))' }}
-            />
-          </div>
-          <span className="w-6 text-right tabular-nums text-muted-foreground">{i.count}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 function FilaEntrega({ r, mostrarMision, mostrarPersona, onAbrir }: { r: Respuesta; mostrarMision: boolean; mostrarPersona: boolean; onAbrir: () => void }) {
   const iconos = [...new Set((r.pasos ?? []).map((p) => p.tipo))].slice(0, 4);
@@ -81,6 +59,68 @@ function FilaEntrega({ r, mostrarMision, mostrarPersona, onAbrir }: { r: Respues
   );
 }
 
+/** Un título chico de sección dentro de la tarjeta del análisis. */
+function TituloAnalisis({ children }: { children: React.ReactNode }) {
+  return <p className="text-xs font-semibold uppercase tracking-wide text-[#0F3D4D]">{children}</p>;
+}
+
+/** Un renglón «**Nombre:** lo que se vio» de las listas del análisis. */
+function RenglonAnalisis({ titulo, texto }: { titulo: string; texto: string }) {
+  return (
+    <li className="text-sm leading-snug">
+      <span className="font-semibold">{titulo}:</span> {texto}
+    </li>
+  );
+}
+
+/** Lo que contestó analizarPreworkEstudio, en una tarjeta: el resumen, por misión y por persona (dos columnas en pantalla ancha), temas, lo que no se pudo leer y a qué dar seguimiento. */
+function AnalisisDelEstudio({ analisis }: { analisis: AnalisisEstudio }) {
+  const porMision = analisis.porMision ?? [];
+  const porPersona = analisis.porPersona ?? [];
+  const temas = analisis.temas ?? [];
+  const sinLeer = analisis.sinLeer ?? [];
+  const alertas = analisis.alertas ?? [];
+  return (
+    <div className="space-y-4 rounded-lg border bg-muted/20 p-4">
+      {analisis.resumenGeneral && <p className="text-sm leading-relaxed">{analisis.resumenGeneral}</p>}
+      {(porMision.length > 0 || porPersona.length > 0) && (
+        <div className="grid gap-4 md:grid-cols-2">
+          {porMision.length > 0 && (
+            <section className="space-y-1.5">
+              <TituloAnalisis>Por misión</TituloAnalisis>
+              <ul className="space-y-1.5">{porMision.map((m, i) => <RenglonAnalisis key={i} titulo={m.mision} texto={m.loQueSeVe} />)}</ul>
+            </section>
+          )}
+          {porPersona.length > 0 && (
+            <section className="space-y-1.5">
+              <TituloAnalisis>Por persona</TituloAnalisis>
+              <ul className="space-y-1.5">{porPersona.map((p, i) => <RenglonAnalisis key={i} titulo={p.persona} texto={p.loQueDice} />)}</ul>
+            </section>
+          )}
+        </div>
+      )}
+      {temas.length > 0 && (
+        <section className="space-y-1.5">
+          <TituloAnalisis>Temas</TituloAnalisis>
+          <ul className="space-y-1.5">{temas.map((t, i) => <RenglonAnalisis key={i} titulo={t.tema} texto={t.detalle} />)}</ul>
+        </section>
+      )}
+      {sinLeer.length > 0 && (
+        <section className="space-y-1.5">
+          <TituloAnalisis>No se pudo leer</TituloAnalisis>
+          <ul className="list-disc space-y-0.5 pl-4 text-sm text-amber-700">{sinLeer.map((s, i) => <li key={i}>{s}</li>)}</ul>
+        </section>
+      )}
+      {alertas.length > 0 && (
+        <section className="space-y-1.5">
+          <TituloAnalisis>Para dar seguimiento</TituloAnalisis>
+          <ul className="list-disc space-y-0.5 pl-4 text-sm">{alertas.map((a, i) => <li key={i}>{a}</li>)}</ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
 /** Las entregas del estudio: filtros, análisis con IA, segmentación por perfil y la lista (por entrega, por misión o por persona). */
 export function PreworkRespuestasTab({ estudioId }: { estudioId?: string }) {
   const [respuestas, setRespuestas] = useState<Respuesta[]>([]);
@@ -93,8 +133,11 @@ export function PreworkRespuestasTab({ estudioId }: { estudioId?: string }) {
   const [tagId, setTagId] = useState(ALL);
   const [vista, setVista] = useState<Vista>('lista');
   const [selected, setSelected] = useState<Respuesta | null>(null);
-  const [analizandoProyecto, setAnalizandoProyecto] = useState(false);
-  const [analisisProyecto, setAnalisisProyecto] = useState<{ resumenGeneral: string; temasPrincipales: { tema: string; detalle: string }[]; alertas: string[] } | null>(null);
+  // El análisis del estudio con IA: corre en streaming (tarda minutos) con el avance, «Detener» y el error en claro.
+  const [analisis, setAnalisis] = useState<AnalisisEstudio | null>(null);
+  const [errorAnalisis, setErrorAnalisis] = useState<string | null>(null);
+  const llamada = useLlamadaLarga();
+  const actual = useRef<{ cancelar: () => void } | null>(null);
 
   const [filtroPerfil, setFiltroPerfil] = useState<Record<Dimension, Set<string>>>({
     genero: new Set(), edad: new Set(), nse: new Set(), region: new Set(),
@@ -182,21 +225,6 @@ export function PreworkRespuestasTab({ estudioId }: { estudioId?: string }) {
     return [...map.values()];
   }, [vista, respuestasFiltradas]);
 
-  const porTag = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const r of respuestasFiltradas) for (const t of r.tags) counts.set(t.nombre, (counts.get(t.nombre) ?? 0) + 1);
-    return [...counts.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count).slice(0, 8);
-  }, [respuestasFiltradas]);
-
-  const porSentimiento = useMemo(() => {
-    const counts: Record<string, number> = { positivo: 0, neutral: 0, negativo: 0 };
-    for (const r of respuestasFiltradas) {
-      const s = r.analisisAi?.sentimiento;
-      if (s && s in counts) counts[s]++;
-    }
-    return (['positivo', 'neutral', 'negativo'] as const).map(label => ({ label, count: counts[label] }));
-  }, [respuestasFiltradas]);
-
   const comparacion = useMemo(() => {
     if (compararPor === SIN_COMPARAR) return null;
     const grupos = new Map<string, Respuesta[]>();
@@ -207,11 +235,8 @@ export function PreworkRespuestasTab({ estudioId }: { estudioId?: string }) {
       grupos.get(valor)!.push(r);
     }
     return [...grupos.entries()].map(([valor, rs]) => {
-      const sent: Record<string, number> = { positivo: 0, neutral: 0, negativo: 0 };
       const tagCounts = new Map<string, number>();
       for (const r of rs) {
-        const s = r.analisisAi?.sentimiento;
-        if (s && s in sent) sent[s]++;
         for (const t of r.tags) tagCounts.set(t.nombre, (tagCounts.get(t.nombre) ?? 0) + 1);
       }
       const topTag = [...tagCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
@@ -219,7 +244,6 @@ export function PreworkRespuestasTab({ estudioId }: { estudioId?: string }) {
         valor,
         totalRespuestas: rs.length,
         participantesUnicos: new Set(rs.map(r => r.participanteId)).size,
-        sentimiento: sent,
         topTag,
       };
     }).sort((a, b) => b.totalRespuestas - a.totalRespuestas);
@@ -227,16 +251,20 @@ export function PreworkRespuestasTab({ estudioId }: { estudioId?: string }) {
 
   const dimensionesComparables = DIMENSIONES.filter(d => valoresPorDimension[d.key].length >= 2);
 
-  const handleAnalizarProyecto = async () => {
+  // Igual que «Armar con IA»: el endpoint va reportando pasos; si lo detienen no es error y no se avisa nada.
+  const analizarEstudio = async () => {
     if (!estudioId) return;
-    setAnalizandoProyecto(true);
+    setErrorAnalisis(null);
     try {
-      const res = await analizarPreworkEstudio({ estudioId });
-      setAnalisisProyecto(res);
-    } catch (err) {
-      toast.error((err as Error).message || 'No se pudo generar el análisis');
+      const l = analizarPreworkEstudio({ estudioId });
+      actual.current = l;
+      const res = (await llamada.correr(l)) as AnalisisEstudio;
+      if (!res || typeof res.resumenGeneral !== 'string') throw new Error('La IA no devolvió el análisis. Vuelve a intentarlo.');
+      setAnalisis(res);
+    } catch (e) {
+      if ((e as { code?: string }).code !== 'DETENIDO') setErrorAnalisis((e as Error).message || 'No se pudo analizar el estudio.');
     } finally {
-      setAnalizandoProyecto(false);
+      actual.current = null;
     }
   };
 
@@ -268,29 +296,22 @@ export function PreworkRespuestasTab({ estudioId }: { estudioId?: string }) {
             </SelectContent>
           </Select>
         </div>
-        <Button size="sm" variant="outline" onClick={handleAnalizarProyecto} disabled={analizandoProyecto}>
-          {analizandoProyecto ? 'Analizando…' : 'Análisis con IA del estudio'}
-        </Button>
+        {llamada.corriendo ? (
+          <Button size="sm" variant="outline" onClick={() => actual.current?.cancelar()}>
+            <Square className="mr-1.5 h-3.5 w-3.5" />Detener
+          </Button>
+        ) : (
+          <Button size="sm" variant="outline" onClick={analizarEstudio} disabled={!estudioId}>
+            <Sparkles className="mr-1.5 h-4 w-4 text-[#F4C025]" />Analizar el estudio con IA
+          </Button>
+        )}
       </div>
 
-      {analisisProyecto && (
-        <div className="space-y-2 rounded-md border bg-muted/20 p-3">
-          <p className="text-sm font-medium">{analisisProyecto.resumenGeneral}</p>
-          <div className="grid gap-1.5 sm:grid-cols-2">
-            {analisisProyecto.temasPrincipales.map(t => (
-              <div key={t.tema} className="text-xs">
-                <span className="font-semibold">{t.tema}: </span>
-                <span className="text-muted-foreground">{t.detalle}</span>
-              </div>
-            ))}
-          </div>
-          {analisisProyecto.alertas.length > 0 && (
-            <ul className="list-disc pl-4 text-xs text-amber-600">
-              {analisisProyecto.alertas.map((a, i) => <li key={i}>{a}</li>)}
-            </ul>
-          )}
-        </div>
+      {llamada.corriendo && <Progreso pasos={llamada.pasos} segundos={llamada.segundos} />}
+      {errorAnalisis && !llamada.corriendo && (
+        <p className="rounded-md border border-[#C0392B]/30 bg-[#C0392B]/5 px-3 py-2 text-sm text-[#C0392B]">{errorAnalisis}</p>
       )}
+      {analisis && <AnalisisDelEstudio analisis={analisis} />}
 
       {DIMENSIONES.some(d => valoresPorDimension[d.key].length > 0) && (
         <div className="space-y-2 rounded-md border p-3">
@@ -318,17 +339,6 @@ export function PreworkRespuestasTab({ estudioId }: { estudioId?: string }) {
         </div>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="rounded-md border p-3">
-          <p className="mb-1.5 text-xs font-medium text-muted-foreground">Por tag ({respuestasFiltradas.length} entregas)</p>
-          <BarList items={porTag} />
-        </div>
-        <div className="rounded-md border p-3">
-          <p className="mb-1.5 text-xs font-medium text-muted-foreground">Por sentimiento (análisis con IA)</p>
-          <BarList items={porSentimiento} colorFor={(l) => SENTIMIENTO_COLOR[l] ?? 'hsl(var(--muted-foreground))'} />
-        </div>
-      </div>
-
       {dimensionesComparables.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center gap-2">
@@ -348,12 +358,6 @@ export function PreworkRespuestasTab({ estudioId }: { estudioId?: string }) {
                   <p className="text-sm font-semibold" style={{ color: colorForValor(compararPor as Dimension, c.valor) }}>{c.valor}</p>
                   <p className="text-xs text-muted-foreground">{c.totalRespuestas} entrega(s) · {c.participantesUnicos} persona(s)</p>
                   {c.topTag && <p className="text-xs text-muted-foreground">Tag más frecuente: {c.topTag}</p>}
-                  <div className="mt-1.5">
-                    <BarList
-                      items={(['positivo', 'neutral', 'negativo'] as const).map(l => ({ label: l, count: c.sentimiento[l] }))}
-                      colorFor={(l) => SENTIMIENTO_COLOR[l] ?? 'hsl(var(--muted-foreground))'}
-                    />
-                  </div>
                 </div>
               ))}
             </div>

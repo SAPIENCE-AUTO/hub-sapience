@@ -8,7 +8,7 @@
 // La sesión que se entrega es el mismo token firmado de siempre (server/preworkAuth.ts), que vale 30 días en ese celular.
 import { createHmac, randomInt, timingSafeEqual } from 'crypto';
 import { pool } from '../../../server/compat';
-import { createSessionToken } from '../../../server/preworkAuth';
+import { createSessionToken, secretoDePrework } from '../../../server/preworkAuth';
 import { fechaHoyMexico } from '../../../server/preworkDate';
 import { correoDeCodigo, depsCorreo, remitentePrework } from './correo';
 
@@ -22,15 +22,9 @@ export const depsCodigo: { ahora: () => Date; generarCodigo: () => string } = {
   generarCodigo: () => String(randomInt(0, 1_000_000)).padStart(6, '0'),
 };
 
-const secreto = () => {
-  const s = process.env.PREWORK_SESSION_SECRET;
-  if (!s) throw new Error('Falta PREWORK_SESSION_SECRET');
-  return s;
-};
-
 export const normalizarCorreo = (email: string) => email.trim().toLowerCase();
 
-const hashDe = (participanteId: string, codigo: string) => createHmac('sha256', secreto()).update(`${participanteId}:${codigo}`).digest('hex');
+const hashDe = (participanteId: string, codigo: string) => createHmac('sha256', secretoDePrework()).update(`${participanteId}:${codigo}`).digest('hex');
 
 interface Fila {
   id: string; nombre: string; email: string;

@@ -397,6 +397,24 @@ await prueba('un correo mal escrito se rechaza antes de tocar la base', async ()
   await rechaza(() => ep.pedir.run({ email: 'no-es-correo' }, anonimo), 'email');
 });
 
+await prueba('sin PREWORK_SESSION_SECRET en el servidor, pedir el código y la sesión dicen en claro qué falta (no «Error interno»), y no se guarda ni se manda nada', async () => {
+  await ep.invitar.run({ estudioId: estudio.id, participantes: [{ nombre: 'Sin llave', email: 'sinllave@ejemplo.test' }], sinCorreo: true }, equipo);
+  const guardado = process.env.PREWORK_SESSION_SECRET;
+  const correosAntes = enviados.length;
+  delete process.env.PREWORK_SESSION_SECRET;
+  try {
+    await rechaza(() => ep.pedir.run({ email: 'sinllave@ejemplo.test' }, anonimo), 'falta PREWORK_SESSION_SECRET');
+    await rechaza(() => ep.misionesP.run({ token: 'abc.def' }, anonimo), 'falta PREWORK_SESSION_SECRET');
+  } finally {
+    process.env.PREWORK_SESSION_SECRET = guardado;
+  }
+  const p = await una(`select codigo_hash, codigo_pedido_at from prework_participantes where email = 'sinllave@ejemplo.test'`);
+  assert.ok(p && p.codigo_hash === null && p.codigo_pedido_at === null, 'no se guardó ningún código');
+  assert.equal(enviados.length, correosAntes, 'no salió ningún correo');
+  await pg.query(`delete from prework_asignaciones where prework_participante_id = (select id from prework_participantes where email = 'sinllave@ejemplo.test')`);
+  await pg.query(`delete from prework_participantes where email = 'sinllave@ejemplo.test'`);
+});
+
 // La sesión de Mariana para lo que sigue.
 ahora = new Date(ahora.getTime() + 61_000);
 proximoCodigo = '555666';
@@ -594,6 +612,142 @@ await prueba('sin llave de OpenAI una entrega con voz se guarda igual y queda si
   assert.equal(f.transcripcion, null);
 });
 
+
+// ── Lo que no se puede leer: grabaciones sin voz, fotos casi negras y el análisis honesto (transcribir.ts, fotos.ts, analisis.ts, analizarPrework*) ──
+console.log('\n— sin voz, foto oscura y análisis con IA —');
+const panel = await import('../../src/lib/prework/panel');
+const fotos = await import('../../src/serverUtils/prework/fotos');
+const analisis = await import('../../src/serverUtils/prework/analisis');
+const sharp = (await import('sharp')).default;
+(await import('../../src/serverUtils/guias/acceso')).reiniciarCuota();
+ep.analizarR = (await import('../../src/api/analizarPreworkRespuesta')).default;
+ep.analizarE = (await import('../../src/api/analizarPreworkEstudio')).default;
+let entregaSilencio = '';
+
+await prueba('transcripcionDudosa: lo que el transcriptor inventa con silencio se toma como «sin voz»; una frase de verdad no', () => {
+  const { transcripcionDudosa } = transcribir;
+  for (const t of ['', '   ', 'Он былем.', 'Gracias por ver el video', 'Subtítulos realizados por la comunidad de Amara.org', 'Thank you for watching!', 'sí sí sí sí sí sí sí', '...']) {
+    assert.equal(transcripcionDudosa(t), true, `«${t}»`);
+  }
+  assert.equal(transcripcionDudosa('hola', 20), true, 'una palabra para 20 segundos');
+  assert.equal(transcripcionDudosa('hola', 3), false, 'una palabra para 3 segundos puede ser real');
+  assert.equal(transcripcionDudosa('Hoy desayuné huevos con jamón y café, como siempre a las siete.', 12), false);
+  assert.equal(transcripcionDudosa('Gracias por ver cómo organizo mi refri: arriba van los lácteos, abajo las verduras y en la puerta las salsas que compramos en el súper.'), false, 'la frase inventada solo cuenta en textos cortos');
+  assert.equal(transcripcionDudosa('Pues mira, yo creo que no, no, no, la verdad no.'), false, 'repetir una palabra dentro de una frase real no es ruido');
+});
+
+await prueba('una grabación sin voz: el transcriptor «oye» «Он былем.», queda marcada sinVoz, sin transcripción, y el texto de la entrega y el equipo lo ven', async () => {
+  transcribir.depsTranscribir.transcribir = async () => 'Он былем.';
+  const r: any = await ep.entregar.run({ token, misionId: misionDiario, contenido: { pasos: { p1: { fotos: [{ ...miFoto('negra.jpg'), aviso: 'oscura' }] }, p2: { audio: { ruta: `prework/${mariana}/silencio.webm`, segundos: 25 } } } } }, anonimo);
+  await transcribir.esperarTranscripciones();
+  transcribir.depsTranscribir.transcribir = async (_a, nombre) => `transcripción de ${nombre}`;
+  entregaSilencio = r.id;
+  const f = await una(`select archivos, transcripcion from prework_respuestas where id = $1`, [r.id]);
+  assert.equal(f.archivos[0].aviso, 'oscura', 'el aviso de la foto viaja con el archivo');
+  assert.equal(f.archivos[1].sinVoz, true);
+  assert.equal(f.archivos[1].transcripcion, undefined, 'lo inventado no se guarda');
+  assert.ok(f.transcripcion.includes('(nota de voz sin sonido: no se escuchó nada)') && f.transcripcion.includes('muy oscura'), f.transcripcion);
+  const b: any = await ep.transcribir.run({ respuestaId: r.id }, equipo);
+  assert.equal(b.transcritos, 0);
+  assert.equal(b.sinVoz, 0, 'el botón no la reintenta: ya está marcada');
+  await pg.query(`update prework_respuestas set archivos = (select jsonb_agg(a - 'sinVoz') from jsonb_array_elements(archivos) a), transcripcion = null where id = $1`, [r.id]);
+  transcribir.depsTranscribir.transcribir = async () => 'Gracias por ver';
+  const b2: any = await ep.transcribir.run({ respuestaId: r.id }, equipo);
+  transcribir.depsTranscribir.transcribir = async (_a, nombre) => `transcripción de ${nombre}`;
+  assert.equal(b2.sinVoz, 1, 'el botón cuenta la grabación sin voz para que la pantalla lo diga');
+  assert.equal(b2.transcritos, 0);
+  const vista: any = await ep.respuestas.run({ estudioId: estudio.id, misionId: misionDiario }, equipo);
+  const e = vista.respuestas.find((x: any) => x.id === r.id)!;
+  assert.equal(e.archivos.find((a: any) => a.tipo === 'audio').sinVoz, true);
+  assert.equal(e.archivos.find((a: any) => a.tipo === 'foto').aviso, 'oscura');
+  assert.equal(panel.faltaTranscribir({ ...e, archivos: e.archivos }), false, 'una grabación sin voz no pide «Transcribir»');
+});
+
+await prueba('revisarFoto: una foto casi negra avisa «oscura», una normal o una de noche con algo de luz no, y un archivo que no es imagen no detiene nada', async () => {
+  const lisa = (r: number, g: number, b: number, w = 40, h = 30) => sharp({ create: { width: w, height: h, channels: 3, background: { r, g, b } } }).jpeg().toBuffer();
+  assert.equal(await fotos.revisarFoto(await lisa(4, 4, 6)), 'oscura');
+  assert.equal(await fotos.revisarFoto(await lisa(128, 128, 128)), undefined);
+  assert.equal(await fotos.revisarFoto(await lisa(40, 38, 45)), undefined, 'una foto de noche con algo de luz se deja pasar');
+  const brillo = await fotos.brilloDeImagen(await lisa(128, 128, 128));
+  assert.ok(brillo !== null && brillo > 120 && brillo < 136, `brillo ${brillo}`);
+  assert.equal(await fotos.brilloDeImagen(Buffer.from('esto no es una imagen')), null);
+  assert.equal(await fotos.revisarFoto(Buffer.from('esto no es una imagen')), undefined);
+  const chica = await fotos.fotoParaIA(await lisa(200, 100, 50, 3000, 2000));
+  assert.ok(chica && chica.brillo !== null && chica.brillo > 100);
+  const meta = await sharp(Buffer.from(chica!.base64, 'base64')).metadata();
+  assert.equal(meta.width, 1024, 'la IA recibe una copia de lado mayor 1024');
+  assert.equal(meta.format, 'jpeg');
+  assert.equal(await fotos.fotoParaIA(Buffer.from('x')), null);
+});
+
+let capturado: { usuario: any[]; sistema: string } | null = null;
+let respuestaIA: any = {};
+analisis.depsAnalisis.llamar = async ({ usuario, sistema, esquema }) => { capturado = { usuario, sistema }; return esquema.parse(respuestaIA); };
+analisis.depsAnalisis.leerFoto = async (ruta) => (ruta.includes('negra') ? { base64: 'AAAA', brillo: 6 } : { base64: 'BBBB', brillo: 118 });
+
+await prueba('analizar una entrega: la IA recibe las fotos como imagen, el texto paso por paso y la referencia; el resultado se guarda y el estado no cambia', async () => {
+  respuestaIA = { resumen: 'Mandó dos fotos de su refri abierto: leche, huevos y salsas en la puerta.', porPaso: [{ paso: 'Fotos de tu refri abierto', loQueHay: 'dos fotos con luz: lácteos arriba, salsas en la puerta' }], sinLeer: [], tagsSugeridos: ['refri lleno'] };
+  const antes = (await una(`select estado from prework_respuestas where id = $1`, [entregaRefri])).estado;
+  const r: any = await ep.analizarR.run({ respuestaId: entregaRefri }, equipo);
+  assert.equal(r.resumen, respuestaIA.resumen);
+  assert.deepEqual(r.tagsSugeridos, ['refri lleno']);
+  assert.deepEqual(r.sinLeer, []);
+  const u = capturado!.usuario;
+  assert.equal(u.filter((b) => b.type === 'image').length, 2, 'las dos fotos del refri van como imagen');
+  assert.equal(u.find((b) => b.type === 'image').source.media_type, 'image/jpeg');
+  const texto = u.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  assert.ok(texto.includes('Mariana') && texto.includes('Tu refri por dentro') && texto.includes('Foto 1 del paso «Fotos de tu refri abierto»') && texto.includes('va adjunta a continuación'), texto);
+  assert.ok(texto.includes('Paso 2 «¿Qué es lo que nunca falta en tu refri y por qué?» (texto): «'), 'el texto de la persona va entre comillas');
+  assert.ok(capturado!.sistema.includes('Solo lo que está en la evidencia') && capturado!.sistema.includes('No inventes rasgos de la persona'));
+  assert.ok(u[u.length - 1].text.includes('"resumen"'), 'el pedido con el formato va al final');
+  const f = await una(`select analisis_ai, estado from prework_respuestas where id = $1`, [entregaRefri]);
+  assert.equal(f.analisis_ai.resumen, respuestaIA.resumen);
+  assert.ok(f.analisis_ai.generadoAt && f.analisis_ai.modelo);
+  assert.equal(f.estado, antes, 'la IA no marca «revisada»: revisar es del equipo');
+  const vista: any = await ep.respuestas.run({ estudioId: estudio.id }, equipo);
+  assert.equal(vista.respuestas.find((x: any) => x.id === entregaRefri).analisisAi.resumen, respuestaIA.resumen);
+  await rechaza(() => ep.analizarR.run({ respuestaId: '00000000-0000-0000-0000-000000000000' }, equipo), 'Respuesta no encontrada');
+});
+
+await prueba('una entrega con la foto casi negra y la nota sin sonido no se manda a la IA: el análisis dice en claro que no hay nada que leer', async () => {
+  capturado = null;
+  const r: any = await ep.analizarR.run({ respuestaId: entregaSilencio }, equipo);
+  assert.equal(capturado, null, 'no se llamó a la IA');
+  assert.ok(r.resumen.includes('no hay nada que leer'), r.resumen);
+  assert.equal(r.sinLeer.length, 2, r.sinLeer.join(' | '));
+  assert.ok(r.sinLeer[0].includes('Foto 1 del paso «Foto del momento» de Mariana') && r.sinLeer[0].includes('casi negra'));
+  assert.ok(r.sinLeer[1].startsWith('Nota de voz del paso') && r.sinLeer[1].includes('sin sonido'));
+  assert.deepEqual(r.porPaso, []);
+  assert.deepEqual(r.tagsSugeridos, []);
+  assert.equal((await una(`select analisis_ai from prework_respuestas where id = $1`, [entregaSilencio])).analisis_ai.sinLeer.length, 2);
+});
+
+await prueba('analizar el estudio: todas las entregas en una lectura en streaming, lo ilegible en claro aunque la IA lo omita, y el tope de 40 fotos', async () => {
+  respuestaIA = { resumenGeneral: 'Cinco entregas de una persona: el refri y tres momentos de consumo.', porMision: [{ mision: 'Tu refri por dentro', loQueSeVe: 'dos fotos con luz' }], porPersona: [{ persona: 'Mariana', loQueDice: 'manda fotos y una nota' }], temas: [], sinLeer: [], alertas: [] };
+  const avances: any[] = [];
+  const r: any = await ep.analizarE.run({ estudioId: estudio.id }, equipo, (c: any) => avances.push(c));
+  assert.equal(r.resumenGeneral, respuestaIA.resumenGeneral);
+  assert.ok(r.sinLeer.some((s: string) => s.includes('casi negra')) && r.sinLeer.some((s: string) => s.includes('sin sonido')), 'lo que el servidor sabe que no se leyó va aunque la IA no lo diga: ' + r.sinLeer.join(' | '));
+  const u = capturado!.usuario;
+  assert.ok(u[0].text.includes('ESTUDIO «Prework desayunos»') && u[0].text.includes(' de 1 persona,'), u[0].text);
+  assert.ok(u.some((b) => b.type === 'text' && b.text.includes('ENTREGA 1 de ')));
+  assert.ok(u.filter((b) => b.type === 'image').length >= 3);
+  assert.ok(u.filter((b) => b.type === 'text').some((b) => b.text.includes('SIN SONIDO')));
+  assert.ok(u[u.length - 1].text.includes('"resumenGeneral"'));
+  assert.ok(avances.length >= 1, 'hubo latido en el streaming');
+  const muchas = { pasos: { p1: { fotos: Array.from({ length: 45 }, (_, i) => ({ ruta: `prework/x/f${i}.jpg` })) } } };
+  await analisis.analizarEstudio({ estudioNombre: 'E', proyectoNombre: 'P', entregas: [{ mision: { ...refri, pasos: [refri.pasos[0]] }, contenido: muchas, archivos: [], participanteNombre: 'Ana' }] });
+  assert.equal(capturado!.usuario.filter((b) => b.type === 'image').length, 40);
+  assert.equal(capturado!.usuario.filter((b) => b.type === 'text').map((b) => b.text).join('\n').split('no va adjunta').length - 1, 5);
+  await rechaza(() => analisis.analizarEstudio({ estudioNombre: 'E', proyectoNombre: 'P', entregas: [{ mision: momento, contenido: { pasos: { p1: { fotos: [{ ruta: 'prework/x/negra.jpg', aviso: 'oscura' }] }, p2: { audio: { ruta: 'prework/x/s.webm' } } } }, archivos: [{ ruta: 'prework/x/s.webm', pasoId: 'p2', tipo: 'audio', sinVoz: true }], participanteNombre: 'Ana' }] }), 'No hay nada que leer todavía');
+  await rechaza(() => ep.analizarE.run({ estudioId: estudioApagado.id }, equipo), 'No hay entregas todavía');
+  await rechaza(() => ep.analizarE.run({ estudioId: '00000000-0000-0000-0000-000000000000' }, equipo), 'Estudio no encontrado');
+});
+
+await prueba('unirSinLeer: lo del servidor primero y sin repetidos aunque la IA lo escriba distinto', () => {
+  assert.deepEqual(analisis.unirSinLeer(['Foto 1: salió negra'], ['foto 1: salió negra.', 'Nota de voz: sin sonido', ' ']), ['Foto 1: salió negra', 'Nota de voz: sin sonido']);
+});
+
 await prueba('el estatus de participación del panel cuenta lo abierto hoy y lo contestado', async () => {
   const r: any = await ep.status.run({ estudioId: estudio.id }, equipo);
   const m = r.participantes.find((p: any) => p.email === 'mariana@ejemplo.test')!;
@@ -615,7 +769,6 @@ await prueba('un correo con la liga general nunca lleva el código de nadie ni u
 
 // ── Armar con IA: de los insumos a las misiones (src/serverUtils/prework/{ia,insumos}.ts, getPreworkInsumos, savePreworkInsumos, generatePreworkPlan) ──
 const ia = await import('../../src/serverUtils/prework/ia');
-const panel = await import('../../src/lib/prework/panel');
 const { EntradaMisionZ: EntradaZ, revisarEntrada: revisarE } = await import('../../src/serverUtils/prework/misiones');
 const { reiniciarCuota } = await import('../../src/serverUtils/guias/acceso');
 ep.plan = (await import('../../src/api/generatePreworkPlan')).default;

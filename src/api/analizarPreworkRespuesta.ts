@@ -1,64 +1,43 @@
 import { z } from 'zod';
-import OpenAI from 'openai';
 import { createEndpoint, ZiteError, pool } from '../../server/compat';
+import { cuotaIA } from '../serverUtils/guias/acceso';
+import { AnalisisEntregaZ, MODELO_ANALISIS, analizarEntrega, contenidoSeguro } from '../serverUtils/prework/analisis';
 import { filaAMision, type FilaMision } from '../serverUtils/prework/misiones';
-import { textoDeRespuesta, tieneTextoParaAnalizar } from '../serverUtils/prework/texto';
-
-const analisisSchema = z.object({
-  resumen: z.string(),
-  sentimiento: z.enum(['positivo', 'neutral', 'negativo']),
-  tagsSugeridos: z.array(z.string()),
-});
+import type { ArchivoGuardado } from '../serverUtils/prework/transcribir';
 
 /**
- * Análisis IA de una sola entrega (resumen + sentimiento + tags sugeridos) a partir de su texto completo: cada paso con su
- * respuesta y la transcripción de las notas de voz. Las fotos no se leen todavía (ver docs/prework.md, lo que sigue).
+ * Análisis con IA de una entrega: la IA ve las fotos (reducidas) y lee las transcripciones y los textos paso por paso, con lo
+ * que no se puede leer dicho en claro (foto casi negra, nota sin sonido). Se guarda en analisis_ai. El estado de la entrega
+ * ya no cambia (antes se marcaba «revisada» sola; revisar es del equipo, no de la IA).
  */
 export default createEndpoint({
   authenticated: true,
-  description: 'Genera resumen/sentimiento/tags sugeridos de una entrega de Prework con IA',
+  description: 'Analiza una entrega de Prework con IA (fotos incluidas) y guarda el resultado',
   inputSchema: z.object({ respuestaId: z.string() }),
-  outputSchema: analisisSchema,
-  execute: async ({ input }) => {
-    const { rows } = await pool.query<{ contenido: unknown; archivos: unknown; mision: FilaMision }>(
-      `select r.contenido, r.archivos, row_to_json(m) as mision
-       from prework_respuestas r join prework_misiones m on m.id = r.mision_id
+  outputSchema: AnalisisEntregaZ,
+  execute: async ({ input, context }) => {
+    const { rows } = await pool.query<{ contenido: unknown; archivos: unknown; mision: FilaMision; participante_nombre: string; entregada_at: Date | string | null }>(
+      `select r.contenido, r.archivos, row_to_json(m) as mision, p.nombre as participante_nombre, r.entregada_at
+       from prework_respuestas r
+       join prework_misiones m on m.id = r.mision_id
+       join prework_participantes p on p.id = r.prework_participante_id
        where r.id = $1`,
       [input.respuestaId],
     );
-    const respuesta = rows[0];
-    if (!respuesta) throw new ZiteError({ code: 'NOT_FOUND', message: 'Respuesta no encontrada' });
-    const mision = filaAMision(respuesta.mision);
-    const fila = { contenido: respuesta.contenido, archivos: respuesta.archivos, pasos: mision.pasos };
-    if (!tieneTextoParaAnalizar(fila)) {
-      throw new ZiteError({ code: 'BAD_REQUEST', message: 'No hay texto para analizar: transcribe primero la nota de voz o el video, o es una entrega solo de fotos' });
-    }
-    if (!process.env.ZITE_OPENAI_ACCESS_TOKEN) throw new ZiteError({ code: 'BAD_REQUEST', message: 'No está configurada la IA en el servidor (falta la llave de OpenAI).' });
-    const texto = textoDeRespuesta(fila);
-
-    const client = new OpenAI({ apiKey: process.env.ZITE_OPENAI_ACCESS_TOKEN });
-    const completion = await client.chat.completions.create({
-      model: 'gpt-4o',
-      messages: [
-        { role: 'system', content: 'Eres un analista de investigación de mercados cualitativa. Responde ÚNICAMENTE con JSON válido, sin markdown.' },
-        {
-          role: 'user',
-          content: `Misión: "${mision.titulo}"${mision.instruccion ? ` — ${mision.instruccion}` : ''}\n\n`
-            + `Respuesta del participante (pregunta: respuesta):\n${texto}\n\n`
-            + `Devuelve JSON: { "resumen": "una o dos líneas", "sentimiento": "positivo"|"neutral"|"negativo", "tagsSugeridos": ["hasta 4 palabras/frases cortas"] }`,
-        },
-      ],
-      response_format: { type: 'json_object' },
-      temperature: 0.2,
+    const fila = rows[0];
+    if (!fila) throw new ZiteError({ code: 'NOT_FOUND', message: 'Respuesta no encontrada' });
+    cuotaIA(context);
+    const analisis = await analizarEntrega({
+      mision: filaAMision(fila.mision),
+      contenido: contenidoSeguro(fila.contenido),
+      archivos: Array.isArray(fila.archivos) ? (fila.archivos as ArchivoGuardado[]) : [],
+      participanteNombre: fila.participante_nombre,
+      entregadaAt: fila.entregada_at,
     });
-
-    const parsed = analisisSchema.parse(JSON.parse(completion.choices[0].message.content ?? '{}'));
-
     await pool.query(
-      `update prework_respuestas set analisis_ai = $1, estado = 'revisada', updated_at = now() where id = $2`,
-      [JSON.stringify(parsed), input.respuestaId],
+      `update prework_respuestas set analisis_ai = $1, updated_at = now() where id = $2`,
+      [JSON.stringify({ ...analisis, generadoAt: new Date().toISOString(), modelo: MODELO_ANALISIS }), input.respuestaId],
     );
-
-    return parsed;
+    return analisis;
   },
 });

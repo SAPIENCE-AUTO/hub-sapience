@@ -2,7 +2,7 @@
 // misiones de varios estudios, qué formato de grabación usar y cómo leer los errores del servidor. Lo usan las páginas
 // src/pages/Prework*.tsx y los componentes de captura (src/components/prework/captura); se prueba sin navegador en
 // server/scripts/test-prework-portal.ts.
-import { agruparMisiones, minutosDePasos, resumenDePasos, sumarDias, type Estimulo, type Paso, type Programacion, type RespuestaPaso } from './tipos';
+import { agruparMisiones, minutosDePasos, resumenDePasos, sumarDias, type Archivo, type Estimulo, type Paso, type Programacion, type RespuestaPaso } from './tipos';
 
 /** Una misión como la manda preworkGetMisiones. */
 export interface MisionPortal extends Programacion {
@@ -111,6 +111,45 @@ export function formatearSegundos(total: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+// ── Nota de voz: ¿se escuchó algo? ─────────────────────────────────────────────────────────────────────────────────────
+// Mientras graba, Voz.tsx lee cada 250 ms una ventana de muestras del micrófono y se queda con el nivel más alto de toda la
+// grabación. Al parar, si ese máximo no llega al umbral, la nota se toma como muda y la persona puede repetirla antes de
+// subirla. En la primera prueba real una nota sin sonido se aceptó sin avisar y el transcriptor inventó texto.
+
+/**
+ * Por debajo de este nivel la grabación se toma como muda. El nivel va de 0 (silencio absoluto) a 1 (tope del micrófono):
+ * un micrófono tapado o silenciado da menos de 0.01; el ruido de un cuarto, 0.01 a 0.02; una voz normal, 0.1 a 0.3, y una
+ * voz bajita llega a 0.03 a 0.05 en algunas ventanas. Como se compara el MÁXIMO de todas las ventanas de la grabación,
+ * basta con que la persona hable un momento para pasar: no hace falta que hable todo el tiempo.
+ */
+export const UMBRAL_VOZ = 0.02;
+
+/**
+ * Nivel 0–1 de una ventana de muestras tal como las da AnalyserNode.getByteTimeDomainData: bytes de 0 a 255 con el silencio
+ * en 128. Es la raíz de la media de los cuadrados de cada muestra llevada a −1…1 (`(b − 128) / 128`); sin muestras es 0.
+ */
+export function nivelDeMuestras(muestras: Uint8Array): number {
+  if (muestras.length === 0) return 0;
+  let suma = 0;
+  for (let i = 0; i < muestras.length; i++) {
+    const x = (muestras[i] - 128) / 128;
+    suma += x * x;
+  }
+  return Math.sqrt(suma / muestras.length);
+}
+
+/** Si en la grabación se escuchó algo: el nivel más alto de todas sus ventanas contra el umbral. */
+export const hayVoz = (nivelMaximo: number, umbral = UMBRAL_VOZ): boolean => nivelMaximo >= umbral;
+
+/** Los niveles en que prende cada barrita del medidor: la primera justo en el umbral, para que la persona vea lo mismo que se revisa. */
+const TOPES_BARRAS = [UMBRAL_VOZ, 0.05, 0.1, 0.2, 0.35];
+export const BARRAS_DEL_MEDIDOR = TOPES_BARRAS.length;
+
+/** Cuántas barritas del medidor se encienden con un nivel (0 a BARRAS_DEL_MEDIDOR). */
+export const barrasDeNivel = (nivel: number): number => TOPES_BARRAS.filter((t) => nivel >= t).length;
+
+export const AVISO_SIN_VOZ = 'No se escuchó nada en la grabación. Revisa que el micrófono no esté tapado y graba de nuevo.';
+
 export const palabras = (t: string) => t.trim().split(/\s+/).filter(Boolean).length;
 
 /** «12 de 40 palabras» debajo de un texto con mínimo. */
@@ -132,6 +171,26 @@ export function mensajeDeError(e: unknown, general: string): string {
 
 /** Cuántas fotos faltan por subir en un paso de foto. */
 export const fotosQueFaltan = (max: number, actuales: number) => Math.max(0, max - actuales);
+
+// ── Fotos que salieron casi negras ─────────────────────────────────────────────────────────────────────────────────────
+// El servidor mide cada foto al subirla (uploadFile devuelve aviso: 'oscura'). Foto.tsx la guarda con ese aviso y le pone un
+// aviso debajo de la cuadrícula hasta que la persona decide: la toma otra vez o la deja así (y el aviso se queda en la
+// respuesta para que el equipo lo vea).
+
+export const AVISO_FOTO_OSCURA = 'Esta foto salió muy oscura y no se distingue nada. ¿La tomas otra vez?';
+
+/** Cuántas fotos de un paso salieron casi negras según el servidor. */
+export const fotosOscuras = (fotos: Pick<Archivo, 'aviso'>[]): number => fotos.filter((f) => f.aviso === 'oscura').length;
+
+/**
+ * Las fotos oscuras que todavía esperan una decisión, en el orden de la cuadrícula: cada una lleva su aviso hasta que la
+ * persona la toma otra vez (sale de la respuesta) o la deja así (su ruta entra en `dejadas`). Subir otra foto normal no
+ * borra el aviso de la anterior.
+ */
+export function fotosPorRevisar<F extends Pick<Archivo, 'ruta' | 'aviso'>>(fotos: F[], dejadas: Iterable<string>): F[] {
+  const d = new Set(dejadas);
+  return fotos.filter((f) => f.aviso === 'oscura' && !d.has(f.ruta));
+}
 
 /** La respuesta de un paso, leída con su forma (para dibujarla en el feed social o en un resumen). */
 export function describirRespuesta(paso: Paso, r: RespuestaPaso | undefined): string {

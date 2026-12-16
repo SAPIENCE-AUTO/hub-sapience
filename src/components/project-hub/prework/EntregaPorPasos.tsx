@@ -6,12 +6,16 @@ import type { Paso } from '@/lib/prework/tipos';
 import { archivosDelPaso, faltaTranscribir, respuestaDelPaso, type ArchivoEntrega, type Entrega } from '@/lib/prework/panel';
 import { ICONO_PASO } from './iconos';
 
-/** Una foto con liga firmada: si la liga ya venció (10 min), ofrece recargar la lista en vez de dejar un cuadro roto. */
-function Foto({ archivo, onRecargar, grande }: { archivo: ArchivoEntrega; onRecargar?: () => void; grande?: boolean }) {
+/**
+ * Una foto con liga firmada: si la liga ya venció (10 min), ofrece recargar la lista en vez de dejar un cuadro roto.
+ * Si salió casi negra y la persona la dejó así (`oscura`), lleva la etiqueta «Muy oscura» encima, en la vista chica y en la grande.
+ */
+function Foto({ archivo, oscura, onRecargar, grande }: { archivo: ArchivoEntrega; oscura?: boolean; onRecargar?: () => void; grande?: boolean }) {
   const [vencida, setVencida] = useState(false);
+  const tamano = grande ? 'h-40 w-40' : 'h-24 w-24';
   if (!archivo.url || vencida) {
     return (
-      <div className={`flex ${grande ? 'h-40 w-40' : 'h-24 w-24'} flex-col items-center justify-center gap-1 rounded-md border border-dashed bg-muted/40 p-2 text-center text-[11px] text-muted-foreground`}>
+      <div className={`flex ${tamano} flex-col items-center justify-center gap-1 rounded-md border border-dashed bg-muted/40 p-2 text-center text-[11px] text-muted-foreground`}>
         {vencida ? 'La liga venció' : 'Sin liga'}
         {onRecargar && (
           <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={onRecargar}>
@@ -22,16 +26,23 @@ function Foto({ archivo, onRecargar, grande }: { archivo: ArchivoEntrega; onReca
     );
   }
   return (
-    <a href={archivo.url} target="_blank" rel="noreferrer" title="Abrir en grande">
+    <a href={archivo.url} target="_blank" rel="noreferrer" title="Abrir en grande" className={`relative block ${tamano} overflow-hidden rounded-md border`}>
       <img
         src={archivo.url}
         alt={archivo.nombre ?? 'foto'}
         onError={() => setVencida(true)}
-        className={`${grande ? 'h-40 w-40' : 'h-24 w-24'} rounded-md border object-cover`}
+        className="h-full w-full object-cover"
       />
+      {oscura && (
+        <span className="absolute inset-x-0 bottom-0 bg-black/60 px-1 py-0.5 text-center text-[10px] font-medium text-white">Muy oscura</span>
+      )}
     </a>
   );
 }
+
+/** Si la foto salió casi negra: el aviso viene en el archivo o en lo que contestó la persona (la misma ruta). */
+const esOscura = (a: ArchivoEntrega, fotos: { ruta: string; aviso?: 'oscura' }[]) =>
+  a.aviso === 'oscura' || fotos.some((f) => f.ruta === a.ruta && f.aviso === 'oscura');
 
 const segundos = (s: number | undefined) => (s ? ` · ${Math.round(s)} s` : '');
 
@@ -79,7 +90,7 @@ export function EntregaPorPasos({
               {r && 'fotos' in r && (
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap gap-2">
-                    {archivos.filter((a) => a.tipo === 'foto').map((a) => <Foto key={a.ruta} archivo={a} onRecargar={onRecargar} grande={grande} />)}
+                    {archivos.filter((a) => a.tipo === 'foto').map((a) => <Foto key={a.ruta} archivo={a} oscura={esOscura(a, r.fotos)} onRecargar={onRecargar} grande={grande} />)}
                     {r.fotos.length === 0 && <span className="text-xs text-muted-foreground">Sin foto</span>}
                   </div>
                   {r.texto && <p className="text-sm">«{r.texto}»</p>}
@@ -102,7 +113,11 @@ export function EntregaPorPasos({
                     )}
                     {archivo?.transcripcion
                       ? <p className="rounded-md border bg-muted/30 p-2 text-sm whitespace-pre-wrap">«{archivo.transcripcion}»</p>
-                      : <p className="text-xs text-muted-foreground">Sin transcribir{segundos(archivo?.segundos)}</p>}
+                      : archivo?.sinVoz
+                        // La grabación no tenía voz: no hay transcripción ni la va a haber (faltaTranscribir ya no la cuenta, así que
+                        // el botón «Transcribir» no sale por ella).
+                        ? <p className="text-xs text-amber-700">Sin sonido: no se escuchó nada{segundos(archivo.segundos)}</p>
+                        : <p className="text-xs text-muted-foreground">Sin transcribir{segundos(archivo?.segundos)}</p>}
                   </div>
                 );
               })()}

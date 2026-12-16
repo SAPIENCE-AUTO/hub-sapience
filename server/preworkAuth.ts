@@ -1,4 +1,5 @@
 import { randomBytes, scryptSync, timingSafeEqual, createHmac } from 'crypto';
+import { ZiteError } from './compat/errors';
 
 /**
  * Auth propia para el portal de participante de Prework — no toca
@@ -32,17 +33,28 @@ export function verifyPassword(password: string, hash: string, salt: string): bo
   return timingSafeEqual(candidate, stored);
 }
 
-function getSecret(): string {
+/**
+ * La llave que firma el código de 6 dígitos (codigo.ts) y la sesión. Vive en las variables del servicio en Render; sin ella nadie
+ * puede entrar a sharpli.mx/prework. Falla como ZiteError para que la pantalla diga qué falta en vez de «Error interno» (la primera
+ * prueba real, el 15-dic-2026, salió así: la variable existía desde el prototipo pero en Render nunca se había puesto).
+ */
+export function secretoDePrework(): string {
   const secret = process.env.PREWORK_SESSION_SECRET;
-  if (!secret) throw new Error('Falta PREWORK_SESSION_SECRET');
+  if (!secret) {
+    throw new ZiteError({ code: 'INTERNAL_ERROR', message: 'El portal del Prework no está configurado en el servidor: falta PREWORK_SESSION_SECRET (la llave que firma el código y la sesión).' });
+  }
   return secret;
+}
+// Este módulo se carga al montar los endpoints, así que el aviso sale al arrancar y no hasta que la primera persona intente entrar.
+if (!process.env.PREWORK_SESSION_SECRET) {
+  console.warn('[prework] Falta PREWORK_SESSION_SECRET: nadie puede entrar a sharpli.mx/prework hasta ponerla en las variables del servicio en Render.');
 }
 
 /** Token de sesión firmado: `<participanteId>.<expiraEn>.<firma>`, todo base64url. */
 export function createSessionToken(participanteId: string): string {
   const expiresAt = Date.now() + SESSION_TTL_MS;
   const payload = `${participanteId}.${expiresAt}`;
-  const signature = createHmac('sha256', getSecret()).update(payload).digest('base64url');
+  const signature = createHmac('sha256', secretoDePrework()).update(payload).digest('base64url');
   return Buffer.from(payload).toString('base64url') + '.' + signature;
 }
 
@@ -60,7 +72,7 @@ export function verifySessionToken(token: string | undefined | null): { particip
     return null;
   }
 
-  const expectedSignature = createHmac('sha256', getSecret()).update(payload).digest('base64url');
+  const expectedSignature = createHmac('sha256', secretoDePrework()).update(payload).digest('base64url');
   const a = Buffer.from(signature);
   const b = Buffer.from(expectedSignature);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;

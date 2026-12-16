@@ -23,7 +23,7 @@ El equipo arma un plan por días con misiones hechas de pasos; cada participante
 | Portal del participante (sharpli.mx) | `src/pages/Prework{Login,Home,Mision}Page.tsx`, `src/components/prework/captura/*`, rutas en `src/SoloFormularios.tsx` (y las mismas en `App.tsx` para probar en el dominio del Hub) |
 | Panel del equipo (Tools → Prework) | `src/components/project-hub/Prework*.tsx`, `src/components/project-hub/prework/*` (`ArmarConIA.tsx` es el panel de insumos y propuesta), lógica pura en `src/lib/prework/panel.ts` |
 | Tablas | `server/scripts/add-prework-tables.ts` (las crea) + `server/scripts/add-prework-v2.ts` (esta versión) + `server/scripts/add-prework-v3.ts` (los insumos de «Armar con IA»). No salen de `generate.py`. |
-| Pruebas | `server/scripts/test-prework.ts` (53 pruebas con PGlite, correo, Storage e IA simulados, datos inventados) |
+| Pruebas | `server/scripts/test-prework.ts` (61 pruebas con PGlite, correo, Storage e IA simulados, datos inventados) y `test-prework-portal.ts` (la lógica pura del celular) |
 | Recordatorios por correo | `server/scripts/send-prework-reminders.ts` (a mano, sin cron) |
 
 Quién ve Prework en Tools: `TOOLS_ALLOWED_EMAILS` en `src/pages/ProjectHubPage.tsx` (hoy solo Sergio y Luis).
@@ -100,8 +100,36 @@ real.
 Al entregar, las notas de voz y los videos se transcriben solos en segundo plano (OpenAI `gpt-4o-transcribe` con la llave que
 ya tiene el Hub, `ZITE_OPENAI_ACCESS_TOKEN`; sin llave no se transcribe y el botón del panel lo dice). Cada archivo guarda su
 texto en `prework_respuestas.archivos[i].transcripcion` y la columna `transcripcion` junta toda la entrega paso por paso
-(`textoDeEntrega`). El botón «Transcribir» del panel rehace lo que falte. El análisis con IA (`analizarPreworkRespuesta`,
-`analizarPreworkEstudio`) lee ese texto completo; **todavía no lee fotos**.
+(`textoDeEntrega`). El botón «Transcribir» del panel rehace lo que falte.
+
+**Lo que no se puede leer se marca, no se inventa** (desde el 15-dic-2026; en la primera prueba real una foto casi negra y una
+nota sin sonido pasaron sin aviso, el transcriptor «oyó» «Он былем.» y el análisis de entonces, gpt-4o solo con texto, construyó
+una «identidad cultural» de eso):
+
+- **Nota sin voz.** El celular mide el volumen mientras graba (`nivelDeMuestras` / `hayVoz` en `src/lib/prework/portal.ts`,
+  umbral 0.02 sobre el máximo de la grabación); si no se oyó nada, pide grabar de nuevo y deja «Mandarla así» por si el medidor
+  se equivocó. En el servidor, `transcripcionDudosa` (`transcribir.ts`) toma como «sin voz» lo que el transcriptor inventa con
+  silencio: texto vacío, otro alfabeto, frases de subtítulos («gracias por ver», «amara.org»), una o dos palabras para 8 segundos
+  o más, o la misma palabra repetida. El archivo queda `sinVoz: true` sin transcripción, no se reintenta, el texto de la entrega
+  dice «(nota de voz sin sonido: no se escuchó nada)» y el panel «Sin sonido».
+- **Foto casi negra.** Al subirla, `server/upload.ts` mide el brillo medio (`revisarFoto` en `fotos.ts`, con sharp; menos de 26
+  de 255 = `aviso: 'oscura'`) y el celular pregunta «¿La tomas otra vez?» con «Tomar otra» o «Dejarla así». Si la deja, el aviso
+  viaja con la foto (`contenido.pasos[].fotos[].aviso` y `archivos[].aviso`) y el panel la etiqueta «Muy oscura». Una medición
+  fallida nunca detiene una subida.
+
+**El análisis con IA ve las fotos** (`src/serverUtils/prework/analisis.ts`, referencia `skill/analisis.md`, Claude
+`claude-opus-5-5` o `PREWORK_MODELO_ANALISIS`, esfuerzo medio, con el cliente de los Filtros). Cada entrega va paso por paso:
+el texto y las escalas tal cual, las transcripciones entre comillas, y cada foto como imagen (copia JPEG de lado mayor 1024,
+`fotoParaIA`), con lo ilegible dicho en claro para que no lo rellene (una foto negra va adjunta «solo para que lo compruebes»).
+La referencia prohíbe tomar el título del paso como contenido, inventar rasgos de la persona y las frases de relleno («podría
+indicar», «diversidad cultural»). El servidor junta por su cuenta lo que no se pudo leer (`sinLeer`) y lo une a lo que diga la
+IA, así que sale aunque la IA lo omita; si una entrega no tiene nada legible, no se llama a la IA y el resumen lo dice.
+
+- `analizarPreworkRespuesta` (botón del detalle): hasta 20 fotos; guarda en `analisis_ai` `{ resumen, porPaso, sinLeer,
+  tagsSugeridos, generadoAt, modelo }`. **Ya no marca la entrega «revisada»**: revisar es del equipo.
+- `analizarPreworkEstudio` (pestaña Entregas, en streaming con «Detener»): las 300 entregas más recientes y hasta 40 fotos (las
+  más recientes; las demás se anuncian sin adjuntar); contesta `{ resumenGeneral, porMision, porPersona, temas, sinLeer,
+  alertas }` y no se guarda. Los bloques «Por tag» y «Por sentimiento» del prototipo se quitaron.
 
 ## Armar con IA desde los insumos
 
@@ -175,19 +203,30 @@ queda en claro), las misiones con pasos (panel y participante), las entregas (un
 carpeta, ligas firmadas), la transcripción y «Armar con IA» (el pedido y la referencia, lo que contesta la IA vuelto misiones
 válidas y lo inservible descartado, los insumos por estudio con un Excel y un Word reales leídos a texto, una reunión de
 Notetaker, quitar y el aviso si falta la tabla, y el endpoint con una IA simulada que recibe los insumos en caché y el pedido
-al final, con las misiones creadas tal cual).
+al final, con las misiones creadas tal cual), y lo que no se puede leer (qué transcripciones se toman como «sin voz», una
+grabación que el transcriptor «oye» como «Он былем.» marcada y sin reintento, el brillo de fotos negras, grises y de noche
+hechas con sharp, la copia de 1024 para la IA, el análisis de una entrega con las fotos como imagen y la referencia, el de una
+entrega sin nada legible que no llama a la IA, el del estudio en streaming con lo ilegible unido y el tope de 40 fotos).
 
 ## Variables de entorno
 
-Sin variables nuevas obligatorias. Opcionales: `PREWORK_PUBLIC_URL` (liga general; por defecto `https://sharpli.mx/prework`),
-`PREWORK_SEND_AS_EMAIL` (remitente; por defecto `sesiones@sapience.com.mx`), `PREWORK_BUCKET` (por defecto el de los Filtros),
-`PREWORK_MODELO_IA` (modelo de «Armar con IA»; por defecto `claude-opus-5-5`).
-Ya existían: `PREWORK_SESSION_SECRET` (firma del token y del código), `ZITE_OPENAI_ACCESS_TOKEN`, `ZITE_ABLY_API_KEY`.
+**Obligatoria: `PREWORK_SESSION_SECRET`**, la llave que firma el código de 6 dígitos y la sesión de 30 días
+(`secretoDePrework` en `server/preworkAuth.ts`). Existe desde el prototipo de septiembre, pero **en Render nunca se había puesto**
+(nadie había entrado al portal): la primera prueba real, el 15-dic-2026, salió con «Error interno» al pedir el código. Se pone a
+mano en las variables del servicio `hub-sapience-api` en Render (ya está declarada en `render.yaml`); vale cualquier texto largo al
+azar, por ejemplo el de `openssl rand -hex 32`, y cambiarla cierra todas las sesiones abiertas (cada persona pide otro código).
+Sin ella, pedir el código, entrar y cada consulta con sesión contestan en claro «…falta PREWORK_SESSION_SECRET», el servidor lo
+avisa al arrancar, y no se guarda ni se manda nada.
+
+Opcionales: `PREWORK_PUBLIC_URL` (liga general; por defecto `https://sharpli.mx/prework`), `PREWORK_SEND_AS_EMAIL` (remitente;
+por defecto `sesiones@sapience.com.mx`), `PREWORK_BUCKET` (por defecto el de los Filtros), `PREWORK_MODELO_IA` (modelo de «Armar
+con IA»; por defecto `claude-opus-5-5`). Compartidas con otros módulos: `ZITE_OPENAI_ACCESS_TOKEN`, `ZITE_ABLY_API_KEY`.
 
 ## Lo que sigue (no está hecho)
 
-- IA que lea fotos (resumen por persona y por misión, temas del día) y PowerPoint con fotos y frases por misión; Excel y zip
-  de fotos; la ficha de una página por persona y la estrella de «inspirador» para elegir a quién llevar a la sesión.
+- PowerPoint con fotos y frases por misión; Excel y zip de fotos; la ficha de una página por persona y la estrella de
+  «inspirador» para elegir a quién llevar a la sesión. Guardar el análisis del estudio (hoy se calcula cada vez).
+- El análisis con IA nunca se ha corrido con la IA real: la primera corrida de verdad dirá si la referencia aguanta.
 - Armar el plan desde la guía de tópicos (hoy desde los insumos: brief, propuesta, kick-off) y el Word del plan para correrlo
   por WhatsApp.
 - Follow-ups de ida y vuelta, aviso en el Hub cuando llegan entregas, recordatorio como tarea programada, borrar.

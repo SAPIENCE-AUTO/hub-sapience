@@ -8,7 +8,7 @@ import { textoDeEntrega } from '../../lib/prework/tipos';
 import { filaAMision, type FilaMision, COLUMNAS_MISION } from './misiones';
 import { descargar } from './storage';
 
-export type ArchivoGuardado = ArchivoDeEntrega & { transcripcion?: string; mimeType?: string };
+export type ArchivoGuardado = ArchivoDeEntrega & { transcripcion?: string; mimeType?: string; /** El transcriptor no oyó voz: no hay texto ni se vuelve a intentar. */ sinVoz?: boolean };
 
 /** Lo que las pruebas reemplazan: la llamada real al modelo. Recibe el archivo y su nombre; devuelve el texto. */
 export const depsTranscribir: { transcribir: (archivo: Buffer, nombre: string) => Promise<string>; activo: () => boolean } = {
@@ -22,8 +22,39 @@ export const depsTranscribir: { transcribir: (archivo: Buffer, nombre: string) =
   },
 };
 
-/** Transcribe lo que falte de una entrega y lo guarda. Devuelve cuántos archivos transcribió (0 si no había nada o no hay llave). */
-export async function transcribirEntrega(respuestaId: string): Promise<{ transcritos: number; transcripcion: string }> {
+/** Frases que el transcriptor «oye» cuando no hay voz: son de los subtítulos de internet con los que se entrenó. */
+const FRASES_INVENTADAS = [
+  'subtítulos realizados por', 'subtitulos realizados por', 'amara.org', 'gracias por ver', 'suscríbete', 'suscribete', 'subtitles by',
+  'thank you for watching', 'thanks for watching', 'sous-titres', 'sous-titrage', 'untertitel',
+];
+const LETRAS_LATINAS = /[a-záéíóúüñ]/gi;
+const LETRAS_DE_OTROS_ALFABETOS = /[\u0400-\u04FF\u0370-\u03FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g;
+
+/**
+ * Si lo que devolvió el transcriptor no es voz de verdad. Con silencio o puro ruido, los modelos de transcripción no contestan
+ * vacío: inventan («Он былем.», «Gracias por ver el video», una palabra repetida), y de ahí la IA inventaba análisis enteros
+ * (primera prueba real, 15-dic-2026). Se toma como «sin voz»: texto vacío, otro alfabeto, una de esas frases en un texto corto,
+ * una o dos palabras para una grabación de 8 segundos o más, o la misma palabra repetida.
+ */
+export function transcripcionDudosa(texto: string, segundos?: number): boolean {
+  const t = texto.trim();
+  if (!t) return true;
+  const latinas = (t.match(LETRAS_LATINAS) ?? []).length;
+  const otras = (t.match(LETRAS_DE_OTROS_ALFABETOS) ?? []).length;
+  if (otras > latinas) return true;
+  const palabras = t.toLowerCase().split(/\s+/).map((p) => p.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean);
+  if (palabras.length === 0) return true;
+  if (palabras.length <= 12 && FRASES_INVENTADAS.some((f) => t.toLowerCase().includes(f))) return true;
+  if (palabras.length <= 2 && (segundos ?? 0) >= 8) return true;
+  if (palabras.length >= 6 && new Set(palabras).size <= 2) return true;
+  return false;
+}
+
+/**
+ * Transcribe lo que falte de una entrega y lo guarda. `transcritos` son los archivos que quedaron con texto; `sinVoz`, los que el
+ * transcriptor no pudo oír (quedan marcados y no se vuelven a intentar); 0 y 0 si no había nada pendiente o no hay llave.
+ */
+export async function transcribirEntrega(respuestaId: string): Promise<{ transcritos: number; sinVoz: number; transcripcion: string }> {
   const { rows } = await pool.query<{ contenido: ContenidoEntrega; archivos: ArchivoGuardado[]; mision: FilaMision }>(
     `select r.contenido, r.archivos, row_to_json(m) as mision
      from prework_respuestas r join (select ${COLUMNAS_MISION} from prework_misiones m) m on m.id = r.mision_id
@@ -34,28 +65,31 @@ export async function transcribirEntrega(respuestaId: string): Promise<{ transcr
   if (!fila) throw new Error('Respuesta no encontrada');
   const mision = filaAMision(fila.mision);
   const archivos = Array.isArray(fila.archivos) ? fila.archivos : [];
-  const pendientes = archivos.filter((a) => (a.tipo === 'audio' || a.tipo === 'video') && !a.transcripcion);
+  const pendientes = archivos.filter((a) => (a.tipo === 'audio' || a.tipo === 'video') && !a.transcripcion && !a.sinVoz);
 
   let transcritos = 0;
+  let sinVoz = 0;
   if (pendientes.length && depsTranscribir.activo()) {
     for (const a of pendientes) {
       try {
         const texto = await depsTranscribir.transcribir(await descargar(a.ruta), a.nombre ?? a.ruta.split('/').pop() ?? 'audio');
-        if (texto) { a.transcripcion = texto; transcritos++; }
+        if (transcripcionDudosa(texto, a.segundos)) { a.sinVoz = true; delete a.transcripcion; sinVoz++; }
+        else { a.transcripcion = texto.trim(); delete a.sinVoz; transcritos++; }
       } catch (e) {
         console.error('[prework] no se pudo transcribir un archivo', { respuestaId, error: (e as Error).message });
       }
     }
   }
   const porRuta = Object.fromEntries(archivos.filter((a) => a.transcripcion).map((a) => [a.ruta, a.transcripcion!]));
-  const transcripcion = archivos.some((a) => a.transcripcion) ? textoDeEntrega(mision, fila.contenido, porRuta) : '';
-  if (transcritos > 0) {
+  const rutasSinVoz = new Set(archivos.filter((a) => a.sinVoz).map((a) => a.ruta));
+  const transcripcion = archivos.some((a) => a.transcripcion || a.sinVoz) ? textoDeEntrega(mision, fila.contenido, porRuta, { sinVoz: rutasSinVoz }) : '';
+  if (transcritos + sinVoz > 0) {
     await pool.query(
       `update prework_respuestas set archivos = $2, transcripcion = $3, transcripcion_generada_at = now(), updated_at = now() where id = $1`,
       [respuestaId, JSON.stringify(archivos), transcripcion],
     );
   }
-  return { transcritos, transcripcion };
+  return { transcritos, sinVoz, transcripcion };
 }
 
 const enCurso = new Set<string>();

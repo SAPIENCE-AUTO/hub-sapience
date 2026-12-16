@@ -151,6 +151,8 @@ export const ArchivoZ = z.object({
   nombre: z.string().max(200).optional(),
   /** Duración en segundos de un audio o video, si el celular la supo. */
   segundos: z.number().min(0).max(3600).optional(),
+  /** Lo que el servidor detectó al subirla y la persona decidió dejar así: «oscura» = foto casi negra, no se distingue nada. */
+  aviso: z.enum(['oscura']).optional(),
 });
 export type Archivo = z.infer<typeof ArchivoZ>;
 
@@ -271,15 +273,26 @@ export const rutasDeEntrega = (mision: Pick<MisionBase, 'pasos'>, contenido: Con
  * La entrega en texto plano, paso por paso, para la IA, la transcripción y el Excel. Las notas de voz y los videos ponen su
  * transcripción si ya existe (por ruta); si no, dicen que hay un audio sin transcribir.
  */
-export function textoDeEntrega(mision: Pick<MisionBase, 'pasos'>, contenido: ContenidoEntrega, transcripciones: Record<string, string> = {}): string {
+export const SIN_SONIDO = 'sin sonido: no se escuchó nada';
+
+export function textoDeEntrega(
+  mision: Pick<MisionBase, 'pasos'>, contenido: ContenidoEntrega, transcripciones: Record<string, string> = {},
+  opciones: { sinVoz?: ReadonlySet<string> } = {},
+): string {
   const lineas: string[] = [];
+  const grabacion = (que: string, ruta: string) =>
+    transcripciones[ruta] ? `«${transcripciones[ruta]}»` : opciones.sinVoz?.has(ruta) ? `(${que} ${SIN_SONIDO})` : `(${que} sin transcribir)`;
   for (const paso of mision.pasos) {
     const r = contenido.pasos[paso.id];
     if (!r) continue;
     const t = paso.titulo;
-    if ('fotos' in r) lineas.push(`${t}: ${r.fotos.length} foto${r.fotos.length === 1 ? '' : 's'}${r.texto ? ` — «${r.texto}»` : ''}`);
-    else if ('audio' in r) lineas.push(`${t}: ${transcripciones[r.audio.ruta] ? `«${transcripciones[r.audio.ruta]}»` : '(nota de voz sin transcribir)'}`);
-    else if ('video' in r) lineas.push(`${t}: ${transcripciones[r.video.ruta] ? `«${transcripciones[r.video.ruta]}»` : '(video sin transcribir)'}`);
+    if ('fotos' in r) {
+      const oscuras = r.fotos.filter((f) => f.aviso === 'oscura').length;
+      const nota = oscuras ? ` (${oscuras === r.fotos.length ? (oscuras === 1 ? 'muy oscura' : 'todas muy oscuras') : `${oscuras} muy oscura${oscuras === 1 ? '' : 's'}`}: no se distingue nada)` : '';
+      lineas.push(`${t}: ${r.fotos.length} foto${r.fotos.length === 1 ? '' : 's'}${nota}${r.texto ? ` — «${r.texto}»` : ''}`);
+    }
+    else if ('audio' in r) lineas.push(`${t}: ${grabacion('nota de voz', r.audio.ruta)}`);
+    else if ('video' in r) lineas.push(`${t}: ${grabacion('video', r.video.ruta)}`);
     else if ('texto' in r) lineas.push(`${t}: «${r.texto}»`);
     else if ('valor' in r) lineas.push(`${t}: ${r.valor}${r.porQue ? ` — «${r.porQue}»` : ''}`);
     else if ('elegidas' in r) lineas.push(`${t}: ${[...r.elegidas, ...(r.otro ? [`Otro: ${r.otro}`] : [])].join(', ')}`);

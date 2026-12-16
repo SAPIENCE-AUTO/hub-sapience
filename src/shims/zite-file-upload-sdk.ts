@@ -7,7 +7,7 @@
 import { BASE } from './zite-endpoints-sdk';
 import { supabase } from '@/lib/supabaseClient';
 
-export interface UploadResult { fileUrl: string; name: string; size: number; mimeType?: string }
+export interface UploadResult { fileUrl: string; name: string; size: number; mimeType?: string; /** Prework: la foto salió casi negra (server/upload.ts). */ aviso?: 'oscura' }
 
 export async function uploadFile(
   { data, filename, folder, token, password, preworkToken, formularioCodigo }: {

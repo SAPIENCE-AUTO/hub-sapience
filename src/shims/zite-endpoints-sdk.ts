@@ -205,7 +205,7 @@ export const acceptPilarSuggestions = (input?: any): Promise<any> => call('accep
 export const addExpenseComment = (input?: any): Promise<any> => call('addExpenseComment', input);
 export const addNotetakerToMeeting = (input?: any): Promise<any> => call('addNotetakerToMeeting', input);
 export const analizarConceptoSwipe = (input?: any): Promise<any> => call('analizarConceptoSwipe', input);
-export const analizarPreworkEstudio = (input?: any): Promise<any> => call('analizarPreworkEstudio', input);
+export const analizarPreworkEstudio = (input?: any): Promise<any> & AsyncIterable<any> & { cancelar: () => void } => callStreaming('analizarPreworkEstudio', input);
 export const analizarPreworkRespuesta = (input?: any): Promise<any> => call('analizarPreworkRespuesta', input);
 export const analyzeRecruitmentStatus = (input?: any): Promise<any> => call('analyzeRecruitmentStatus', input);
 export const approveDeal = (input?: any): Promise<any> => call('approveDeal', input);

@@ -41,6 +41,10 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
+      # Prework (sharpli.mx/prework): firma el código de 6 dígitos y la sesión de los participantes (server/preworkAuth.ts).
+      # Sin ella nadie puede entrar (faltó hasta el 15-dic-2026). Cualquier texto largo al azar; cambiarla cierra las sesiones abiertas.
+      - key: PREWORK_SESSION_SECRET
+        sync: false
       - key: MS_TENANT_ID
         sync: false
       - key: MS_CLIENT_ID
