@@ -24,12 +24,7 @@ function leerBase64(archivo: File): Promise<string> {
  * Subir el roadmap o el brief: Word, .txt o .md. Se lee en el servidor y el texto vuelve al cuadro para revisarlo. Se puede soltar el archivo en cualquier parte del paso
  * (`arrastre` va en el contenedor) o en el recuadro.
  */
-export function useSubirArchivo(
-  alTexto: (texto: string, nombre: string) => void,
-  deshabilitado = false,
-  /** Quién lee el archivo en el servidor: el de las guías, o el del brief del Prework (`leerArchivoPreworkBrief`). */
-  leer: (input: { nombre: string; base64: string }) => Promise<{ texto?: string } | undefined> = leerArchivoGuia,
-) {
+export function useSubirArchivo(alTexto: (texto: string, nombre: string) => void, deshabilitado = false) {
   const [subiendo, setSubiendo] = useState<string | null>(null);
   const [encima, setEncima] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -46,7 +41,7 @@ export function useSubirArchivo(
     if (archivo.size > MAX_BYTES) { toast.error(`«${archivo.name}» pesa más de 10 MB.`); if (inputRef.current) inputRef.current.value = ''; return; }
     setSubiendo(archivo.name);
     try {
-      const r = await leer({ nombre: archivo.name, base64: await leerBase64(archivo) });
+      const r = await leerArchivoGuia({ nombre: archivo.name, base64: await leerBase64(archivo) });
       const texto = String(r?.texto ?? '').trim();
       if (!texto) toast.error(`«${archivo.name}» no trae texto.`);
       else alTexto(texto, archivo.name);

@@ -17,12 +17,12 @@ El equipo arma un plan por días con misiones hechas de pasos; cada participante
 | Catálogo de pasos, validación y días del estudio (lo comparten servidor, celular y panel) | `src/lib/prework/tipos.ts` |
 | Plantillas de misiones y el plan de 3 días | `src/lib/prework/plantillas.ts` |
 | Entrada con código, misiones, archivos, correos, transcripción y texto para la IA | `src/serverUtils/prework/{codigo,misiones,storage,correo,transcribir,texto}.ts` |
-| «Armar con IA»: del brief a las misiones (prompt, lectura de lo que contesta la IA, referencia del prework) | `src/serverUtils/prework/ia.ts`, `src/serverUtils/prework/skill/prework.md` |
+| «Armar con IA»: de los insumos a las misiones (insumos por estudio, el mensaje a la IA, lectura de lo que contesta, referencia del prework) | `src/serverUtils/prework/{ia,insumos}.ts`, `src/serverUtils/prework/skill/prework.md` (lee archivos y reuniones con `src/serverUtils/formularios/insumos.ts`, el mismo lector de los Filtros) |
 | Endpoints del participante (públicos, con su token) | `preworkPedirCodigo`, `preworkEntrarConCodigo`, `preworkGetMisiones`, `preworkSubmitRespuesta`, `preworkGetFeedSocial`, `preworkReaccionarRespuesta`, `preworkGetAblyToken` |
-| Endpoints del equipo | `getPreworkEstudios`, `createPreworkEstudio`, `updatePreworkEstudio`, `getPreworkMisiones`, `createPreworkMision`, `updatePreworkMision`, `getPreworkRespuestas`, `transcribirPreworkRespuesta`, `analizarPreworkRespuesta`, `analizarPreworkEstudio`, `preworkInvitarParticipantes`, `getPreworkParticipacionStatus`, `getPreworkParticipantesCandidatos`, `generatePreworkPlan` (streaming), `leerArchivoPreworkBrief`, tags, seguimientos… |
+| Endpoints del equipo | `getPreworkEstudios`, `createPreworkEstudio`, `updatePreworkEstudio`, `getPreworkMisiones`, `createPreworkMision`, `updatePreworkMision`, `getPreworkRespuestas`, `transcribirPreworkRespuesta`, `analizarPreworkRespuesta`, `analizarPreworkEstudio`, `preworkInvitarParticipantes`, `getPreworkParticipacionStatus`, `getPreworkParticipantesCandidatos`, `generatePreworkPlan` (streaming), `getPreworkInsumos`, `savePreworkInsumos`, tags, seguimientos… |
 | Portal del participante (sharpli.mx) | `src/pages/Prework{Login,Home,Mision}Page.tsx`, `src/components/prework/captura/*`, rutas en `src/SoloFormularios.tsx` (y las mismas en `App.tsx` para probar en el dominio del Hub) |
-| Panel del equipo (Tools → Prework) | `src/components/project-hub/Prework*.tsx`, `src/components/project-hub/prework/*` (`ArmarConIA.tsx` es el panel del brief), lógica pura en `src/lib/prework/panel.ts` |
-| Tablas | `server/scripts/add-prework-tables.ts` (las crea) + `server/scripts/add-prework-v2.ts` (esta versión). No salen de `generate.py`. |
+| Panel del equipo (Tools → Prework) | `src/components/project-hub/Prework*.tsx`, `src/components/project-hub/prework/*` (`ArmarConIA.tsx` es el panel de insumos y propuesta), lógica pura en `src/lib/prework/panel.ts` |
+| Tablas | `server/scripts/add-prework-tables.ts` (las crea) + `server/scripts/add-prework-v2.ts` (esta versión) + `server/scripts/add-prework-v3.ts` (los insumos de «Armar con IA»). No salen de `generate.py`. |
 | Pruebas | `server/scripts/test-prework.ts` (53 pruebas con PGlite, correo, Storage e IA simulados, datos inventados) |
 | Recordatorios por correo | `server/scripts/send-prework-reminders.ts` (a mano, sin cron) |
 
@@ -103,29 +103,38 @@ texto en `prework_respuestas.archivos[i].transcripcion` y la columna `transcripc
 (`textoDeEntrega`). El botón «Transcribir» del panel rehace lo que falte. El análisis con IA (`analizarPreworkRespuesta`,
 `analizarPreworkEstudio`) lee ese texto completo; **todavía no lee fotos**.
 
-## Armar con IA desde el brief
+## Armar con IA desde los insumos
 
-En el Plan, junto a «Armar plan de 3 días», el botón **«Armar con IA»** abre un panel: se pega el brief o se sube el Word (el
-mismo lector de las guías de tópicos, `textoDeArchivo`: .docx, .txt o .md, 10 MB; PDF no), se eligen los días (1 a 7, 3 por
-defecto) y, si se quiere, una nota para la IA («queremos ver el refri y el desayuno», «sin nombrar la marca»). Al pedir
-«Proponer misiones», `generatePreworkPlan` (streaming, con el latido y el botón «Detener» de las propuestas) lee el brief y
-devuelve **una propuesta**: misiones por día, cada una ya armada con pasos del catálogo, más lo que la IA asumió. El panel la
-muestra por día con una palomita por misión (todas marcadas), el resumen «N misiones en D días · unos M min por persona» y
-los pasos con sus opciones; «Crear N como borrador» las crea una por una con `createPreworkMision`, igual que las plantillas,
-y nada llega al participante hasta que se publiquen. El brief se conserva en el panel para volver a pedir.
+En el Plan, junto a «Armar plan de 3 días», el botón **«Armar con IA»** abre un panel con los **insumos del estudio**, los
+mismos que en los Filtros y en la Muestra: las notas (el brief pegado, o lo que no dicen los archivos), archivos (PDF,
+PowerPoint, Word, Excel o imagen, hasta 25 MB, varios de una vez, arrastrados a cualquier parte del panel o elegidos) y las
+reuniones de Notetaker con transcripción del proyecto o de su deal (el kick-off, el brief con el cliente). Se guardan por
+estudio (`savePreworkInsumos`, un archivo por llamada en base64, tabla `prework_insumos`) y quedan para la próxima vez; las
+notas se guardan al salir del campo y la lista no muestra el texto de los archivos (`insumosParaNavegador`). Abajo se eligen
+los días (1 a 7, 3 por defecto) y una nota para la IA («queremos ver el refri y el desayuno», «sin nombrar la marca»). Al
+pedir «Proponer misiones», `generatePreworkPlan` (streaming, con el latido y el botón «Detener» de las propuestas) lee los
+insumos guardados (si no hay nada que leer se niega en claro, sin llamar a la IA) y devuelve **una propuesta**: misiones por
+día, cada una ya armada con pasos del catálogo, más lo que la IA asumió. El panel la muestra por día con una palomita por
+misión (todas marcadas), el resumen «N misiones en D días · unos M min por persona» y los pasos con sus opciones; «Crear N
+como borrador» las crea una por una con `createPreworkMision`, igual que las plantillas, y nada llega al participante hasta
+que se publiquen. «Volver a los insumos» regresa al panel sin perder nada.
 
-Cómo lo pide (`src/serverUtils/prework/ia.ts`): el system prompt es `skill/prework.md`, la referencia de lo que es un buen
-prework de Sapience (qué recibe el participante, la tabla de los 7 tipos, cómo se combinan: la foto va primero y la voz
-antes del texto, escala y ordenar solo para calificar o comparar, opciones de 3 a 6 con «Otro», video casi nunca; día 1
-conocer a la persona, en medio ocasiones reales y diarios, el último día el cierre; dos misiones por día y 6 a 10 minutos
-por día; de tú, coloquial mexicano, palabras de consumidor, lo espontáneo primero y la marca del cliente solo si el brief
-lo pide). El mensaje lleva el brief, los días, la nota, el nombre del proyecto y el estudio, el formato JSON con los 7
-tipos y las 12 plantillas como ejemplos. Lo que contesta la IA pasa por `normalizarPlan`: ids `p1…`, máximo 8 pasos, día
-acotado a los pedidos, topes de cada tipo, opciones sin repetir, estado `borrador` y programación «relativo al inicio»; lo
-que no cumple el catálogo (un tipo inventado, una lista de una opción, una misión sin pasos) se descarta y se cuenta en
-`descartadas`, y si no queda ninguna el endpoint se niega en claro. Modelo: `claude-opus-5-5` (`PREWORK_MODELO_IA` lo
-cambia); cuota de IA por usuario compartida con las guías (`cuotaIA`). Calibrado solo con las 12 plantillas: **faltan 1 o 2
-preworks reales que hayan salido bien** para afinar la referencia.
+Cómo lo pide (`src/serverUtils/prework/ia.ts`, con el cliente de Claude de los Filtros, `formularios/claude.ts`): el mensaje
+es una lista de bloques armada por `contenidoDeInsumos` (`formularios/insumos.ts`): los PDF van completos como documento y
+las imágenes como imagen (la IA los lee tal cual, con tablas y fotos), y las notas, el texto del Word, del PowerPoint y del
+Excel y las transcripciones van juntos en un bloque de texto con caché (más de 600,000 caracteres pide quitar algo); al final
+va el pedido (`promptPlan`): los días, la nota, el nombre del proyecto y el estudio, el formato JSON con los 7 tipos y las 12
+plantillas como ejemplos. El system prompt es `skill/prework.md`, la referencia de lo que es un buen prework de Sapience (qué
+recibe el participante, la tabla de los 7 tipos, cómo se combinan: la foto va primero y la voz antes del texto, escala y
+ordenar solo para calificar o comparar, opciones de 3 a 6 con «Otro», video casi nunca; día 1 conocer a la persona, en medio
+ocasiones reales y diarios, el último día el cierre; dos misiones por día y 6 a 10 minutos por día; de tú, coloquial
+mexicano, palabras de consumidor, lo espontáneo primero y la marca del cliente solo si los insumos lo piden). Lo que
+contesta la IA pasa por `normalizarPlan`: ids `p1…`, máximo 8 pasos, día acotado a los pedidos, topes de cada tipo, opciones
+sin repetir, estado `borrador` y programación «relativo al inicio»; lo que no cumple el catálogo (un tipo inventado, una
+lista de una opción, una misión sin pasos) se descarta y se cuenta en `descartadas`, y si no queda ninguna el endpoint se
+niega en claro. Modelo: `claude-opus-5-5` (`PREWORK_MODELO_IA` lo cambia); cuota de IA por usuario compartida con las guías
+(`cuotaIA`). Calibrado solo con las 12 plantillas: **faltan 1 o 2 preworks reales que hayan salido bien** para afinar la
+referencia.
 
 ## Base de datos
 
@@ -143,18 +152,30 @@ Las tablas las crea `server/scripts/add-prework-tables.ts`; esta versión agrega
 cd server && npx tsx --env-file=../.env scripts/add-prework-v2.ts
 ```
 
+Los insumos de «Armar con IA» viven en `prework_insumos` (`prework_estudio_id` → `prework_estudios`, `insumos` jsonb con
+`{ notas?, archivos, reuniones }` como en los Filtros, `updated_by`, `updated_at`), que crea `server/scripts/add-prework-v3.ts`
+(idempotente, solo crea la tabla, **tampoco se ejecuta solo y va antes de desplegar**; si falta, el panel lo dice). Los PDF
+e imágenes van al bucket privado de los Filtros en `insumos/prework-<estudioId>/`; del Word, PowerPoint y Excel se guarda el
+texto en el jsonb.
+
+```
+cd server && npx tsx --env-file=../.env scripts/add-prework-v3.ts
+```
+
 ## Pruebas
 
 ```
 node server/node_modules/.bin/tsx server/scripts/test-prework.ts
 ```
 
-Base en memoria con el esquema real y el SQL real de los dos scripts; correo, Storage y transcripción simulados; datos
+Base en memoria con el esquema real y el SQL real de los tres scripts; correo, Storage y transcripción simulados; datos
 inventados. Cuidan el catálogo (qué se valida de cada tipo, archivos aplanados, texto para la IA), los días del estudio, las
 plantillas, la entrada con código (solo invitados, 15 minutos, 5 intentos, un minuto entre códigos, el código se gasta y nunca
 queda en claro), las misiones con pasos (panel y participante), las entregas (una sola vez salvo diario, archivos solo de su
-carpeta, ligas firmadas), la transcripción y «Armar con IA» (el mensaje y la referencia, lo que contesta la IA vuelto misiones
-válidas y lo inservible descartado, el endpoint con una IA simulada y las misiones creadas tal cual, la lectura del brief).
+carpeta, ligas firmadas), la transcripción y «Armar con IA» (el pedido y la referencia, lo que contesta la IA vuelto misiones
+válidas y lo inservible descartado, los insumos por estudio con un Excel y un Word reales leídos a texto, una reunión de
+Notetaker, quitar y el aviso si falta la tabla, y el endpoint con una IA simulada que recibe los insumos en caché y el pedido
+al final, con las misiones creadas tal cual).
 
 ## Variables de entorno
 
@@ -167,7 +188,8 @@ Ya existían: `PREWORK_SESSION_SECRET` (firma del token y del código), `ZITE_OP
 
 - IA que lea fotos (resumen por persona y por misión, temas del día) y PowerPoint con fotos y frases por misión; Excel y zip
   de fotos; la ficha de una página por persona y la estrella de «inspirador» para elegir a quién llevar a la sesión.
-- Armar el plan desde la guía de tópicos (hoy solo desde el brief) y el Word del plan para correrlo por WhatsApp.
+- Armar el plan desde la guía de tópicos (hoy desde los insumos: brief, propuesta, kick-off) y el Word del plan para correrlo
+  por WhatsApp.
 - Follow-ups de ida y vuelta, aviso en el Hub cuando llegan entregas, recordatorio como tarea programada, borrar.
 - Que «pausado» y «abandono» cierren la puerta de verdad (hoy solo `incluido` y el estudio apagado).
 - Abrirlo al equipo (hoy solo Sergio y Luis).

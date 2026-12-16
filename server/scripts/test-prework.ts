@@ -1,12 +1,12 @@
 // Pruebas del Prework (docs/prework.md) contra una base en memoria (PGlite) con el esquema real, el SQL real de
-// server/scripts/add-prework-tables.ts y el de add-prework-v2.ts, igual que en producción. Nada sale a internet: el correo,
+// server/scripts/add-prework-tables.ts, add-prework-v2.ts y add-prework-v3.ts, igual que en producción. Nada sale a internet: el correo,
 // Storage y la transcripción se simulan. Todo con datos inventados.
 //
 // Lo que cuidan: el catálogo de pasos (lo que se valida de cada tipo, los archivos aplanados, el texto para la IA), los días
 // del estudio («Día 2 de 3», qué se abre y cuándo), las plantillas; la entrada con liga general + correo + código de 6 dígitos
 // (solo invitados, 15 minutos, 5 intentos, un minuto entre códigos, el código se gasta, nunca se guarda en claro); las misiones
 // con pasos del panel y lo que ve el participante; las entregas (validación, archivos solo de su carpeta, una sola vez salvo
-// diario, ligas firmadas para el equipo) y la transcripción en segundo plano.
+// diario, ligas firmadas para el equipo), la transcripción en segundo plano y «Armar con IA» (los insumos por estudio y el plan).
 // uso: node server/node_modules/.bin/tsx server/scripts/test-prework.ts
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -32,6 +32,7 @@ const { verifySessionToken } = await import('../preworkAuth');
 const { fechaHoyMexico } = await import('../preworkDate');
 const { SQL_PREWORK } = await import('./add-prework-tables');
 const { SQL_PREWORK_V2 } = await import('./add-prework-v2');
+const { SQL_PREWORK_V3 } = await import('./add-prework-v3');
 // Los endpoints devuelven `unknown` desde run(); aquí se miran como `any` para leer lo que contestan sin ceremonia.
 const ep: Record<string, { run: (input: any, context: any, ...resto: any[]) => Promise<any> }> = {
   pedir: (await import('../../src/api/preworkPedirCodigo')).default,
@@ -78,6 +79,7 @@ await pg.exec(
 );
 for (const sql of SQL_PREWORK) await pg.exec(sql);
 for (const sql of SQL_PREWORK_V2) await pg.exec(sql);
+for (const sql of SQL_PREWORK_V3) await pg.exec(sql);
 
 const una = async (sql: string, params: unknown[] = []) => (await pg.query<any>(sql, params as any)).rows[0];
 const todas = async (sql: string, params: unknown[] = []) => (await pg.query<any>(sql, params as any)).rows;
@@ -275,6 +277,7 @@ await prueba('v2: un participante sin contraseña, una misión de voz (sin el CH
 
 await prueba('v2 es idempotente: correr el SQL dos veces no truena', async () => {
   for (const sql of SQL_PREWORK_V2) await pg.exec(sql);
+for (const sql of SQL_PREWORK_V3) await pg.exec(sql);
 });
 
 // ═══ D. Entrar con liga general, correo y código ════════════════════════════════════════════════════════════════════════
@@ -610,30 +613,30 @@ await prueba('un correo con la liga general nunca lleva el código de nadie ni u
   assert.ok(rec.asunto.includes('Nueva actividad') && rec.html.includes('Tu refri'));
 });
 
-// ── Armar con IA: del brief a las misiones (src/serverUtils/prework/ia.ts, generatePreworkPlan, leerArchivoPreworkBrief) ──────
+// ── Armar con IA: de los insumos a las misiones (src/serverUtils/prework/{ia,insumos}.ts, getPreworkInsumos, savePreworkInsumos, generatePreworkPlan) ──
 const ia = await import('../../src/serverUtils/prework/ia');
 const panel = await import('../../src/lib/prework/panel');
 const { EntradaMisionZ: EntradaZ, revisarEntrada: revisarE } = await import('../../src/serverUtils/prework/misiones');
 const { reiniciarCuota } = await import('../../src/serverUtils/guias/acceso');
 ep.plan = (await import('../../src/api/generatePreworkPlan')).default;
-ep.leerBrief = (await import('../../src/api/leerArchivoPreworkBrief')).default;
+ep.insumos = (await import('../../src/api/getPreworkInsumos')).default;
+ep.guardarInsumos = (await import('../../src/api/savePreworkInsumos')).default;
 
 const BRIEF = 'Queremos entender cómo las familias de la Ciudad de México deciden qué cereal comprar para el desayuno entre semana, qué pesa más (el precio, lo que piden los hijos, lo que creen que es sano) y cómo se ve el desayuno real en su casa. Sesiones de grupo con mamás y papás de 30 a 45 años.';
 
-await prueba('armar con IA: el mensaje lleva el brief, los días, la nota, el proyecto, el formato con los 7 tipos y las 12 plantillas; el system prompt es la referencia del prework', () => {
-  const p = ia.promptPlan({ brief: BRIEF, dias: 3, nota: 'queremos ver el refri y el desayuno', proyecto: 'Cereal · estudio: Prework desayunos' });
-  assert.ok(p.includes(BRIEF));
-  assert.ok(p.includes('plan de prework de 3 días'));
+await prueba('armar con IA: el pedido lleva los días, la nota, el proyecto, el formato con los 7 tipos y las 12 plantillas, y manda leer los insumos de arriba; el system prompt es la referencia del prework', () => {
+  const p = ia.promptPlan({ dias: 3, nota: 'queremos ver el refri y el desayuno', proyecto: 'Cereal · estudio: Prework desayunos' });
+  assert.ok(p.startsWith('Arma el plan de prework de 3 días a partir de los insumos de arriba'));
   assert.ok(p.includes('Nota del equipo') && p.includes('queremos ver el refri y el desayuno'));
   assert.ok(p.includes('Proyecto: Cereal · estudio: Prework desayunos'));
   for (const t of tipos.TIPOS_DE_PASO) assert.ok(p.includes(`"tipo": "${t}"`), `falta el tipo ${t} en el formato`);
   for (const pl of PLANTILLAS) assert.ok(p.includes(JSON.stringify(pl.mision.titulo)), `falta la plantilla ${pl.nombre}`);
   assert.ok(p.includes('"diario":true'), 'el diario de consumo va marcado como diario en los ejemplos');
   assert.ok(p.includes('"estimuloTexto"'), 'la reacción a un concepto lleva su estímulo de texto');
-  assert.ok(ia.promptPlan({ brief: BRIEF, dias: 1, proyecto: '' }).includes('plan de prework de 1 día a partir'));
-  assert.ok(ia.promptPlan({ brief: BRIEF, dias: 1, proyecto: '' }).includes('Proyecto: sin nombre'));
-  assert.ok(!ia.promptPlan({ brief: BRIEF, dias: 3, proyecto: 'X' }).includes('Nota del equipo'));
-  assert.ok(ia.promptPlan({ brief: BRIEF, dias: 40, proyecto: 'X' }).includes(`plan de prework de ${ia.MAX_DIAS} días`), 'los días se acotan');
+  assert.ok(ia.promptPlan({ dias: 1, proyecto: '' }).includes('plan de prework de 1 día a partir'));
+  assert.ok(ia.promptPlan({ dias: 1, proyecto: '' }).includes('Proyecto: sin nombre'));
+  assert.ok(!ia.promptPlan({ dias: 3, proyecto: 'X' }).includes('Nota del equipo'));
+  assert.ok(ia.promptPlan({ dias: 40, proyecto: 'X' }).includes(`plan de prework de ${ia.MAX_DIAS} días`), 'los días se acotan');
   const sys = ia.systemPromptPrework();
   assert.ok(sys.startsWith('# El prework de Sapience'));
   for (const frase of ['## Modo Hub', 'Palabras de consumidor', 'La foto va casi siempre primero', 'Dos misiones por día', 'La marca del cliente no se nombra', 'no inventes otros']) assert.ok(sys.includes(frase), frase);
@@ -681,9 +684,75 @@ await prueba('armar con IA: lo que contesta la IA se vuelve misiones válidas de
   assert.equal(ia.tipoDePaso('encuesta'), null);
 });
 
-await prueba('armar con IA: el endpoint pide el plan con el brief, la nota y el proyecto, avisa el avance, devuelve misiones listas y createPreworkMision las acepta tal cual; sin misiones válidas, sin estudio o con brief corto se niega', async () => {
+// Un Excel real (exceljs) y un Word mínimo (jszip): lo que se sube de verdad, leído a texto por el mismo lector de los Filtros.
+async function excelDePrueba(): Promise<Buffer> {
+  const ExcelJS = (await import('exceljs')).default;
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Muestra');
+  ws.addRow(['Ciudad', 'Personas']);
+  ws.addRow(['Ciudad de México', 8]);
+  ws.addRow(['Guadalajara', 4]);
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+async function wordDePrueba(parrafos: string[]): Promise<Buffer> {
+  const JSZip = (await import('jszip')).default;
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${parrafos.map((t) => `<w:p><w:r><w:t>${t}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`);
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+const b64 = (b: Buffer) => b.toString('base64');
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+await prueba('armar con IA: los insumos se guardan por estudio (notas, un Excel y un Word leídos a texto, una reunión de Notetaker del proyecto), al navegador van sin el texto de los archivos, quitar un archivo lo saca, y otro formato, un archivo roto o un estudio inexistente se rechazan en claro', async () => {
+  let r: any = await ep.insumos.run({ estudioId: estudio.id }, equipo);
+  assert.deepEqual(r, { insumos: { archivos: [], reuniones: [] }, reuniones: [] });
+  r = await ep.guardarInsumos.run({ estudioId: estudio.id, notas: BRIEF }, equipo);
+  assert.equal(r.insumos.notas, BRIEF);
+  r = await ep.guardarInsumos.run({ estudioId: estudio.id, archivo: { nombre: 'muestra.xlsx', mime: XLSX_MIME, base64: b64(await excelDePrueba()) } }, equipo);
+  assert.deepEqual(r.insumos.archivos.map((a: any) => [a.nombre, a.tipo, a.caracteres > 20, a.texto, a.ruta]), [['muestra.xlsx', 'xlsx', true, undefined, undefined]], 'al navegador va sin texto ni ruta');
+  r = await ep.guardarInsumos.run({ estudioId: estudio.id, archivo: { nombre: 'brief.docx', mime: '', base64: b64(await wordDePrueba(['Brief del cereal: familias de la Ciudad de México.', 'Queremos ver el desayuno real.'])) } }, equipo);
+  assert.deepEqual(r.insumos.archivos.map((a: any) => [a.nombre, a.tipo]), [['muestra.xlsx', 'xlsx'], ['brief.docx', 'docx']]);
+  assert.equal(r.insumos.notas, BRIEF, 'subir un archivo no borra las notas');
+  const fila = await una(`select insumos, updated_by from prework_insumos where prework_estudio_id = $1`, [estudio.id]);
+  assert.equal(fila.updated_by, 'equipo@ejemplo.test');
+  assert.ok(fila.insumos.archivos[0].texto.includes('Guadalajara'), 'el texto del Excel queda en la base');
+  assert.equal(fila.insumos.archivos[1].texto, 'Brief del cereal: familias de la Ciudad de México.\nQueremos ver el desayuno real.', 'el Word queda en texto, un párrafo por renglón');
+  // Las reuniones de Notetaker con transcripción del proyecto se ofrecen; las de otro proyecto o sin transcripción, no.
+  const junta = await una(`insert into meeting_recordings (subject, meeting_type, meeting_start, transcript, project_id) values ('Kick-off cereal', 'Kick off con cliente', '2026-12-01T16:00:00Z', 'Cliente: lo que más nos importa es el desayuno entre semana, no el fin de semana.', $1) returning id`, [proyecto.id]);
+  await una(`insert into meeting_recordings (subject, project_id) values ('Sin transcripción', $1) returning id`, [proyecto.id]);
+  await una(`insert into meeting_recordings (subject, transcript, project_id) values ('De otro proyecto', 'x', $1) returning id`, [otroProyecto.id]);
+  r = await ep.insumos.run({ estudioId: estudio.id }, equipo);
+  assert.deepEqual(r.reuniones.map((x: any) => [x.titulo, x.tipo, x.fecha]), [['Kick-off cereal', 'Kick off con cliente', '2026-12-01T16:00:00.000Z']]);
+  r = await ep.guardarInsumos.run({ estudioId: estudio.id, reuniones: [{ id: junta.id, titulo: 'Kick-off cereal', fecha: '2026-12-01T16:00:00.000Z' }] }, equipo);
+  assert.deepEqual(r.insumos.reuniones, [{ id: junta.id, titulo: 'Kick-off cereal', fecha: '2026-12-01T16:00:00.000Z' }]);
+  // Quitar un archivo.
+  r = await ep.guardarInsumos.run({ estudioId: estudio.id, quitarArchivo: r.insumos.archivos[0].id }, equipo);
+  assert.deepEqual(r.insumos.archivos.map((a: any) => a.nombre), ['brief.docx']);
+  assert.equal(r.insumos.reuniones.length, 1);
+  // Rechazos en claro, sin dejar nada a medias.
+  await rechaza(() => ep.guardarInsumos.run({ estudioId: estudio.id, archivo: { nombre: 'brief.rtf', mime: '', base64: b64(Buffer.from('x')) } }, equipo), 'Sube un PDF');
+  await rechaza(() => ep.guardarInsumos.run({ estudioId: estudio.id, archivo: { nombre: 'roto.docx', mime: '', base64: b64(Buffer.from('esto no es un Word')) } }, equipo), 'No se pudo leer');
+  const vacio = b64(await wordDePrueba([]));
+  await rechaza(() => ep.guardarInsumos.run({ estudioId: estudio.id, archivo: { nombre: 'vacio.docx', mime: '', base64: vacio } }, equipo), 'no tiene texto');
+  await rechaza(() => ep.guardarInsumos.run({ estudioId: '00000000-0000-0000-0000-000000000000', notas: 'x' }, equipo), 'Estudio no encontrado');
+  await rechaza(() => ep.insumos.run({ estudioId: '00000000-0000-0000-0000-000000000000' }, equipo), 'Estudio no encontrado');
+  const despues: any = await ep.insumos.run({ estudioId: estudio.id }, equipo);
+  assert.deepEqual(despues.insumos.archivos.map((a: any) => a.nombre), ['brief.docx'], 'los rechazos no tocaron lo guardado');
+  // Si falta la tabla (no se corrió add-prework-v3.ts), lo dice en claro.
+  await pg.exec('drop table prework_insumos');
+  await rechaza(() => ep.insumos.run({ estudioId: estudio.id }, equipo), 'add-prework-v3');
+  await rechaza(() => ep.guardarInsumos.run({ estudioId: estudio.id, notas: 'x' }, equipo), 'add-prework-v3');
+  for (const sql of SQL_PREWORK_V3) await pg.exec(sql);
+  await ep.guardarInsumos.run({ estudioId: estudio.id, notas: BRIEF }, equipo);
+  await ep.guardarInsumos.run({ estudioId: estudio.id, archivo: { nombre: 'brief.docx', mime: '', base64: b64(await wordDePrueba(['Brief del cereal: familias de la Ciudad de México.'])) } }, equipo);
+  await ep.guardarInsumos.run({ estudioId: estudio.id, reuniones: [{ id: junta.id, titulo: 'Kick-off cereal' }] }, equipo);
+});
+
+await prueba('armar con IA: el endpoint manda a la IA los insumos guardados (notas, el texto del Word, la transcripción del kick-off) en caché y el pedido al final con los días, la nota y el proyecto; avisa el avance; devuelve misiones listas y createPreworkMision las acepta tal cual; sin insumos, sin misiones válidas o sin estudio se niega', async () => {
   reiniciarCuota();
-  let recibido: { usuario: string } | null = null;
+  let recibido: { usuario: any[] } | null = null;
   const llamarReal = ia.depsIA.llamar;
   ia.depsIA.llamar = async (opts: any) => {
     recibido = opts;
@@ -696,14 +765,20 @@ await prueba('armar con IA: el endpoint pide el plan con el brief, la nota y el 
   };
   try {
     const avances: any[] = [];
-    const r: any = await ep.plan.run({ estudioId: estudio.id, brief: BRIEF, dias: 3, nota: 'Nada de marcas' }, equipo, (c: any) => avances.push(c));
-    assert.ok(recibido!.usuario.includes(BRIEF));
-    assert.ok(recibido!.usuario.includes('Nada de marcas'));
-    assert.ok(recibido!.usuario.includes('estudio: Prework desayunos'), 'el nombre del estudio va en el mensaje');
+    const r: any = await ep.plan.run({ estudioId: estudio.id, dias: 3, nota: 'Nada de marcas' }, equipo, (c: any) => avances.push(c));
+    const bloques = recibido!.usuario;
+    assert.equal(bloques.length, 2, 'los insumos en un bloque (sin PDF ni imágenes) y el pedido en otro');
+    assert.ok(bloques[0].text.startsWith('INSUMOS DEL ESTUDIO') && bloques[0].cache_control, 'los insumos van primero y en caché');
+    assert.ok(bloques[0].text.includes(BRIEF), 'las notas');
+    assert.ok(bloques[0].text.includes('ARCHIVO «brief.docx» (Word):\nBrief del cereal'), 'el texto del Word');
+    assert.ok(bloques[0].text.includes('TRANSCRIPCIÓN DE LA REUNIÓN «Kick-off cereal» (2026-12-01):\nCliente: lo que más nos importa'), 'la transcripción del kick-off');
+    assert.ok(bloques[1].text.startsWith('Arma el plan de prework de 3 días'), 'el pedido va al final');
+    assert.ok(bloques[1].text.includes('Nada de marcas'));
+    assert.ok(bloques[1].text.includes('estudio: Prework desayunos'), 'el nombre del estudio va en el pedido');
     assert.equal(r.misiones.length, 4);
     assert.equal(r.descartadas, 0);
     assert.deepEqual(r.supuestos, ['Se asumió cereal de caja']);
-    assert.ok(avances.some((a) => String(a?.paso ?? '').includes('Leyendo el brief')), 'avisa el avance por el stream');
+    assert.ok(avances.some((a) => String(a?.paso ?? '').includes('Leyendo los insumos')), 'avisa el avance por el stream');
     for (const m of r.misiones) assert.equal(m.estado, 'borrador');
     // Se crean tal cual y aparecen en el plan por día.
     const ids: string[] = [];
@@ -715,20 +790,17 @@ await prueba('armar con IA: el endpoint pide el plan con el brief, la nota y el 
     assert.deepEqual(creadas.find((m: any) => m.titulo === 'Tu alacena').pasos[0].config, { max: 3, texto: 'obligatorio', pistaTexto: '¿Qué nunca falta?' });
     // Sin misiones válidas, error en claro (no media propuesta).
     ia.depsIA.llamar = async () => ({ supuestos: [], misiones: [{ dia: 1, titulo: 'Nada', pasos: [{ tipo: 'nada', titulo: 'x' }] }] }) as any;
-    await rechaza(() => ep.plan.run({ estudioId: estudio.id, brief: BRIEF, dias: 3 }, equipo), 'no devolvió misiones válidas');
-    await rechaza(() => ep.plan.run({ estudioId: '00000000-0000-0000-0000-000000000000', brief: BRIEF }, equipo), 'Estudio no encontrado');
-    await assert.rejects(() => ep.plan.run({ estudioId: estudio.id, brief: 'muy corto' }, equipo));
-    await assert.rejects(() => ep.plan.run({ estudioId: estudio.id, brief: BRIEF, dias: 12 }, equipo));
+    await rechaza(() => ep.plan.run({ estudioId: estudio.id, dias: 3 }, equipo), 'no devolvió misiones válidas');
+    // Sin nada que leer no se llama a la IA.
+    let llamadas = 0;
+    ia.depsIA.llamar = async () => { llamadas++; throw new Error('no debía llamarse'); };
+    await rechaza(() => ep.plan.run({ estudioId: estudioApagado.id, dias: 3 }, equipo), 'Agrega algo que leer');
+    assert.equal(llamadas, 0);
+    await rechaza(() => ep.plan.run({ estudioId: '00000000-0000-0000-0000-000000000000' }, equipo), 'Estudio no encontrado');
+    await assert.rejects(() => ep.plan.run({ estudioId: estudio.id, dias: 12 }, equipo));
   } finally {
     ia.depsIA.llamar = llamarReal;
   }
-});
-
-await prueba('armar con IA: el brief se lee de un .txt o .md (el Word lo lee el mismo lector de las guías) y otro formato o un archivo vacío se rechazan en claro', async () => {
-  const r: any = await ep.leerBrief.run({ nombre: 'brief.txt', base64: Buffer.from('Línea uno\r\nLínea dos').toString('base64') }, equipo);
-  assert.equal(r.texto, 'Línea uno\nLínea dos');
-  await rechaza(() => ep.leerBrief.run({ nombre: 'brief.pdf', base64: Buffer.from('x').toString('base64') }, equipo), 'Solo se leen');
-  await rechaza(() => ep.leerBrief.run({ nombre: 'vacio.md', base64: Buffer.from('   ').toString('base64') }, equipo), 'no tiene texto');
 });
 
 await prueba('armar con IA: la propuesta se agrupa por día (con el índice de cada misión) y se resume en una línea', () => {

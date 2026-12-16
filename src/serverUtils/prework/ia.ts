@@ -1,16 +1,20 @@
-// «Armar con IA» del plan de Prework (docs/prework.md): a partir del brief (pegado o leído de un Word), los días y una nota
-// del equipo, Claude propone las misiones por día con sus pasos del catálogo (src/lib/prework/tipos.ts). Nada se guarda aquí:
-// el endpoint generatePreworkPlan devuelve la propuesta y el panel crea como borrador solo las que el equipo elige.
+// «Armar con IA» del plan de Prework (docs/prework.md): a partir de los insumos del estudio (las notas o el brief pegado, los
+// archivos PDF/PowerPoint/Word/Excel/imagen y las reuniones de Notetaker; src/serverUtils/prework/insumos.ts), los días y una
+// nota del equipo, Claude propone las misiones por día con sus pasos del catálogo (src/lib/prework/tipos.ts). Nada se guarda
+// aquí: el endpoint generatePreworkPlan devuelve la propuesta y el panel crea como borrador solo las que el equipo elige.
 //
-// Reutiliza el cliente de Claude de las guías (src/serverUtils/guias/claude.ts: JSON validado con zod, un reintento, errores en
-// palabras) con su propia skill (skill/prework.md). Lo que contesta la IA se normaliza con `normalizarPlan`: cada paso se
-// vuelve un paso válido del catálogo (ids p1, p2…, topes, opciones sin repetir) o se descarta, y una misión sin pasos
-// válidos se descarta; así lo que llega al panel siempre pasa por EntradaMisionZ y createPreworkMision no rechaza nada.
+// Reutiliza el cliente de Claude de los Filtros (src/serverUtils/formularios/claude.ts: el mensaje es una lista de bloques, así
+// los PDF y las imágenes van completos y los insumos en caché; JSON validado con zod, un reintento, errores en palabras) con su
+// propia skill (skill/prework.md). Lo que contesta la IA se normaliza con `normalizarPlan`: cada paso se vuelve un paso válido
+// del catálogo (ids p1, p2…, topes, opciones sin repetir) o se descarta, y una misión sin pasos válidos se descarta; así lo que
+// llega al panel siempre pasa por EntradaMisionZ y createPreworkMision no rechaza nada.
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { ZiteError } from '../../../server/compat';
-import { llamarJSON } from '../guias/claude';
+import type { Insumos } from '../../lib/formularios/generador';
+import { llamarJSON, type Contenido } from '../formularios/claude';
+import { contenidoDeInsumos } from '../formularios/insumos';
 import { PasoZ, TIPOS_DE_PASO, type Paso, type TipoPaso } from '../../lib/prework/tipos';
 import { PLANTILLAS } from '../../lib/prework/plantillas';
 import { EntradaMisionZ, revisarEntrada, type EntradaMision } from './misiones';
@@ -18,7 +22,6 @@ import { EntradaMisionZ, revisarEntrada, type EntradaMision } from './misiones';
 export const MODELO_PLAN = process.env.PREWORK_MODELO_IA || 'claude-opus-5-5';
 /** Hasta cuántos días se le piden a la IA (la agencia vende 3; etnografía digital 4 o 5). */
 export const MAX_DIAS = 7;
-export const MAX_BRIEF = 60_000;
 
 const SKILL_DIR = path.join(import.meta.dirname, 'skill');
 let systemCache: string | null = null;
@@ -231,7 +234,8 @@ const FORMATO = `Responde solo con este JSON (sin texto antes ni después, sin b
 Cada misión lleva de 1 a 4 pasos, en el orden en que se contestan; «tipo» es uno de: foto, voz, video, texto, escala, opciones, ordenar.`;
 
 export interface PedidoDePlan {
-  brief: string;
+  /** Lo que lee la IA: notas, archivos y reuniones guardados del estudio (ya comprobado que hay algo). */
+  insumos: Insumos;
   dias: number;
   nota?: string;
   /** Nombre del proyecto y del estudio, para que la IA sepa de qué estudio es (no para nombrarlo frente al participante). */
@@ -239,19 +243,15 @@ export interface PedidoDePlan {
   signal?: AbortSignal;
 }
 
-export function promptPlan(e: Pick<PedidoDePlan, 'brief' | 'dias' | 'nota' | 'proyecto'>): string {
+/** El pedido, que va como último bloque del mensaje, después de los insumos (contenidoDeInsumos). */
+export function promptPlan(e: Pick<PedidoDePlan, 'dias' | 'nota' | 'proyecto'>): string {
   const dias = Math.min(MAX_DIAS, Math.max(1, e.dias));
-  return `Arma el plan de prework de ${dias} día${dias === 1 ? '' : 's'} a partir de este brief, con las reglas de la referencia: dos misiones por día (una ligera y una con más pasos), de 2 a 5 minutos cada una, pasos solo del catálogo, la foto primero y el porqué en nota de voz, de tú y con palabras de consumidor, primero lo espontáneo, sin nombrar la marca del cliente salvo que el brief lo pida. El día 1 abre con conocer a la persona; el último día cierra con lo que se llevará a la sesión. Las misiones se crean como borrador y el equipo las revisa, así que escríbelas completas, listas para publicar. Anota en «supuestos» lo que decidiste sin que el brief lo resolviera y lo que dejaste fuera por falta de días.
+  return `Arma el plan de prework de ${dias} día${dias === 1 ? '' : 's'} a partir de los insumos de arriba (el brief o las notas del equipo, la propuesta, la transcripción del kick-off; si van archivos adjuntos, léelos completos), con las reglas de la referencia: dos misiones por día (una ligera y una con más pasos), de 2 a 5 minutos cada una, pasos solo del catálogo, la foto primero y el porqué en nota de voz, de tú y con palabras de consumidor, primero lo espontáneo, sin nombrar la marca del cliente salvo que los insumos lo pidan. El día 1 abre con conocer a la persona; el último día cierra con lo que se llevará a la sesión. Las misiones se crean como borrador y el equipo las revisa, así que escríbelas completas, listas para publicar. Anota en «supuestos» lo que decidiste sin que los insumos lo resolvieran y lo que dejaste fuera por falta de días.
 
 Proyecto: ${linea(e.proyecto, 200) || 'sin nombre'}
-Días del prework: ${dias}${e.nota?.trim() ? `\nNota del equipo (manda sobre el brief en lo que diga): ${parrafo(e.nota, 2000)}` : ''}
+Días del prework: ${dias}${e.nota?.trim() ? `\nNota del equipo (manda sobre los insumos en lo que diga): ${parrafo(e.nota, 2000)}` : ''}
 
-Brief:
-"""
-${e.brief.slice(0, MAX_BRIEF)}
-"""
-
-Ejemplos de misiones de la agencia, por el tono y la forma (no las copies si el brief pide otra cosa; adáptalas a la categoría del brief):
+Ejemplos de misiones de la agencia, por el tono y la forma (no las copies si los insumos piden otra cosa; adáptalas a la categoría del estudio):
 ${JSON.stringify(ejemplosDePlantillas())}
 
 ${FORMATO}`;
@@ -259,13 +259,14 @@ ${FORMATO}`;
 
 /** Inyectable para las pruebas (una IA de mentira que contesta un plan). */
 export const depsIA = {
-  llamar: (opts: { usuario: string; signal?: AbortSignal }): Promise<PlanIA> =>
-    llamarJSON({ usuario: opts.usuario, esquema: PlanIAZ, modelo: MODELO_PLAN, maxTokens: 8000, signal: opts.signal, system: systemPromptPrework(), etiqueta: 'prework' }),
+  llamar: (opts: { usuario: Contenido; signal?: AbortSignal }): Promise<PlanIA> =>
+    llamarJSON({ usuario: opts.usuario, sistema: systemPromptPrework(), esquema: PlanIAZ, modelo: MODELO_PLAN, esfuerzo: 'high', maxTokens: 8000, signal: opts.signal }),
 };
 
-/** Pide el plan a la IA y lo deja listo para el panel. Truena en claro si no salió ni una misión válida. */
+/** Pide el plan a la IA (los insumos primero, el pedido al final) y lo deja listo para el panel. Truena en claro si no salió ni una misión válida. */
 export async function armarPlanConIA(e: PedidoDePlan): Promise<PlanNormalizado> {
-  const plan = await depsIA.llamar({ usuario: promptPlan(e), signal: e.signal });
+  const usuario: Contenido = [...(await contenidoDeInsumos(e.insumos)), { type: 'text', text: promptPlan(e) }];
+  const plan = await depsIA.llamar({ usuario, signal: e.signal });
   const r = normalizarPlan(plan, e.dias);
   if (r.misiones.length === 0) throw new ZiteError({ code: 'INTERNAL_ERROR', message: 'La IA no devolvió misiones válidas. Vuelve a intentar.' });
   return r;

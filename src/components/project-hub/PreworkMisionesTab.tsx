@@ -184,7 +184,7 @@ export function PreworkMisionesTab({ estudioId }: { estudioId?: string }) {
       {!loading && misiones.length === 0 && (
         <div className="rounded-lg border border-dashed p-6 text-center">
           <p className="text-sm font-medium">Todavía no hay misiones.</p>
-          <p className="mt-1 text-xs text-muted-foreground">Empieza con una plantilla, arma el plan de 3 días de siempre, pídeselo a la IA con el brief o agrega una misión desde cero.</p>
+          <p className="mt-1 text-xs text-muted-foreground">Empieza con una plantilla, arma el plan de 3 días de siempre, pídeselo a la IA con el brief, la propuesta o el kick-off, o agrega una misión desde cero.</p>
         </div>
       )}
 
