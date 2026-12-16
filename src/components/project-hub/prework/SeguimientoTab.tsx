@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { Check, Mail, MessageSquare, Star } from 'lucide-react';
+import { Check, FileText, Mail, MessageSquare, Star } from 'lucide-react';
 import {
-  createPreworkSeguimiento, getPreworkMisiones, getPreworkParticipacionStatus, getPreworkRespuestas,
+  createPreworkSeguimiento, getPreworkMisiones, getPreworkParticipacionStatus, getPreworkPerfilesEstudio, getPreworkRespuestas,
   preworkInvitarParticipantes, updatePreworkAsignacion,
 } from 'zite-endpoints-sdk';
 import { Badge } from '@/components/ui/badge';
@@ -14,9 +14,10 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { useRealtimePreworkModerador } from '@/hooks/useRealtimePrework';
 import {
   armarSeguimiento, ETIQUETA_DIA, ETIQUETA_SITUACION, hoyMexico, textoDeHace, textoDeResumenSeguimiento,
-  type DiaSeguimiento, type FilaSeguimiento, type MisionPanel, type Situacion,
+  type DiaSeguimiento, type Entrega, type FilaSeguimiento, type MisionPanel, type Perfil, type Situacion,
 } from '@/lib/prework/panel';
 import { ParticipanteDetailDialog, type ParticipanteFila } from '../ParticipanteDetailDialog';
+import { BotonFichasPdf, FichaDialog } from './FichaDialog';
 
 const COLOR_SITUACION: Record<Exclude<Situacion, 'fuera'>, string> = { atrasada: '#C0392B', al_dia: '#257E55', sin_entrar: '#8b93a1' };
 const SIN_MISION = '__ninguna__';
@@ -68,14 +69,17 @@ const LEYENDA: { estado: DiaSeguimiento['estado']; d: DiaSeguimiento }[] = (['en
 /**
  * La sección «Seguimiento»: cada persona por día (entregó todo, una parte, pendiente, todavía no se abre, no ha entrado), con
  * su situación (al día, atrasada, sin entrar, fuera), la estrella de «inspirador», reenviar la invitación a quien no ha
- * entrado y un follow-up por persona. La lógica está en armarSeguimiento (src/lib/prework/panel.ts); aquí solo se dibuja.
+ * entrado, un follow-up por persona y la ficha de una página (sus fotos y lo que dijo, para llevarla a la sesión). La lógica
+ * está en armarSeguimiento y ficha.ts (src/lib/prework/); aquí solo se dibuja.
  */
-export function SeguimientoTab({ estudioId }: { estudioId: string }) {
+export function SeguimientoTab({ estudioId, estudioNombre }: { estudioId: string; estudioNombre?: string }) {
   const [participantes, setParticipantes] = useState<ParticipanteFila[]>([]);
   const [misiones, setMisiones] = useState<MisionPanel[]>([]);
-  const [entregas, setEntregas] = useState<{ participanteId: string; misionId: string }[]>([]);
+  const [entregas, setEntregas] = useState<Entrega[]>([]);
+  const [perfiles, setPerfiles] = useState<Perfil[]>([]);
   const [loading, setLoading] = useState(true);
   const [detalle, setDetalle] = useState<ParticipanteFila | null>(null);
+  const [ficha, setFicha] = useState<ParticipanteFila | null>(null);
   const [reenviando, setReenviando] = useState<string | null>(null);
   const [cambiandoEstrella, setCambiandoEstrella] = useState<string | null>(null);
   // El follow-up: a quién, sobre qué misión (opcional) y el mensaje.
@@ -87,14 +91,17 @@ export function SeguimientoTab({ estudioId }: { estudioId: string }) {
   const cargar = async () => {
     setLoading(true);
     try {
-      const [s, m, r] = await Promise.all([
+      const [s, m, r, pf] = await Promise.all([
         getPreworkParticipacionStatus({ estudioId }),
         getPreworkMisiones({ estudioId }),
         getPreworkRespuestas({ estudioId }),
+        // El perfil sale de Reclutamiento y puede no existir: sin él la ficha va sin sus pastillas.
+        getPreworkPerfilesEstudio({ estudioId }).catch(() => ({ perfiles: [] })),
       ]);
       setParticipantes(s.participantes ?? []);
       setMisiones(m.misiones ?? []);
-      setEntregas((r.respuestas ?? []).map((x: { participanteId: string; misionId: string }) => ({ participanteId: x.participanteId, misionId: x.misionId })));
+      setEntregas(r.respuestas ?? []);
+      setPerfiles(pf.perfiles ?? []);
     } catch (err) {
       toast.error((err as Error).message || 'No se pudo cargar el seguimiento');
     } finally {
@@ -105,7 +112,9 @@ export function SeguimientoTab({ estudioId }: { estudioId: string }) {
   useEffect(() => { cargar(); }, [estudioId]);
   useRealtimePreworkModerador({ estudioId, onRespuestaNueva: () => cargar() });
 
-  const seguimiento = useMemo(() => armarSeguimiento(participantes, misiones, entregas, hoyMexico()), [participantes, misiones, entregas]);
+  const entregasLigeras = useMemo(() => entregas.map((x) => ({ participanteId: x.participanteId, misionId: x.misionId })), [entregas]);
+  const seguimiento = useMemo(() => armarSeguimiento(participantes, misiones, entregasLigeras, hoyMexico()), [participantes, misiones, entregasLigeras]);
+  const perfilDe = (participanteId: string) => perfiles.find((p) => p.participanteId === participanteId);
   const hayPublicadas = misiones.some((m) => m.estado === 'publicada');
 
   const toggleEstrella = async (fila: FilaSeguimiento) => {
@@ -175,9 +184,16 @@ export function SeguimientoTab({ estudioId }: { estudioId: string }) {
 
   return (
     <div className="space-y-4 p-4">
-      <div>
-        <h3 className="text-sm font-semibold">Seguimiento</h3>
-        <p className="text-xs text-muted-foreground">Quién va al día, quién se atrasó y quién no ha entrado, día por día. Los días de «Día N» cuentan desde que cada quien entra.</p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold">Seguimiento</h3>
+          <p className="text-xs text-muted-foreground">Quién va al día, quién se atrasó y quién no ha entrado, día por día. Los días de «Día N» cuentan desde que cada quien entra.</p>
+        </div>
+        {!loading && entregas.length > 0 && (
+          <BotonFichasPdf estudioId={estudioId}>
+            <FileText className="mr-1.5 h-3.5 w-3.5" />Fichas de todos (PDF)
+          </BotonFichasPdf>
+        )}
       </div>
 
       {loading && <p className="text-sm text-muted-foreground">Cargando…</p>}
@@ -250,6 +266,11 @@ export function SeguimientoTab({ estudioId }: { estudioId: string }) {
                               <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" title="Mandarle un follow-up" onClick={() => abrirFollowUp(fila)}>
                                 <MessageSquare className="mr-1 h-3.5 w-3.5" />Follow-up
                               </Button>
+                              {fila.entregadas > 0 && (
+                                <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" title="Su ficha: fotos y lo que dijo, día por día" onClick={() => original && setFicha(original)}>
+                                  <FileText className="mr-1 h-3.5 w-3.5" />Ficha
+                                </Button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -275,6 +296,17 @@ export function SeguimientoTab({ estudioId }: { estudioId: string }) {
         onClose={() => setDetalle(null)}
         estudioId={estudioId}
         onUpdated={() => cargar()}
+      />
+
+      <FichaDialog
+        open={!!ficha}
+        onClose={() => setFicha(null)}
+        estudioId={estudioId}
+        estudioNombre={estudioNombre ?? 'Prework'}
+        persona={ficha}
+        entregas={entregas}
+        misiones={misiones}
+        perfil={ficha ? perfilDe(ficha.participanteId) : undefined}
       />
 
       <Dialog open={!!followUp} onOpenChange={(v) => { if (!v && !enviando) setFollowUp(null); }}>

@@ -10,6 +10,8 @@
 // uso: node server/node_modules/.bin/tsx server/scripts/test-prework.ts
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
 import { PGlite } from '@electric-sql/pglite';
 import { pool } from '../compat';
 import { DATE_OID, NUMERIC_OID, TIMESTAMPTZ_OID, parseDate, parseNumeric, parseTimestamptz } from '../compat/datetimeParsers';
@@ -34,6 +36,7 @@ const { SQL_PREWORK } = await import('./add-prework-tables');
 const { SQL_PREWORK_V2 } = await import('./add-prework-v2');
 const { SQL_PREWORK_V3 } = await import('./add-prework-v3');
 const { SQL_PREWORK_V4 } = await import('./add-prework-v4');
+const { SQL_PREWORK_V5 } = await import('./add-prework-v5');
 // Los endpoints devuelven `unknown` desde run(); aquí se miran como `any` para leer lo que contestan sin ceremonia.
 const ep: Record<string, { run: (input: any, context: any, ...resto: any[]) => Promise<any> }> = {
   pedir: (await import('../../src/api/preworkPedirCodigo')).default,
@@ -83,6 +86,7 @@ for (const sql of SQL_PREWORK) await pg.exec(sql);
 for (const sql of SQL_PREWORK_V2) await pg.exec(sql);
 for (const sql of SQL_PREWORK_V3) await pg.exec(sql);
 for (const sql of SQL_PREWORK_V4) await pg.exec(sql);
+for (const sql of SQL_PREWORK_V5) await pg.exec(sql);
 
 const una = async (sql: string, params: unknown[] = []) => (await pg.query<any>(sql, params as any)).rows[0];
 const todas = async (sql: string, params: unknown[] = []) => (await pg.query<any>(sql, params as any)).rows;
@@ -100,6 +104,7 @@ storage.depsStorage.subir = async (ruta, data) => { archivosGuardados.set(ruta, 
 storage.depsStorage.firmar = async (rutas) => Object.fromEntries(rutas.map((r) => [r, `https://firmada.test/${r}?token=abc`]));
 storage.depsStorage.descargar = async (ruta) => archivosGuardados.get(ruta) ?? Buffer.from('audio de prueba');
 storage.depsStorage.borrar = async () => {};
+storage.depsStorage.firmarDescarga = async (ruta, _segundos, nombre) => `https://firmada.test/${ruta}?download=${encodeURIComponent(nombre)}`;
 let transcripcionActiva = true;
 transcribir.depsTranscribir.activo = () => transcripcionActiva;
 transcribir.depsTranscribir.transcribir = async (_archivo, nombre) => `transcripción de ${nombre}`;
@@ -282,6 +287,7 @@ await prueba('v2 es idempotente: correr el SQL dos veces no truena', async () =>
   for (const sql of SQL_PREWORK_V2) await pg.exec(sql);
 for (const sql of SQL_PREWORK_V3) await pg.exec(sql);
 for (const sql of SQL_PREWORK_V4) await pg.exec(sql);
+for (const sql of SQL_PREWORK_V5) await pg.exec(sql);
 });
 
 // ═══ D. Entrar con liga general, correo y código ════════════════════════════════════════════════════════════════════════
@@ -903,6 +909,7 @@ await prueba('armar con IA: los insumos se guardan por estudio (notas, un Excel 
   await rechaza(() => ep.guardarInsumos.run({ estudioId: estudio.id, notas: 'x' }, equipo), 'add-prework-v3');
   for (const sql of SQL_PREWORK_V3) await pg.exec(sql);
 for (const sql of SQL_PREWORK_V4) await pg.exec(sql);
+for (const sql of SQL_PREWORK_V5) await pg.exec(sql);
   await ep.guardarInsumos.run({ estudioId: estudio.id, notas: BRIEF }, equipo);
   await ep.guardarInsumos.run({ estudioId: estudio.id, archivo: { nombre: 'brief.docx', mime: '', base64: b64(await wordDePrueba(['Brief del cereal: familias de la Ciudad de México.'])) } }, equipo);
   await ep.guardarInsumos.run({ estudioId: estudio.id, reuniones: [{ id: junta.id, titulo: 'Kick-off cereal' }] }, equipo);
@@ -1140,6 +1147,248 @@ await prueba('la estrella de inspirador: se pone y se quita por persona y estudi
   await rechaza(() => ep.asignacion.run({ estudioId: estudio.id, participanteId: mariana }, equipo), 'Nada que actualizar');
   await rechaza(() => ep.asignacion.run({ estudioId: estudio.id, participanteId: '00000000-0000-0000-0000-000000000000', inspirador: true }, equipo), 'Asignación no encontrada');
   await rechaza(() => ep.asignacion.run({ estudioId: estudio.id, participanteId: mariana, inspirador: true }, anonimo), 'Sesión requerida');
+});
+
+// ═══ H. Etapa 2 y 3: el análisis guardado, «Texto» por pregunta, la búsqueda, las fichas y lo que se baja ═══════════════
+console.log('\n— análisis guardado, textos, fichas y exportes —');
+ep.getAnalisis = (await import('../../src/api/getPreworkAnalisis')).default;
+ep.exportFotos = (await import('../../src/api/exportPreworkFotos')).default;
+ep.exportPptx = (await import('../../src/api/exportPreworkPowerPoint')).default;
+ep.exportFichas = (await import('../../src/api/exportPreworkFichas')).default;
+const exportesLib = await import('../../src/lib/prework/exportes');
+const ficha = await import('../../src/lib/prework/ficha');
+const excel = await import('../../src/lib/prework/excel');
+const fichasSrv = await import('../../src/serverUtils/prework/fichas');
+const requireCjs = createRequire(import.meta.url);
+const JSZip = requireCjs(requireCjs.resolve('jszip', { paths: [path.dirname(requireCjs.resolve('pptxgenjs'))] }));
+
+await prueba('el análisis del estudio queda guardado: getPreworkAnalisis lo devuelve con fecha y cuántas entregas leyó, y avisa si falta la v5', async () => {
+  const g: any = await ep.getAnalisis.run({ estudioId: estudio.id }, equipo);
+  assert.equal(g.analisis.resumenGeneral, respuestaIA.resumenGeneral, 'es el que contestó la IA en la prueba de arriba');
+  assert.ok(g.analizadoAt && !Number.isNaN(new Date(g.analizadoAt).getTime()));
+  const cuantas = Number((await una(`select count(*) as n from prework_respuestas where prework_estudio_id = $1`, [estudio.id])).n);
+  assert.equal(g.entregasAnalizadas, cuantas);
+  assert.equal(g.entregasAhora, cuantas);
+  const vacio: any = await ep.getAnalisis.run({ estudioId: estudioApagado.id }, equipo);
+  assert.equal(vacio.analisis, undefined);
+  assert.equal(vacio.entregasAhora, 0);
+  await rechaza(() => ep.getAnalisis.run({ estudioId: '00000000-0000-0000-0000-000000000000' }, equipo), 'Estudio no encontrado');
+  await rechaza(() => ep.getAnalisis.run({ estudioId: estudio.id }, anonimo), 'Sesión requerida');
+  // Sin la v5: leer lo dice en claro; analizar contesta igual (sin fecha) y no truena.
+  await pg.exec('alter table prework_estudios drop column analisis, drop column analisis_at, drop column analisis_entregas');
+  await rechaza(() => ep.getAnalisis.run({ estudioId: estudio.id }, equipo), 'add-prework-v5');
+  const sinGuardar: any = await ep.analizarE.run({ estudioId: estudio.id }, equipo);
+  assert.equal(sinGuardar.resumenGeneral, respuestaIA.resumenGeneral);
+  assert.equal(sinGuardar.analizadoAt, undefined);
+  for (const sql of SQL_PREWORK_V5) await pg.exec(sql);
+  const otraVez: any = await ep.analizarE.run({ estudioId: estudio.id }, equipo);
+  assert.ok(otraVez.analizadoAt, 'con la v5 de vuelta, se guarda y contesta la fecha');
+  assert.equal(otraVez.entregasAnalizadas, cuantas);
+});
+
+const r2: any = await ep.respuestas.run({ estudioId: estudio.id }, equipo);
+const ms2: any = await ep.misionesE.run({ estudioId: estudio.id }, equipo);
+const st2: any = await ep.status.run({ estudioId: estudio.id }, equipo);
+const diaDe2 = (id: string) => ms2.misiones.find((m: any) => m.id === id)?.dia;
+const marianaFila = st2.participantes.find((p: any) => p.participanteId === mariana);
+
+// Una misión más, publicada para el día 1, con opciones y escala, y su entrega: así hay «elegido» y «calificado» en el material.
+const opciones = { ...pasoNuevo('opciones', 'p1'), titulo: '¿Qué desayunas entre semana?' } as any;
+opciones.config = { ...opciones.config, opciones: ['Cereal', 'Huevos', 'Pan'], varias: true, otro: true };
+const escala = { ...pasoNuevo('escala', 'p2'), titulo: '¿Qué tanto te gusta desayunar?' } as any;
+escala.config = { ...escala.config, porQue: true };
+const misionOpciones = (await ep.crear.run({ estudioId: estudio.id, mision: { ...refri, titulo: 'Desayuno entre semana', pasos: [opciones, escala], modoProgramacion: 'relativo_inicio', diaRelativo: 1, estado: 'publicada' } }, equipo) as any).id;
+await ep.entregar.run({ token, misionId: misionOpciones, contenido: { pasos: { p1: { elegidas: ['Cereal', 'Huevos'], otro: 'Avena' }, p2: { valor: 4, porQue: 'porque me llena hasta la comida' } } } }, anonimo);
+Object.assign(r2, await ep.respuestas.run({ estudioId: estudio.id }, equipo));
+Object.assign(ms2, await ep.misionesE.run({ estudioId: estudio.id }, equipo));
+
+await prueba('«Texto» por pregunta: lo escrito, elegido y calificado agrupado por misión y paso, y la búsqueda en todo el material', async () => {
+  const textos = panel.textosDeEntregas(r2.respuestas, diaDe2);
+  assert.ok(textos.some((t) => t.tipo === 'texto' && t.texto === texto15), 'el texto del refri');
+  assert.ok(textos.some((t) => t.tipo === 'opciones' && t.texto === 'Cereal, Huevos, Otro: Avena'), 'lo elegido');
+  assert.ok(textos.some((t) => t.tipo === 'escala' && t.texto === '4 de 5 — «porque me llena hasta la comida»'), 'lo calificado con su porqué');
+  assert.ok(textos.every((t) => t.participanteNombre && t.misionTitulo && t.pasoTitulo && typeof t.dia === 'number'));
+  const grupos = panel.agruparPorPregunta(textos, ms2.misiones.map((m: any) => m.id));
+  assert.ok(grupos.length >= 2);
+  assert.ok(grupos.every((g) => g.textos.every((t) => t.misionId === g.misionId && t.pasoId === g.pasoId)), 'cada grupo es una sola pregunta');
+  for (let i = 1; i < grupos.length; i++) assert.ok(grupos[i - 1].dia <= grupos[i].dia, 'por día');
+  assert.equal(panel.buscarEnMaterial(textos, 'AVENA', panel.camposDeTexto).length, 1, 'sin acento ni mayúsculas');
+  assert.equal(panel.buscarEnMaterial(textos, 'hasta la comida', panel.camposDeTexto).length, 1, 'también en el porqué de la escala');
+  assert.equal(panel.buscarEnMaterial(textos, '', panel.camposDeTexto).length, textos.length);
+  const fotos = panel.fotosDeEntregas(r2.respuestas, diaDe2);
+  assert.equal(panel.buscarEnMaterial(fotos, 'mariana', panel.camposDeFoto).length, fotos.length, 'en las fotos busca en el nombre');
+  assert.equal(panel.buscarEnMaterial(fotos, 'nadie-dijo-esto', panel.camposDeFoto).length, 0);
+  const grabaciones = panel.grabacionesDeEntregas(r2.respuestas, diaDe2);
+  assert.deepEqual(panel.buscarEnMaterial(grabaciones, 'transcripcion', panel.camposDeGrabacion).map((g) => g.clave).sort(), panel.buscarEnGrabaciones(grabaciones, 'transcripcion').map((g) => g.clave).sort(), 'buscarEnGrabaciones sigue dando lo mismo');
+  const todo = panel.entregasConDia(r2.respuestas, diaDe2);
+  assert.equal(panel.buscarEnMaterial(todo, 'refri', panel.camposDeEntrega).length, todo.filter((e) => e.misionTitulo.toLowerCase().includes('refri')).length);
+  assert.equal(panel.textoDeConteo({ fotos: 3, grabaciones: 1, textos: 4 }), '3 fotos, 1 grabación y 4 textos');
+  assert.equal(panel.textoDeConteo({ entregas: 1 }), '1 entrega');
+  assert.equal(panel.textoDeConteo({}), 'nada');
+  assert.equal(panel.fechaLargaMx('2026-12-16T18:02:00Z'), '16 de diciembre de 2026, 12:02 p.m.'.replace(' p.m.', ' p.m.'), 'en hora de México');
+  assert.equal(panel.fechaLargaMx('2026-12-16T18:02:00Z', false), '16 de diciembre de 2026');
+  assert.equal(panel.fechaLargaMx(undefined), '');
+});
+
+await prueba('la ficha de una persona: sus entregas por día con fotos, lo que dijo y lo que no se pudo leer; el HTML escapa lo que escribió la gente', async () => {
+  const f = ficha.fichaDePersona(marianaFila, r2.respuestas, diaDe2, { participanteId: mariana, genero: 'Mujer', nse: 'C+' });
+  assert.equal(f.nombre, marianaFila.nombre);
+  assert.equal(f.entregas, r2.respuestas.filter((e: any) => e.participanteId === mariana).length);
+  assert.ok(f.fotos >= 4);
+  for (let i = 1; i < f.dias.length; i++) assert.ok(f.dias[i - 1].dia < f.dias[i].dia, 'días en orden y sin repetir');
+  const todas = f.dias.flatMap((d) => d.entregas);
+  const refriF = todas.find((e) => e.misionId === misionRefri)!;
+  assert.equal(refriF.fotos.length, 2);
+  assert.ok(refriF.dichos.some((d) => d.tipo === 'texto' && d.texto === texto15));
+  assert.ok(todas.some((e) => e.fotos.some((x) => x.oscura)), 'la foto casi negra va marcada');
+  assert.ok(todas.some((e) => e.sinLeer.some((x) => x.includes('sin sonido'))), 'la nota sin sonido se dice');
+  assert.ok(todas.some((e) => e.dichos.some((d) => d.tipo === 'voz' && d.texto.startsWith('transcripción de'))), 'la transcripción cuenta como lo que dijo');
+  const html = ficha.htmlDeFichas([{ ...f, nombre: 'Mariana <b>Ejemplo</b>' }], { estudio: 'Prework desayunos', proyecto: 'Desayunos 2027', fotoSrc: (x) => x.url, generadaAt: '2026-12-16T18:02:00Z' });
+  assert.ok(html.includes('Mariana &lt;b&gt;Ejemplo&lt;/b&gt;') && !html.includes('<b>Ejemplo'), 'nada de HTML de la gente');
+  assert.ok(html.includes('src="https://firmada.test/prework/'), 'las fotos salen de la liga firmada del panel');
+  assert.ok(html.includes('Muy oscura') && html.includes('Día 1') && html.includes('ficha del 16 de diciembre de 2026'));
+  assert.ok(html.includes('C+') && html.includes('Mujer'), 'las pastillas del perfil');
+  assert.ok(html.includes('page-break-after: always'), 'una hoja por persona');
+  const sinNada = ficha.fichaDePersona({ participanteId: 'x', nombre: 'Nadie', email: 'nadie@ejemplo.test', incluido: true, estadoParticipacion: 'activo' }, r2.respuestas, diaDe2);
+  assert.equal(sinNada.entregas, 0);
+  assert.ok(ficha.htmlDeFichas([sinNada], { estudio: 'E', fotoSrc: () => undefined }).includes('Todavía no ha entregado nada'));
+  assert.equal(ficha.fichasDePersonas([marianaFila, sinNada], r2.respuestas, diaDe2).map((x) => x.participanteId).join(','), `${mariana},x`, 'en el orden dado');
+});
+
+await prueba('el plan del PowerPoint: portada, fotos de 6 en 6 sin las oscuras, frases de 4 en 4, por misión en el orden del plan; nombres y rutas del zip', async () => {
+  const orden = ms2.misiones.map((m: any) => m.id);
+  const plan = exportesLib.planDePowerPoint({ estudio: 'Prework desayunos', proyecto: 'Desayunos 2027', entregas: r2.respuestas, diaDe: diaDe2, ordenMisiones: orden, fecha: '16 de diciembre de 2026' });
+  assert.equal(plan.laminas[0].tipo, 'portada');
+  assert.ok(plan.laminas[0].tipo === 'portada' && plan.laminas[0].detalle.includes('16 de diciembre'));
+  assert.ok(plan.oscurasOmitidas >= 1 && plan.laminas.every((l) => l.tipo !== 'fotos' || l.fotos.every((f) => !f.oscura)), 'ninguna foto casi negra en láminas');
+  assert.ok(plan.frases >= 2 && plan.laminas.some((l) => l.tipo === 'frases'));
+  const frases = exportesLib.frasesDeEntregas(r2.respuestas, diaDe2);
+  assert.ok(frases.some((f) => f.origen === 'texto' && f.texto === texto15) && frases.some((f) => f.origen === 'voz' && f.texto.startsWith('transcripción de')));
+  assert.ok(!frases.some((f) => f.texto.includes('Cereal')), 'lo elegido no es frase');
+  assert.ok(frases.some((f) => f.origen === 'escala' && f.texto === '4 de 5: porque me llena hasta la comida'), 'la escala con porqué sí');
+  // Ocho fotos en una misión → dos láminas (6 y 2), numeradas; y cinco frases → 4 y 1.
+  const ocho = { ...r2.respuestas[0], id: 'e-8', misionId: 'm-8', misionTitulo: 'Ocho fotos', pasos: [{ id: 'p1', tipo: 'foto', titulo: 'Fotos', config: { max: 10, texto: 'no' } }], contenido: { pasos: { p1: { fotos: Array.from({ length: 8 }, (_, i) => ({ ruta: `prework/x/f${i}.jpg` })) } } }, archivos: [] };
+  const cinco = Array.from({ length: 5 }, (_, i) => ({ ...r2.respuestas[0], id: `e-t${i}`, misionId: 'm-8', misionTitulo: 'Ocho fotos', participanteNombre: `Persona ${i}`, pasos: [{ id: 'p1', tipo: 'texto', titulo: 'Cuéntanos', config: { min: 0, max: 500 } }], contenido: { pasos: { p1: { texto: `frase número ${i} larga` } } }, archivos: [] }));
+  const p2 = exportesLib.planDePowerPoint({ estudio: 'E', entregas: [ocho, ...cinco] as any, diaDe: () => 1 });
+  const deFotos = p2.laminas.filter((l) => l.tipo === 'fotos');
+  assert.deepEqual(deFotos.map((l) => (l.tipo === 'fotos' ? [l.fotos.length, l.pagina, l.paginas] : null)), [[6, 1, 2], [2, 2, 2]]);
+  const deFrases = p2.laminas.filter((l) => l.tipo === 'frases');
+  assert.deepEqual(deFrases.map((l) => (l.tipo === 'frases' ? [l.frases.length, l.pagina, l.paginas] : null)), [[4, 1, 2], [1, 2, 2]]);
+  assert.equal(p2.laminas.length, 5);
+  const rutas = exportesLib.rutasEnZip(panel.fotosDeEntregas(r2.respuestas, diaDe2));
+  assert.ok(rutas.every((x) => /^Día \d+ - [^/]+\/[^/]+ - \d+\.jpg$/.test(x.ruta)), rutas.map((x) => x.ruta).join('\n'));
+  assert.equal(new Set(rutas.map((x) => x.ruta)).size, rutas.length, 'sin nombres repetidos');
+  assert.ok(rutas.some((x) => x.ruta.startsWith('Día 1 - Tu refri por dentro/')));
+  const csv = exportesLib.csvDeFotos(rutas);
+  assert.ok(csv.startsWith('﻿"Archivo";"Persona";"Día";"Misión";"Paso";"Línea";"Aviso";"Entregó"') && csv.includes('"Muy oscura"'));
+  assert.equal(exportesLib.nombreDeArchivo('Prework desayunos', 'fotos', '2026-12-16'), 'Prework desayunos - fotos - 2026-12-16.zip');
+  assert.equal(exportesLib.nombreDeArchivo('a/b:c?', 'powerpoint', '2026-12-16'), 'a b c - powerpoint - 2026-12-16.pptx');
+  assert.equal(exportesLib.nombreSeguro('   '), 'sin-nombre');
+});
+
+// Fotos de verdad en el bucket simulado: todas las de las entregas menos x.jpg, para ver que lo que no se puede convertir se baja tal cual.
+{
+  const filas = await todas(`select archivos from prework_respuestas where prework_estudio_id = $1`, [estudio.id]);
+  const clara = await sharp({ create: { width: 640, height: 480, channels: 3, background: { r: 200, g: 180, b: 120 } } }).jpeg().toBuffer();
+  const oscura = await sharp({ create: { width: 640, height: 480, channels: 3, background: { r: 8, g: 8, b: 10 } } }).jpeg().toBuffer();
+  for (const f of filas) for (const a of f.archivos ?? []) if (a.tipo === 'foto' && !a.ruta.endsWith('/x.jpg')) archivosGuardados.set(a.ruta, a.ruta.includes('negra') ? oscura : clara);
+}
+
+await prueba('bajar las fotos en zip: carpetas por día y misión, JPEG convertidos, el índice en csv, los filtros por entrega y los topes', async () => {
+  const avances: any[] = [];
+  const r: any = await ep.exportFotos.run({ estudioId: estudio.id }, equipo, (c: any) => avances.push(c));
+  const fotos = panel.fotosDeEntregas(r2.respuestas, diaDe2);
+  assert.equal(r.fotos, fotos.length, 'todas, también la casi negra y la que no se pudo convertir (va tal cual)');
+  assert.ok(r.sinConvertir >= 1 && r.faltantes === 0);
+  assert.ok(r.nombre.endsWith('.zip') && r.url.includes(encodeURIComponent(r.nombre)), 'liga de descarga con nombre');
+  assert.ok(avances.some((c) => String(c.paso).includes('Leyendo')));
+  const ruta = [...archivosGuardados.keys()].find((k) => k.startsWith(`prework/exportes/${estudio.id}/`) && k.endsWith('.zip'))!;
+  assert.ok(ruta, 'el zip quedó en la carpeta de exportes del estudio');
+  const zip = await JSZip.loadAsync(archivosGuardados.get(ruta)!);
+  const nombres = Object.keys(zip.files);
+  assert.ok(nombres.includes('fotos.csv'));
+  assert.equal(nombres.filter((x) => x.endsWith('.jpg')).length, fotos.length);
+  assert.ok(nombres.some((x) => x.startsWith('Día 1 - Tu refri por dentro/') && x.includes(exportesLib.nombreSeguro(marianaFila.nombre, 40))), nombres.join('\n'));
+  const unaFoto = nombres.find((x) => x.startsWith('Día 1 - Tu refri por dentro/') && x.endsWith('.jpg'))!;
+  const meta = await sharp(await zip.file(unaFoto)!.async('nodebuffer')).metadata();
+  assert.equal(meta.format, 'jpeg');
+  const csv = await zip.file('fotos.csv')!.async('string');
+  assert.ok(csv.includes('"Muy oscura"') && csv.split('\r\n').length >= fotos.length + 2);
+  const solo: any = await ep.exportFotos.run({ estudioId: estudio.id, respuestaIds: [entregaRefri] }, equipo);
+  assert.equal(solo.fotos, 2, 'con los filtros: solo la entrega del refri');
+  await rechaza(() => ep.exportFotos.run({ estudioId: estudioApagado.id }, equipo), 'No hay fotos que bajar');
+  await rechaza(() => ep.exportFotos.run({ estudioId: '00000000-0000-0000-0000-000000000000' }, equipo), 'Estudio no encontrado');
+  await rechaza(() => ep.exportFotos.run({ estudioId: estudio.id }, anonimo), 'Sesión requerida');
+});
+
+await prueba('el PowerPoint de verdad: una lámina por cada una del plan, las fotos como imágenes y el nombre del estudio en la portada', async () => {
+  const r: any = await ep.exportPptx.run({ estudioId: estudio.id }, equipo);
+  assert.ok(r.laminas >= 3 && r.fotos >= 3 && r.frases >= 3 && r.oscurasOmitidas >= 1 && r.faltantes === 1, JSON.stringify(r));
+  const convertibles = panel.fotosDeEntregas(r2.respuestas, diaDe2).filter((f) => !f.oscura && !f.ruta.endsWith('/x.jpg')).length;
+  assert.equal(r.fotos, convertibles, 'solo las fotos de verdad; la que no es imagen no entra al PowerPoint');
+  assert.ok(r.nombre.endsWith('.pptx'));
+  const ruta = [...archivosGuardados.keys()].find((k) => k.startsWith(`prework/exportes/${estudio.id}/`) && k.endsWith('.pptx'))!;
+  const zip = await JSZip.loadAsync(archivosGuardados.get(ruta)!);
+  const slides = Object.keys(zip.files).filter((x) => /^ppt\/slides\/slide\d+\.xml$/.test(x));
+  assert.equal(slides.length, r.laminas);
+  assert.ok(Object.keys(zip.files).filter((x) => x.startsWith('ppt/media/')).length >= r.fotos, 'cada foto va como imagen');
+  const portada = await zip.file('ppt/slides/slide1.xml')!.async('string');
+  assert.ok(portada.includes('Prework desayunos') && portada.includes('Desayunos 2027'));
+  const textos = await Promise.all(slides.map((s) => zip.file(s)!.async('string')));
+  assert.ok(textos.some((t) => t.includes(ficha.escaparHtml(marianaFila.nombre))) && textos.some((t) => t.includes('transcripción de')), 'nombre y frases en las láminas');
+  const solo: any = await ep.exportPptx.run({ estudioId: estudio.id, respuestaIds: [entregaRefri] }, equipo);
+  assert.equal(solo.fotos, 2);
+  await rechaza(() => ep.exportPptx.run({ estudioId: estudioApagado.id }, equipo), 'No hay fotos ni frases');
+  await rechaza(() => ep.exportPptx.run({ estudioId: estudio.id }, anonimo), 'Sesión requerida');
+});
+
+await prueba('las fichas en PDF: una hoja por persona con las fotos incrustadas y la fuente de marca; de una sola persona; lo que no existe se dice', async () => {
+  let htmlCapturado = '';
+  fichasSrv.depsFichas.pdf = async (html) => { htmlCapturado = html; return Buffer.from('%PDF-de-prueba'); };
+  const avances: any[] = [];
+  const r: any = await ep.exportFichas.run({ estudioId: estudio.id }, equipo, (c: any) => avances.push(c));
+  assert.equal(r.personas, st2.participantes.length, 'todas las personas del estudio, hayan entregado o no');
+  assert.ok(r.fotos >= 3 && r.nombre.endsWith('.pdf') && r.url.includes('download='));
+  assert.ok(htmlCapturado.includes(ficha.escaparHtml(marianaFila.nombre)) && !htmlCapturado.includes('<b>Prueba'), 'el nombre va escapado');
+  assert.ok(htmlCapturado.includes('data:image/jpeg;base64,') && htmlCapturado.includes('@font-face') && htmlCapturado.includes('Prework desayunos'));
+  assert.ok(!htmlCapturado.includes('https://firmada.test/'), 'en el PDF las fotos van incrustadas, no por liga');
+  assert.ok(avances.some((c) => String(c.paso).includes('Imprimiendo')));
+  const ruta = [...archivosGuardados.keys()].find((k) => k.startsWith(`prework/exportes/${estudio.id}/`) && k.endsWith('.pdf'))!;
+  assert.equal(archivosGuardados.get(ruta)!.toString(), '%PDF-de-prueba');
+  const una1: any = await ep.exportFichas.run({ estudioId: estudio.id, participanteId: mariana }, equipo);
+  assert.equal(una1.personas, 1);
+  assert.ok(una1.nombre.startsWith(`Ficha - ${exportesLib.nombreSeguro(marianaFila.nombre, 40)} - `) && una1.nombre.endsWith('.pdf'), una1.nombre);
+  await rechaza(() => ep.exportFichas.run({ estudioId: estudio.id, participanteId: '00000000-0000-0000-0000-000000000000' }, equipo), 'Esa persona no está en el estudio');
+  const vacio = await una(`insert into prework_estudios (proyecto_id, nombre, activo) values ($1, 'Sin gente', true) returning id`, [proyecto.id]);
+  await rechaza(() => ep.exportFichas.run({ estudioId: vacio.id }, equipo), 'Todavía no hay nadie invitado');
+  const apagada: any = await ep.exportFichas.run({ estudioId: estudioApagado.id }, equipo);
+  assert.equal(apagada.personas, 1, 'una persona invitada sin entregas: su ficha dice que no ha entregado nada');
+  assert.ok(htmlCapturado.includes('Todavía no ha entregado nada'));
+  await rechaza(() => ep.exportFichas.run({ estudioId: estudio.id }, anonimo), 'Sesión requerida');
+});
+
+await prueba('el Excel de las entregas: una fila por paso contestado con el perfil, más Personas y Misiones; el archivo se vuelve a abrir', async () => {
+  const ExcelJS = (await import('exceljs')).default;
+  const datos = { estudio: 'Prework desayunos', proyecto: 'Desayunos 2027', entregas: r2.respuestas, misiones: ms2.misiones, personas: st2.participantes, perfiles: [{ participanteId: mariana, nse: 'C+', genero: 'Mujer' }], hoy };
+  const filas = excel.filasDeEntregas(datos);
+  assert.ok(filas.length >= r2.respuestas.length, 'al menos una fila por entrega');
+  assert.ok(filas.some((f) => f.respuesta === `«${texto15}»` && f.tipo === 'Texto' && f.nse === 'C+' && f.genero === 'Mujer'));
+  assert.ok(filas.some((f) => f.tipo === 'Opciones' && f.respuesta === 'Cereal, Huevos, Otro: Avena') && filas.some((f) => f.tipo === 'Escala' && f.respuesta.startsWith('4 de 5')));
+  assert.ok(filas.some((f) => f.fotos === 2 && f.archivos.split('\n').length === 2));
+  const wb = excel.armarLibroPrework(ExcelJS, datos);
+  assert.deepEqual(wb.worksheets.map((w: any) => w.name), ['Entregas', 'Personas', 'Misiones']);
+  const buf = await wb.xlsx.writeBuffer();
+  const leido = new ExcelJS.Workbook();
+  await leido.xlsx.load(buf);
+  const hoja = leido.getWorksheet('Entregas')!;
+  assert.equal(hoja.getCell(4, 1).value, 'Persona');
+  assert.equal(hoja.getCell(5, 1).value, filas[0].persona);
+  assert.equal(hoja.rowCount, 4 + filas.length);
+  const personas = leido.getWorksheet('Personas')!;
+  assert.equal(personas.rowCount, 4 + st2.participantes.length);
+  const correos = Array.from({ length: st2.participantes.length }, (_, i) => personas.getCell(5 + i, 2).value);
+  assert.ok(correos.includes('mariana@ejemplo.test'));
+  assert.equal(leido.getWorksheet('Misiones')!.rowCount, 4 + ms2.misiones.length);
 });
 
 console.log(`\n${n - fallas} de ${n} pruebas pasaron${fallas ? `, ${fallas} FALLARON` : ''}`);

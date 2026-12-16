@@ -207,6 +207,10 @@ export const addNotetakerToMeeting = (input?: any): Promise<any> => call('addNot
 export const analizarConceptoSwipe = (input?: any): Promise<any> => call('analizarConceptoSwipe', input);
 export const analizarPreworkEstudio = (input?: any): Promise<any> & AsyncIterable<any> & { cancelar: () => void } => callStreaming('analizarPreworkEstudio', input);
 export const analizarPreworkRespuesta = (input?: any): Promise<any> => call('analizarPreworkRespuesta', input);
+export const getPreworkAnalisis = (input?: any): Promise<any> => call('getPreworkAnalisis', input);
+export const exportPreworkFotos = (input?: any): Promise<any> & AsyncIterable<any> & { cancelar: () => void } => callStreaming('exportPreworkFotos', input);
+export const exportPreworkPowerPoint = (input?: any): Promise<any> & AsyncIterable<any> & { cancelar: () => void } => callStreaming('exportPreworkPowerPoint', input);
+export const exportPreworkFichas = (input?: any): Promise<any> & AsyncIterable<any> & { cancelar: () => void } => callStreaming('exportPreworkFichas', input);
 export const analyzeRecruitmentStatus = (input?: any): Promise<any> => call('analyzeRecruitmentStatus', input);
 export const approveDeal = (input?: any): Promise<any> => call('approveDeal', input);
 export const approveExpense = (input?: any): Promise<any> => call('approveExpense', input);

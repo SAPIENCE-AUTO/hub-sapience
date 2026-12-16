@@ -1,8 +1,9 @@
 // La lógica del panel del equipo del Prework (Tools → Prework), sin React, para probarla sin navegador: cómo se agrupa el plan
 // por días, el estado del editor de una misión y cómo se convierte en lo que se manda al servidor, el plan de tres días, la
 // lista de invitados escrita a mano, cómo se resume una entrega en una línea, la cuadrícula de Seguimiento (persona por día)
-// y el Material (todas las fotos y grabaciones con sus filtros). Los componentes (src/components/project-hub/Prework*.tsx y
-// prework/*) solo dibujan y llaman endpoints.
+// y el Material (todas las fotos, grabaciones y textos con sus filtros y la búsqueda). Los componentes (src/components/project-hub/
+// Prework*.tsx y prework/*) solo dibujan y llaman endpoints. La ficha por persona está en ficha.ts, el Excel en excel.ts y el plan
+// del PowerPoint y el zip en exportes.ts.
 import {
   MisionBaseZ, PASOS, estaDisponible, fechaDisponible, idDePasoNuevo, minutosDePasos, pasoNuevo, resumenDePasos, revisarPasos,
   type Estimulo, type MisionBase, type Paso, type RespuestaPaso, type TipoPaso,
@@ -712,4 +713,110 @@ export function textoDeDuracion(segundos: number | undefined): string {
   if (!segundos || segundos <= 0) return '';
   const s = Math.round(segundos);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// ── Material: «Texto» por pregunta y la búsqueda en todo el material ─────────────────────────────────
+
+/** Lo que una persona escribió o eligió en un paso: el texto, la escala con su porqué, las opciones, el orden o la línea de una foto. */
+export interface TextoMaterial {
+  /** Única por entrega y paso. */
+  clave: string;
+  entregaId: string;
+  participanteId: string;
+  participanteNombre: string;
+  misionId: string;
+  misionTitulo: string;
+  pasoId: string;
+  pasoTitulo: string;
+  /** «linea» es la línea que acompañó a las fotos de un paso de foto. */
+  tipo: 'texto' | 'escala' | 'opciones' | 'ordenar' | 'linea';
+  /** Lo dicho, listo para mostrar («4 de 5 — «porque…»» en una escala). */
+  texto: string;
+  dia: number;
+  entregadaAt?: string;
+}
+
+/** Todo lo escrito o elegido en las entregas (sin las grabaciones, que van en «Voz y video»), de lo más reciente a lo más viejo. */
+export function textosDeEntregas(entregas: Entrega[], diaDe: (misionId: string) => number | undefined): TextoMaterial[] {
+  const lista: TextoMaterial[] = [];
+  for (const e of [...entregas].sort(porReciente)) {
+    for (const paso of e.pasos ?? []) {
+      const r = respuestaDelPaso(e, paso.id);
+      if (!r) continue;
+      let tipo: TextoMaterial['tipo'] | null = null;
+      let texto = '';
+      if ('fotos' in r) { if (r.texto?.trim()) { tipo = 'linea'; texto = r.texto.trim(); } }
+      else if ('texto' in r) { if (r.texto.trim()) { tipo = 'texto'; texto = r.texto.trim(); } }
+      else if ('valor' in r) { tipo = 'escala'; texto = lineaDeRespuesta(paso, r, []); }
+      else if ('elegidas' in r) { tipo = 'opciones'; texto = lineaDeRespuesta(paso, r, []); }
+      else if ('orden' in r) { tipo = 'ordenar'; texto = lineaDeRespuesta(paso, r, []); }
+      if (!tipo || !texto) continue;
+      lista.push({
+        clave: `${e.id}:${paso.id}`, entregaId: e.id, participanteId: e.participanteId, participanteNombre: e.participanteNombre,
+        misionId: e.misionId, misionTitulo: e.misionTitulo, pasoId: paso.id, pasoTitulo: paso.titulo, tipo, texto,
+        dia: diaDe(e.misionId) ?? 1, entregadaAt: e.entregadaAt,
+      });
+    }
+  }
+  return lista;
+}
+
+export interface GrupoPregunta {
+  clave: string;
+  misionId: string;
+  misionTitulo: string;
+  dia: number;
+  pasoId: string;
+  pasoTitulo: string;
+  tipo: TextoMaterial['tipo'];
+  textos: TextoMaterial[];
+}
+
+/** Los textos agrupados por pregunta (misión → paso), en el orden del plan si se da; dentro de cada pregunta, por nombre de persona. */
+export function agruparPorPregunta(textos: TextoMaterial[], ordenMisiones: string[] = []): GrupoPregunta[] {
+  const grupos = new Map<string, GrupoPregunta>();
+  for (const t of textos) {
+    const clave = `${t.misionId}:${t.pasoId}`;
+    if (!grupos.has(clave)) grupos.set(clave, { clave, misionId: t.misionId, misionTitulo: t.misionTitulo, dia: t.dia, pasoId: t.pasoId, pasoTitulo: t.pasoTitulo, tipo: t.tipo, textos: [] });
+    grupos.get(clave)!.textos.push(t);
+  }
+  const lugar = (misionId: string) => { const i = ordenMisiones.indexOf(misionId); return i === -1 ? Number.MAX_SAFE_INTEGER : i; };
+  const lista = [...grupos.values()];
+  for (const g of lista) g.textos.sort((a, b) => a.participanteNombre.localeCompare(b.participanteNombre, 'es') || (a.entregadaAt ?? '').localeCompare(b.entregadaAt ?? ''));
+  return lista.sort((a, b) => a.dia - b.dia || lugar(a.misionId) - lugar(b.misionId) || a.misionTitulo.localeCompare(b.misionTitulo, 'es') || a.pasoId.localeCompare(b.pasoId));
+}
+
+/** Lo que dice una cosa del material, para buscar: una palabra se busca ahí sin acentos ni mayúsculas. */
+export function buscarEnMaterial<T>(items: T[], texto: string, campos: (x: T) => string): T[] {
+  const t = normalizar(texto);
+  if (!t) return items;
+  return items.filter((x) => normalizar(campos(x)).includes(t));
+}
+export const camposDeFoto = (f: FotoMaterial) => `${f.linea ?? ''} ${f.participanteNombre} ${f.misionTitulo} ${f.pasoTitulo}`;
+export const camposDeGrabacion = (g: GrabacionMaterial) => `${g.transcripcion ?? ''} ${g.participanteNombre} ${g.misionTitulo} ${g.pasoTitulo}`;
+export const camposDeTexto = (t: TextoMaterial) => `${t.texto} ${t.participanteNombre} ${t.misionTitulo} ${t.pasoTitulo}`;
+export const camposDeEntrega = (e: Entrega) => `${resumenDeEntrega(e, 100_000)} ${e.participanteNombre} ${e.misionTitulo}`;
+
+/** «3 fotos, 2 grabaciones y 4 textos» o «nada», para decir qué se va a bajar. */
+export function textoDeConteo(c: { fotos?: number; grabaciones?: number; textos?: number; entregas?: number; personas?: number }): string {
+  const partes = [
+    c.entregas !== undefined ? `${c.entregas} entrega${c.entregas === 1 ? '' : 's'}` : '',
+    c.personas !== undefined ? `${c.personas} persona${c.personas === 1 ? '' : 's'}` : '',
+    c.fotos !== undefined ? `${c.fotos} foto${c.fotos === 1 ? '' : 's'}` : '',
+    c.grabaciones !== undefined ? `${c.grabaciones} grabaci${c.grabaciones === 1 ? 'ón' : 'ones'}` : '',
+    c.textos !== undefined ? `${c.textos} texto${c.textos === 1 ? '' : 's'}` : '',
+  ].filter(Boolean);
+  if (partes.length === 0) return 'nada';
+  if (partes.length === 1) return partes[0];
+  return `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}`;
+}
+
+/** «16 de diciembre de 2026, 6:02» en hora de México, para fechas que se leen (análisis guardado, fichas). */
+export function fechaLargaMx(iso: string | undefined | null, conHora = true): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const fecha = d.toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Mexico_City' });
+  if (!conHora) return fecha;
+  return `${fecha}, ${d.toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Mexico_City' })}`;
 }

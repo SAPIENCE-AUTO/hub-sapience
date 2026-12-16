@@ -8,15 +8,17 @@ import type { ArchivoGuardado } from '../serverUtils/prework/transcribir';
 
 /**
  * Análisis con IA de todas las entregas de un estudio (las 300 más recientes), con sus fotos hasta el tope de analisis.ts y lo
- * que no se puede leer dicho en claro. En streaming, porque con fotos tarda: la pestaña Entregas muestra el avance y un
- * «Detener». No se guarda: se calcula cada vez que se pide (guardarlo pediría una columna nueva en prework_estudios).
+ * que no se puede leer dicho en claro. En streaming, porque con fotos tarda: la sección Análisis muestra el avance y un
+ * «Detener». El resultado se guarda en el estudio (prework_estudios.analisis, add-prework-v5.ts) con la fecha y cuántas entregas
+ * leyó, para verlo al volver y saber si hay entregas nuevas desde entonces; si esas columnas faltan, se contesta igual y se avisa
+ * en el registro.
  */
 export default createEndpoint({
   authenticated: true,
   streaming: true,
   description: 'Analiza con IA todas las entregas de un estudio de Prework (fotos incluidas), en streaming',
   inputSchema: z.object({ estudioId: z.string() }),
-  outputSchema: AnalisisEstudioZ,
+  outputSchema: AnalisisEstudioZ.extend({ analizadoAt: z.string().optional(), entregasAnalizadas: z.number().optional() }),
   execute: async ({ input, context, stream }) => {
     const { rows: est } = await pool.query<{ nombre: string; proyecto: string | null }>(
       `select e.nombre, coalesce(pr.full_name, pr.project_code) as proyecto
@@ -43,7 +45,15 @@ export default createEndpoint({
       participanteNombre: r.participante_nombre,
       entregadaAt: r.entregada_at,
     }));
-    return conLatido(stream, 'Leyendo las entregas y mirando las fotos…', () =>
+    const analisis = await conLatido(stream, 'Leyendo las entregas y mirando las fotos…', () =>
       analizarEstudio({ estudioNombre: est[0].nombre, proyectoNombre: est[0].proyecto ?? 'el proyecto', entregas, signal: stream?.signal }));
+    const analizadoAt = new Date();
+    try {
+      await pool.query(`update prework_estudios set analisis = $2, analisis_at = $3, analisis_entregas = $4 where id = $1`, [input.estudioId, JSON.stringify(analisis), analizadoAt, rows.length]);
+    } catch (err) {
+      console.warn('[prework] el análisis del estudio no se pudo guardar (¿falta correr server/scripts/add-prework-v5.ts?)', { estudioId: input.estudioId, error: (err as Error).message });
+      return analisis;
+    }
+    return { ...analisis, analizadoAt: analizadoAt.toISOString(), entregasAnalizadas: rows.length };
   },
 });

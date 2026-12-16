@@ -121,8 +121,8 @@ export function PreworkPanel({ proyectoId }: { proyectoId?: string }) {
         <div className="flex-1 min-h-0 overflow-y-auto">
           {innerTab === 'plan' && <PreworkMisionesTab estudioId={selected.id} />}
           {innerTab === 'personas' && <PreworkParticipantesTab estudioId={selected.id} />}
-          {innerTab === 'seguimiento' && <SeguimientoTab estudioId={selected.id} />}
-          {innerTab === 'material' && <MaterialTab estudioId={selected.id} />}
+          {innerTab === 'seguimiento' && <SeguimientoTab estudioId={selected.id} estudioNombre={selected.nombre} />}
+          {innerTab === 'material' && <MaterialTab estudioId={selected.id} estudioNombre={selected.nombre} />}
           {innerTab === 'analisis' && <AnalisisTab estudioId={selected.id} />}
         </div>
       </div>

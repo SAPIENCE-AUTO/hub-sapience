@@ -35,7 +35,17 @@ export const depsStorage = {
     const { error } = await getSupabaseAdmin().storage.from(BUCKET).remove(rutas);
     if (error) console.error('[prework] no se pudieron borrar archivos de Storage', { total: rutas.length, error: error.message });
   },
+  /** Una liga firmada que descarga con nombre (los exportes: zip, PowerPoint, PDF). */
+  async firmarDescarga(ruta: string, segundos: number, nombre: string): Promise<string> {
+    const { data, error } = await getSupabaseAdmin().storage.from(BUCKET).createSignedUrl(ruta, segundos, { download: nombre });
+    if (error || !data) throw new Error(`No se pudo firmar la liga de descarga: ${error?.message ?? 'sin datos'}`);
+    return data.signedUrl;
+  },
 };
+
+/** Los archivos que baja el equipo (zip de fotos, PowerPoint, fichas en PDF) van aquí, por estudio; se firman con nombre por 1 hora. */
+export const CARPETA_EXPORTES = 'prework/exportes/';
+export const urlFirmadaDescarga = (ruta: string, segundos: number, nombre: string) => depsStorage.firmarDescarga(ruta, segundos, nombre);
 
 export const subirArchivo = (ruta: string, data: Buffer, contentType: string) => depsStorage.subir(ruta, data, contentType);
 

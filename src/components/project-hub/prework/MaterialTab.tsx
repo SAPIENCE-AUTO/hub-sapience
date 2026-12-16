@@ -3,21 +3,23 @@ import { toast } from 'sonner';
 import {
   getPreworkRespuestas, getPreworkMisiones, getPreworkParticipacionStatus, getPreworkPerfilesEstudio, updatePreworkAsignacion, transcribirPreworkRespuesta,
 } from 'zite-endpoints-sdk';
-import { ChevronLeft, ChevronRight, ExternalLink, Mic, RefreshCw, Search, Star, Video } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, MessageSquareText, Mic, RefreshCw, Search, Star, Video } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useRealtimePreworkModerador } from '@/hooks/useRealtimePrework';
 import {
-  DIMENSIONES, buscarEnGrabaciones, entregasConDia, filtrarMaterial, fotosDeEntregas, grabacionesDeEntregas, opcionesDePerfil, textoDeDuracion, textoDeHace,
-  type Entrega, type FiltroMaterial, type FotoMaterial, type GrabacionMaterial, type MisionPanel, type ParticipanteSeguimiento, type Perfil,
+  DIMENSIONES, agruparPorPregunta, buscarEnMaterial, camposDeEntrega, camposDeFoto, camposDeGrabacion, camposDeTexto, entregasConDia, filtrarMaterial,
+  fotosDeEntregas, grabacionesDeEntregas, opcionesDePerfil, textosDeEntregas, textoDeDuracion, textoDeHace,
+  type Entrega, type FiltroMaterial, type FotoMaterial, type GrabacionMaterial, type GrupoPregunta, type MisionPanel, type ParticipanteSeguimiento, type Perfil,
 } from '@/lib/prework/panel';
 import { RespuestaDetailDialog } from '../RespuestaDetailDialog';
+import { Exportar } from './Exportar';
 import { FilaEntrega } from './FilaEntrega';
 
-type Vista = 'fotos' | 'grabaciones' | 'todo';
+type Vista = 'fotos' | 'grabaciones' | 'textos' | 'todo';
 const VISTAS: { id: Vista; label: string }[] = [
-  { id: 'fotos', label: 'Fotos' }, { id: 'grabaciones', label: 'Voz y video' }, { id: 'todo', label: 'Todo' },
+  { id: 'fotos', label: 'Fotos' }, { id: 'grabaciones', label: 'Voz y video' }, { id: 'textos', label: 'Texto' }, { id: 'todo', label: 'Todo' },
 ];
 const ALL = '__all__';
 // Las ligas firmadas de fotos y grabaciones duran 10 minutos: se vuelven a pedir antes de que venzan mientras la pestaña está abierta.
@@ -64,10 +66,12 @@ function TarjetaFoto({ f, inspirador, onAbrir, onRecargar }: { f: FotoMaterial; 
 
 /**
  * La sección «Material» del panel del equipo: todo lo que ha llegado, por tipo. Fotos en galería (clic → en grande, con la
- * línea que escribió la persona y la estrella), notas de voz y video con su transcripción, y la lista de cada entrega
- * completa. Los mismos filtros (misión, persona, día, perfil de Reclutamiento, solo inspiradores) sirven para las tres vistas.
+ * línea que escribió la persona y la estrella), notas de voz y video con su transcripción, lo escrito y elegido agrupado por
+ * pregunta, y la lista de cada entrega completa. Los mismos filtros (misión, persona, día, perfil de Reclutamiento, solo
+ * inspiradores) y la búsqueda de una palabra sirven para las cuatro vistas; «Bajar» saca lo que se ve (zip, PowerPoint, Excel)
+ * o las fichas de todos.
  */
-export function MaterialTab({ estudioId }: { estudioId: string }) {
+export function MaterialTab({ estudioId, estudioNombre }: { estudioId: string; estudioNombre?: string }) {
   const [entregas, setEntregas] = useState<Entrega[]>([]);
   const [misiones, setMisiones] = useState<MisionPanel[]>([]);
   const [personas, setPersonas] = useState<ParticipanteSeguimiento[]>([]);
@@ -116,16 +120,19 @@ export function MaterialTab({ estudioId }: { estudioId: string }) {
   const perfilPorId = useMemo(() => new Map(perfiles.map((p) => [p.participanteId, p])), [perfiles]);
   const perfilDe = useCallback((id: string) => perfilPorId.get(id), [perfilPorId]);
 
-  const fotos = useMemo(() => filtrarMaterial(fotosDeEntregas(entregas, diaDe), filtro, perfilDe, inspiradores), [entregas, diaDe, filtro, perfilDe, inspiradores]);
+  // Primero los filtros (misión, persona, día, perfil, estrella), luego la palabra buscada, en las cuatro vistas.
+  const fotos = useMemo(() => buscarEnMaterial(filtrarMaterial(fotosDeEntregas(entregas, diaDe), filtro, perfilDe, inspiradores), busqueda, camposDeFoto), [entregas, diaDe, filtro, perfilDe, inspiradores, busqueda]);
   const grabaciones = useMemo(
-    () => buscarEnGrabaciones(filtrarMaterial(grabacionesDeEntregas(entregas, diaDe), filtro, perfilDe, inspiradores), busqueda),
+    () => buscarEnMaterial(filtrarMaterial(grabacionesDeEntregas(entregas, diaDe), filtro, perfilDe, inspiradores), busqueda, camposDeGrabacion),
     [entregas, diaDe, filtro, perfilDe, inspiradores, busqueda],
   );
-  const todo = useMemo(() => filtrarMaterial(entregasConDia(entregas, diaDe), filtro, perfilDe, inspiradores), [entregas, diaDe, filtro, perfilDe, inspiradores]);
-  const conteo: Record<Vista, number> = { fotos: fotos.length, grabaciones: grabaciones.length, todo: todo.length };
+  const textos = useMemo(() => buscarEnMaterial(filtrarMaterial(textosDeEntregas(entregas, diaDe), filtro, perfilDe, inspiradores), busqueda, camposDeTexto), [entregas, diaDe, filtro, perfilDe, inspiradores, busqueda]);
+  const todo = useMemo(() => buscarEnMaterial(filtrarMaterial(entregasConDia(entregas, diaDe), filtro, perfilDe, inspiradores), busqueda, camposDeEntrega), [entregas, diaDe, filtro, perfilDe, inspiradores, busqueda]);
+  const conteo: Record<Vista, number> = { fotos: fotos.length, grabaciones: grabaciones.length, textos: textos.length, todo: todo.length };
 
   // Las opciones de los filtros salen de lo que hay: misiones por día y orden, personas en alfabético, los días con entregas.
   const misionesOrdenadas = useMemo(() => [...misiones].sort((a, b) => a.dia - b.dia || a.orden - b.orden), [misiones]);
+  const porPregunta = useMemo(() => agruparPorPregunta(textos, misionesOrdenadas.map((m) => m.id)), [textos, misionesOrdenadas]);
   const personasOrdenadas = useMemo(() => [...personas].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')), [personas]);
   const dias = useMemo(() => [...new Set(entregas.map((e) => diaDe(e.misionId) ?? 1))].sort((a, b) => a - b), [entregas, diaDe]);
   const opcionesPerfil = useMemo(() => opcionesDePerfil(perfiles), [perfiles]);
@@ -179,24 +186,35 @@ export function MaterialTab({ estudioId }: { estudioId: string }) {
 
   const recargar = () => cargar(true);
   const listaVacia = conteo[vista] === 0;
+  // Lo que se baja con los filtros puestos: las entregas de la lista «Todo» (misión, persona, día, perfil, estrella y palabra).
+  // Las fichas son de todas las personas invitadas, hayan entregado o no.
+  const datosExcel = () => ({ estudio: estudioNombre ?? 'Prework', entregas: todo, misiones, personas, perfiles });
 
   return (
     <div className="space-y-4 p-4">
-      <p className="text-xs text-muted-foreground">Todo lo que ha llegado: fotos, notas de voz y video, y cada entrega completa.</p>
+      <p className="text-xs text-muted-foreground">Todo lo que ha llegado: fotos, notas de voz y video, lo escrito por pregunta y cada entrega completa.</p>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1 rounded-md border p-0.5">
-          {VISTAS.map((v) => (
-            <button
-              type="button" key={v.id} onClick={() => setVista(v.id)}
-              className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${vista === v.id ? 'bg-[#0F3D4D] text-white' : 'text-muted-foreground hover:bg-muted'}`}
-            >
-              {v.label} · {conteo[v.id]}
-            </button>
-          ))}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 rounded-md border p-0.5">
+            {VISTAS.map((v) => (
+              <button
+                type="button" key={v.id} onClick={() => setVista(v.id)}
+                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${vista === v.id ? 'bg-[#0F3D4D] text-white' : 'text-muted-foreground hover:bg-muted'}`}
+              >
+                {v.label} · {conteo[v.id]}
+              </button>
+            ))}
+          </div>
+          {hayFiltro && (
+            <Button type="button" variant="link" size="sm" className="h-auto px-0 text-xs" onClick={quitarFiltros}>Quitar filtros</Button>
+          )}
         </div>
-        {hayFiltro && (
-          <Button type="button" variant="link" size="sm" className="h-auto px-0 text-xs" onClick={quitarFiltros}>Quitar filtros</Button>
+        {!loading && entregas.length > 0 && (
+          <Exportar
+            estudioId={estudioId} estudioNombre={estudioNombre ?? 'Prework'} entregasVisibles={todo} datosExcel={datosExcel} hayFiltro={hayFiltro}
+            conteo={{ fotos: fotos.length, grabaciones: grabaciones.length, textos: textos.length, personas: personas.length }}
+          />
         )}
       </div>
 
@@ -245,17 +263,16 @@ export function MaterialTab({ estudioId }: { estudioId: string }) {
         >
           <Star className={`mr-1.5 h-3.5 w-3.5 ${filtro.soloInspiradores ? 'fill-[#0A303D]' : ''}`} />Solo inspiradores
         </Button>
-        {vista === 'grabaciones' && (
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-            <input
-              value={busqueda}
-              onChange={(ev) => setBusqueda(ev.target.value)}
-              placeholder="Buscar una palabra…"
-              className="h-8 w-48 rounded-md border bg-transparent pl-7 pr-2 text-xs outline-none focus:border-primary"
-            />
-          </div>
-        )}
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <input
+            value={busqueda}
+            onChange={(ev) => setBusqueda(ev.target.value)}
+            placeholder="Buscar una palabra en todo…"
+            title="Busca en las transcripciones, lo escrito, las líneas de las fotos, los nombres y las misiones; sin acentos ni mayúsculas"
+            className="h-8 w-52 rounded-md border bg-transparent pl-7 pr-2 text-xs outline-none focus:border-primary"
+          />
+        </div>
       </div>
 
       {loading && <p className="text-sm text-muted-foreground">Cargando…</p>}
@@ -279,6 +296,12 @@ export function MaterialTab({ estudioId }: { estudioId: string }) {
               onAbrir={() => setDetalleId(g.entregaId)} onTranscribir={() => transcribir(g.entregaId)} onRecargar={recargar}
             />
           ))}
+        </div>
+      )}
+
+      {!loading && vista === 'textos' && porPregunta.length > 0 && (
+        <div className="space-y-4">
+          {porPregunta.map((g) => <GrupoTexto key={g.clave} g={g} inspiradores={inspiradores} onAbrir={setDetalleId} />)}
         </div>
       )}
 
@@ -400,5 +423,29 @@ function RenglonGrabacion({ g, inspirador, transcribiendo, onAbrir, onTranscribi
           )}
       <p className="text-[11px] text-muted-foreground">{g.pasoTitulo} · {textoDeHace(g.entregadaAt)}</p>
     </div>
+  );
+}
+
+const NOMBRE_TIPO_TEXTO: Record<GrupoPregunta['tipo'], string> = { texto: 'Escribieron', escala: 'Calificaron', opciones: 'Eligieron', ordenar: 'Ordenaron', linea: 'Con sus fotos' };
+
+/** Una pregunta (misión → paso) con lo que contestó cada persona, para leer las respuestas una junto a otra. */
+function GrupoTexto({ g, inspiradores, onAbrir }: { g: GrupoPregunta; inspiradores: Set<string>; onAbrir: (entregaId: string) => void }) {
+  return (
+    <section className="rounded-md border">
+      <header className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b bg-muted/30 px-3 py-2">
+        <MessageSquareText className="h-4 w-4 self-center text-[#0F3D4D]" />
+        <span className="text-sm font-medium">{g.pasoTitulo}</span>
+        <span className="text-xs text-muted-foreground">· Día {g.dia} · {g.misionTitulo} · {NOMBRE_TIPO_TEXTO[g.tipo]} · {g.textos.length}</span>
+      </header>
+      <div className="divide-y">
+        {g.textos.map((t) => (
+          <div key={t.clave} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-3 py-2 text-sm">
+            <button type="button" className="font-medium underline-offset-2 hover:underline" onClick={() => onAbrir(t.entregaId)}>{t.participanteNombre}</button>
+            {inspiradores.has(t.participanteId) && <Star className="h-3.5 w-3.5 self-center" style={{ fill: ORO, color: ORO }} />}
+            <span className={`min-w-0 flex-1 whitespace-pre-wrap ${g.tipo === 'texto' || g.tipo === 'linea' ? 'italic' : ''}`}>{g.tipo === 'texto' || g.tipo === 'linea' ? `«${t.texto}»` : t.texto}</span>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }

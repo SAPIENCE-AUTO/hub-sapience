@@ -41,3 +41,15 @@ export async function fotoParaIA(datos: Buffer): Promise<{ base64: string; brill
     return null;
   }
 }
+
+/**
+ * Una copia para bajar o para el PowerPoint: JPEG, rotada como la tomó el celular (EXIF, que PowerPoint no respeta), lado mayor
+ * `lado` px. null si no se puede leer (entonces se baja el archivo tal cual).
+ */
+export async function fotoParaExportar(datos: Buffer, lado = 2000): Promise<Buffer | null> {
+  try {
+    return await sharp(datos).rotate().resize(lado, lado, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 88 }).toBuffer();
+  } catch {
+    return null;
+  }
+}

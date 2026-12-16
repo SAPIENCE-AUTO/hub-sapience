@@ -82,16 +82,38 @@ mezclaba filtros, vistas, segmentación, comparación y el análisis en una mism
    abandono (se ve, pero no cuenta). Arriba, los totales; en cada fila, la estrella de «inspirador» (a quién llevarse a la
    sesión, `prework_asignaciones.inspirador`, se pone y quita con `updatePreworkAsignacion`), «Reenviar invitación» para quien
    no ha entrado y «Follow-up» (con la misión pendiente, opcional). Solo cuentan las misiones publicadas; un diario entregado
-   varias veces cuenta una.
+   varias veces cuenta una. En cada fila con entregas, **«Ficha»** abre la ficha de una página de esa persona
+   (`prework/FichaDialog.tsx`): sus fotos y lo que dijo, día por día, con su perfil y la estrella, para llevársela a la sesión;
+   se ve en la pantalla (un iframe con el mismo HTML del PDF), se imprime o se baja en PDF. Arriba, **«Fichas de todos (PDF)»**
+   arma un solo PDF con una hoja por persona, en el orden de la cuadrícula (primero quien va al día; quien está fuera, al final).
 4. **Material**: todo lo que ha llegado, por tipo (`prework/MaterialTab.tsx`). **Fotos** en galería (quién, día, «Muy oscura», la
    línea que escribió la persona; clic → en grande con ‹ › y las flechas del teclado, la estrella y «Ver la entrega completa»),
-   **Voz y video** (reproductor, transcripción o «Sin sonido» o «Transcribir», y buscar una palabra en las transcripciones) y
-   **Todo** (cada entrega completa, la más reciente primero). Los mismos filtros para las tres vistas: misión, persona, día,
-   perfil de Reclutamiento (género, edad, NSE, región, como en `getPreworkPerfilesEstudio`) y «Solo inspiradores»
-   (`fotosDeEntregas`, `grabacionesDeEntregas`, `filtrarMaterial`, `buscarEnGrabaciones` en `panel.ts`). Las ligas firmadas duran
-   10 minutos: la pestaña las vuelve a pedir cada 9 y, si una venció, la tarjeta dice «La liga venció · Recargar».
+   **Voz y video** (reproductor, transcripción o «Sin sonido» o «Transcribir»), **Texto** (lo escrito, calificado, elegido y
+   ordenado, agrupado **por pregunta**: cada paso con sus respuestas una debajo de otra, con el nombre y la estrella; también la
+   línea que acompaña a las fotos) y **Todo** (cada entrega completa, la más reciente primero). Los mismos filtros para las
+   cuatro vistas: misión, persona, día, perfil de Reclutamiento (género, edad, NSE, región, como en `getPreworkPerfilesEstudio`),
+   «Solo inspiradores» y **buscar una palabra en todo el material** (transcripciones, textos, líneas de las fotos, opciones;
+   sin acentos ni mayúsculas) (`fotosDeEntregas`, `grabacionesDeEntregas`, `textosDeEntregas`, `agruparPorPregunta`,
+   `filtrarMaterial`, `buscarEnMaterial` en `panel.ts`). Las ligas firmadas duran 10 minutos: la pestaña las vuelve a pedir
+   cada 9 y, si una venció, la tarjeta dice «La liga venció · Recargar». Arriba a la derecha, **«Bajar ▾»**
+   (`prework/Exportar.tsx`) saca lo que está a la vista con los filtros puestos: **Fotos en zip** (carpetas por día y misión,
+   cada foto con el nombre de la persona, más `fotos.csv` con quién, día, misión, paso, línea y aviso), **PowerPoint con fotos
+   y frases** (por misión: láminas de fotos con quién y su línea, y láminas con las frases de voz, video, texto y escala;
+   Montserrat, teal y oro), **Excel de las entregas** (una fila por persona, misión y paso, con su perfil y la estrella, más las
+   hojas Personas y Misiones; se arma en el navegador) y **Fichas en PDF** (todas las personas invitadas, sin filtros). El zip, el
+   PowerPoint y el PDF los arma el servidor (`src/serverUtils/prework/exportes.ts` y `fichas.ts`, endpoints `exportPreworkFotos`,
+   `exportPreworkPowerPoint` y `exportPreworkFichas`, en streaming con avance y «Detener»), los guarda en el bucket privado en
+   `prework/exportes/<estudio>/` y contestan una liga firmada que dura una hora y baja con nombre; la pantalla la abre sola y
+   deja el botón «Bajar <archivo>» por si el navegador la bloqueó. Topes: 300 fotos por zip o PowerPoint (más, se filtra) y 400
+   fotos en las fichas; las fotos se convierten a JPEG de 2000 px rotadas como las tomó el celular (`fotoParaExportar`); una foto
+   que no se puede leer va al zip tal cual y no entra al PowerPoint; las muy oscuras no van al PowerPoint. La lógica sin React
+   está en `src/lib/prework/exportes.ts` (plan de láminas, nombres de archivo, rutas en el zip, csv), `ficha.ts` (la ficha y su
+   HTML) y `excel.ts` (filas y libro).
 5. **Análisis**: «Analizar el estudio con IA» con avance y «Detener», y la tarjeta de resultado (`prework/AnalisisTab.tsx`).
-   Todavía no se guarda.
+   **Se guarda en el estudio** (`prework_estudios.analisis`, `analisis_at`, `analisis_entregas`): al abrir la pestaña se ve el
+   último análisis con «Último análisis: <fecha>, con N entregas · M entregas nuevas desde entonces» y el botón pasa a «Volver a
+   analizar (M nuevas)» (`getPreworkAnalisis`; `analizarPreworkEstudio` guarda al terminar y, si no puede, lo dice y devuelve el
+   análisis igual).
 
 El detalle de una entrega (`RespuestaDetailDialog.tsx`) ya no tiene el estado manual (entregada/revisada/destacada) ni el tag
 escrito a mano: quedan las pastillas de tags con su X, los «+ tag» que sugiere la IA, el análisis y el follow-up. La estrella
@@ -229,13 +251,24 @@ Seguimiento y Material truenan al cargar porque `getPreworkParticipacionStatus` 
 cd server && npx tsx --env-file=../.env scripts/add-prework-v4.ts
 ```
 
+El análisis guardado del estudio son tres columnas de `prework_estudios` (`analisis` jsonb, `analisis_at`, `analisis_entregas`)
+que agrega `server/scripts/add-prework-v5.ts` (idempotente, solo columnas, **no se ejecuta solo y va antes de desplegar**; sin
+ellas, la pestaña Análisis lo dice en claro y el análisis se calcula pero no se guarda).
+
+```
+cd server && npx tsx --env-file=../.env scripts/add-prework-v5.ts
+```
+
+Los exportes (zip, PowerPoint, PDF de fichas) no tocan la base: quedan en el bucket privado en `prework/exportes/<estudio>/`
+con la fecha y hora en el nombre, y la liga firmada dura una hora.
+
 ## Pruebas
 
 ```
 node server/node_modules/.bin/tsx server/scripts/test-prework.ts
 ```
 
-Base en memoria con el esquema real y el SQL real de los cuatro scripts; correo, Storage y transcripción simulados; datos
+Base en memoria con el esquema real y el SQL real de los cinco scripts; correo, Storage y transcripción simulados; datos
 inventados. Cuidan el catálogo (qué se valida de cada tipo, archivos aplanados, texto para la IA), los días del estudio, las
 plantillas, la entrada con código (solo invitados, 15 minutos, 5 intentos, un minuto entre códigos, el código se gasta y nunca
 queda en claro), las misiones con pasos (panel y participante), las entregas (una sola vez salvo diario, archivos solo de su
@@ -248,7 +281,12 @@ hechas con sharp, la copia de 1024 para la IA, el análisis de una entrega con l
 entrega sin nada legible que no llama a la IA, el del estudio en streaming con lo ilegible unido y el tope de 40 fotos), y el
 panel en cinco secciones (la cuadrícula de Seguimiento con personas al día, atrasadas, sin entrar y fuera, misiones relativas y
 fijas, un diario que cuenta una vez; las fotos y grabaciones de las entregas reales con quién, misión, paso, día, línea, «oscura»
-y «sin voz»; los filtros y la búsqueda sin acentos; la estrella que se pone y se quita y vuelve en el estatus).
+y «sin voz»; los filtros y la búsqueda sin acentos; la estrella que se pone y se quita y vuelve en el estatus), y las etapas 2 y 3
+(el análisis que se guarda y vuelve con su fecha y cuántas entregas nuevas hay, y el aviso si falta la v5; «Texto» por pregunta,
+la búsqueda en todo el material y los conteos; la ficha de una persona con sus fotos firmadas, «Muy oscura», el perfil, el nombre
+escapado, el salto de página y la persona sin entregas; el plan del PowerPoint, los nombres de archivo, las rutas del zip y el csv;
+un zip real abierto con JSZip y un PowerPoint real abierto con sus láminas e imágenes; las fichas en PDF con el impresor simulado,
+de una persona, de todas y de un estudio sin gente; y el Excel real con ExcelJS, sus tres hojas y sus filas).
 
 ## Variables de entorno
 
@@ -266,11 +304,10 @@ con IA»; por defecto `claude-opus-5-5`). Compartidas con otros módulos: `ZITE_
 
 ## Lo que sigue (no está hecho)
 
-- Etapa 2 del panel: la ficha de una página por persona (sus fotos y frases, para la sesión), bajar las fotos en zip, Excel,
-  PowerPoint con fotos y frases por misión, y guardar el análisis del estudio (hoy se calcula cada vez).
-- Etapa 3: «Texto» por pregunta (todas las respuestas de un paso de texto, escala u opciones, una debajo de otra) y buscar una
-  palabra en todo el material, no solo en las transcripciones.
 - El análisis con IA nunca se ha corrido con la IA real: la primera corrida de verdad dirá si la referencia aguanta.
+- Los exportes se probaron con datos inventados y en el navegador con un servidor de mentira: falta bajar un zip, un PowerPoint
+  y unas fichas de un prework real (fotos de celular de verdad, con EXIF) y abrirlos en PowerPoint y en Vista Previa.
+- Los exportes viejos no se borran solos del bucket (`prework/exportes/`); si algún día pesan, una limpieza por fecha.
 - Armar el plan desde la guía de tópicos (hoy desde los insumos: brief, propuesta, kick-off) y el Word del plan para correrlo
   por WhatsApp.
 - Follow-ups de ida y vuelta, aviso en el Hub cuando llegan entregas, recordatorio como tarea programada, borrar.
