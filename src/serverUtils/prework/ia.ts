@@ -257,10 +257,17 @@ ${JSON.stringify(ejemplosDePlantillas())}
 ${FORMATO}`;
 }
 
+/**
+ * Tope de salida de la llamada. Con esfuerzo alto el modelo piensa largo antes de contestar y eso cuenta como salida: con
+ * 8,000 la primera corrida real (15-dic-2026) se cortó «por largo» y el panel no recibió nada. Es un tope, no un gasto: solo se
+ * paga lo que de verdad contesta (un plan de 3 días son unos miles de tokens).
+ */
+export const MAX_TOKENS_PLAN = 32_000;
+
 /** Inyectable para las pruebas (una IA de mentira que contesta un plan). */
 export const depsIA = {
   llamar: (opts: { usuario: Contenido; signal?: AbortSignal }): Promise<PlanIA> =>
-    llamarJSON({ usuario: opts.usuario, sistema: systemPromptPrework(), esquema: PlanIAZ, modelo: MODELO_PLAN, esfuerzo: 'high', maxTokens: 8000, signal: opts.signal }),
+    llamarJSON({ usuario: opts.usuario, sistema: systemPromptPrework(), esquema: PlanIAZ, modelo: MODELO_PLAN, esfuerzo: 'high', maxTokens: MAX_TOKENS_PLAN, signal: opts.signal }),
 };
 
 /** Pide el plan a la IA (los insumos primero, el pedido al final) y lo deja listo para el panel. Truena en claro si no salió ni una misión válida. */
