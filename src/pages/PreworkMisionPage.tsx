@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, ExternalLink, Loader2 } from 'lucide-react';
-import { preworkGetFeedSocial, preworkGetMisiones, preworkReaccionarRespuesta, preworkSubmitRespuesta } from 'zite-endpoints-sdk';
+import { preworkGetFeedSocial, preworkGetMisEntregas, preworkGetMisiones, preworkMarcarSeguimientosLeidos, preworkReaccionarRespuesta, preworkSubmitRespuesta } from 'zite-endpoints-sdk';
 import { validarEntrega, type Paso, type RespuestaPaso } from '@/lib/prework/tipos';
-import { YA_ENTREGADA, describirRespuesta, esNoAutorizado, mensajeDeError, modoDePasos, textoSeAbre, type CargaPortal, type MisionPortal } from '@/lib/prework/portal';
+import { YA_ENTREGADA, describirRespuesta, esNoAutorizado, mensajeDeError, mensajesDeMision, modoDePasos, textoSeAbre, type CargaPortal, type MisionPortal, type SeguimientoPortal } from '@/lib/prework/portal';
+import { fechaMx } from '@/lib/nda';
 import { BOTON_PRIMARIO, BOTON_SECUNDARIO, Marco, Mensaje, TextoError } from '@/components/prework/portal/comun';
+import { MensajeDelEquipo } from '@/components/prework/portal/MensajeDelEquipo';
 import { Captura } from '@/components/prework/captura';
 import { PREWORK_TOKEN_KEY } from './PreworkLoginPage';
 
@@ -12,13 +14,15 @@ type Fase =
   | { tipo: 'cargando' }
   | { tipo: 'noDisponible'; texto: string }
   | { tipo: 'lista'; mision: MisionPortal; hoy: string }
-  | { tipo: 'entregada'; mision: MisionPortal; hoy: string };
+  | { tipo: 'entregada'; mision: MisionPortal; hoy: string; recien?: boolean };
 
 /**
  * Una misión en el celular (sharpli.mx/prework/mision/:id, ver docs/prework.md): título, instrucción, estímulo y los pasos del
  * catálogo, cada uno con su componente de captura (src/components/prework/captura). Con 1 o 2 pasos va todo seguido; con más,
  * un paso por pantalla. Antes de mandar se revisa con las mismas reglas del servidor (validarEntrega), así los dos dicen lo
- * mismo. No hay un endpoint de «una sola misión»: se reusa preworkGetMisiones y se busca por id.
+ * mismo. No hay un endpoint de «una sola misión»: se reusa preworkGetMisiones y se busca por id. Los mensajes del equipo
+ * sobre esta misión (follow-ups) van arriba, se marcan como leídos al abrirla y se contestan aquí; una misión ya entregada se
+ * abre para leerlos y ver lo que la persona mandó (preworkGetMisEntregas).
  */
 export default function PreworkMisionPage() {
   const { id = '' } = useParams();
@@ -31,6 +35,7 @@ export default function PreworkMisionPage() {
   const [enviando, setEnviando] = useState(false);
   const [errorEnvio, setErrorEnvio] = useState('');
   const enviandoRef = useRef(false);
+  const [mensajes, setMensajes] = useState<SeguimientoPortal[]>([]);
 
   const salir = () => { localStorage.removeItem(PREWORK_TOKEN_KEY); navigate('/prework/login', { replace: true }); };
 
@@ -43,9 +48,13 @@ export default function PreworkMisionPage() {
         const m = r.misiones.find((x) => x.id === id);
         if (!m) { setFase({ tipo: 'noDisponible', texto: 'Esta actividad no está disponible.' }); return; }
         document.title = m.titulo;
+        const propios = mensajesDeMision(r.seguimientos, id);
+        setMensajes(propios);
+        // Abrir la misión es leer sus mensajes: se marcan en el servidor (aquí se quedan resaltados mientras está abierta).
+        if (propios.some((s) => !s.leido)) preworkMarcarSeguimientosLeidos({ token, misionId: id }).catch(() => {});
         if (!m.disponible) { setFase({ tipo: 'noDisponible', texto: `${textoSeAbre(m, r.hoy)}. Te esperamos.` }); return; }
         if (m.pasos.length === 0) { setFase({ tipo: 'noDisponible', texto: 'Esta actividad todavía no está lista.' }); return; }
-        if (m.entregas > 0 && !m.permiteVarias) { setFase({ tipo: 'entregada', mision: m, hoy: r.hoy }); return; }
+        if (m.entregas > 0 && !m.permiteVarias) { setFase({ tipo: 'entregada', mision: m, hoy: r.hoy, recien: false }); return; }
         setFase({ tipo: 'lista', mision: m, hoy: r.hoy });
       })
       .catch((e: unknown) => {
@@ -59,13 +68,21 @@ export default function PreworkMisionPage() {
 
   const volver = () => navigate('/prework');
 
+  const actualizarMensaje = (nuevo: SeguimientoPortal) => setMensajes((prev) => prev.map((s) => (s.id === nuevo.id ? nuevo : s)));
+  const bloqueMensajes = token && mensajes.length > 0 ? (
+    <section className="mb-6 space-y-2.5" data-mensajes={mensajes.length}>
+      {mensajes.map((s) => <MensajeDelEquipo key={s.id} s={s} token={token} onCambio={actualizarMensaje} />)}
+    </section>
+  ) : null;
+
   if (fase.tipo === 'cargando') {
     return <Marco><div className="flex justify-center py-16 text-[#8B93A1]"><Loader2 className="h-6 w-6 animate-spin" aria-label="Cargando" /></div></Marco>;
   }
   if (fase.tipo === 'noDisponible') {
     return (
       <Marco accion={<Atras onClick={volver} />}>
-        <Mensaje titulo="Esta actividad no se puede abrir" accion={<button type="button" onClick={volver} className={BOTON_SECUNDARIO}>Volver a Hoy</button>}>{fase.texto}</Mensaje>
+        <Mensaje compacto={mensajes.length > 0} titulo="Esta actividad no se puede abrir" accion={<button type="button" onClick={volver} className={BOTON_SECUNDARIO}>Volver a Hoy</button>}>{fase.texto}</Mensaje>
+        {bloqueMensajes}
       </Marco>
     );
   }
@@ -81,8 +98,10 @@ export default function PreworkMisionPage() {
     };
     return (
       <Marco accion={<Atras onClick={volver} />}>
+        {bloqueMensajes}
         <Mensaje
-          titulo="¡Listo! Gracias"
+          compacto={mensajes.length > 0}
+          titulo={fase.recien ? '¡Listo! Gracias' : 'Ya entregaste esta actividad'}
           accion={
             <div className="space-y-2">
               <button type="button" onClick={volver} className={BOTON_PRIMARIO}>Volver a Hoy</button>
@@ -92,8 +111,9 @@ export default function PreworkMisionPage() {
         >
           {fase.mision.permiteVarias
             ? `Tu registro quedó guardado. ${fase.mision.entregas === 1 ? 'Es el primero' : `Ya llevas ${fase.mision.entregas}`}; puedes registrar otro momento cuando pase.`
-            : 'Ya entregaste esta actividad.'}
+            : fase.recien ? 'Ya quedó guardada. Abajo está lo que mandaste.' : 'Abajo está lo que mandaste.'}
         </Mensaje>
+        {token && <LoQueEntregaste token={token} mision={fase.mision} />}
         {fase.mision.visibilidad === 'social' && token && <FeedSocial token={token} mision={fase.mision} />}
       </Marco>
     );
@@ -141,12 +161,12 @@ export default function PreworkMisionPage() {
     setErrorEnvio('');
     try {
       await preworkSubmitRespuesta({ token, misionId: mision.id, contenido: r.contenido });
-      setFase({ tipo: 'entregada', mision: { ...mision, entregas: mision.entregas + 1 }, hoy });
+      setFase({ tipo: 'entregada', mision: { ...mision, entregas: mision.entregas + 1 }, hoy, recien: true });
       window.scrollTo({ top: 0 });
     } catch (e) {
       if (esNoAutorizado(e)) { salir(); return; }
       const texto = mensajeDeError(e, 'No se pudo entregar. Revisa tu conexión e inténtalo de nuevo.');
-      if (texto === YA_ENTREGADA) { setFase({ tipo: 'entregada', mision: { ...mision, entregas: Math.max(1, mision.entregas) }, hoy }); return; }
+      if (texto === YA_ENTREGADA) { setFase({ tipo: 'entregada', mision: { ...mision, entregas: Math.max(1, mision.entregas) }, hoy, recien: false }); return; }
       setErrorEnvio(texto);
     } finally {
       enviandoRef.current = false;
@@ -178,6 +198,7 @@ export default function PreworkMisionPage() {
         </div>
       }
     >
+      {(modo === 'todos' || indice === 0) && bloqueMensajes}
       {(modo === 'todos' || indice === 0) && (mision.instruccion || mision.estimulo) && (
         <div className="mb-6 space-y-3">
           {mision.instruccion && <p className="text-[16px] leading-relaxed text-[#0F3D4D]">{mision.instruccion}</p>}
@@ -246,12 +267,67 @@ function Estimulo({ mision }: { mision: MisionPortal }) {
   );
 }
 
+type ArchivoVista = { pasoId?: string; tipo?: 'foto' | 'audio' | 'video'; ruta: string; url?: string; segundos?: number; aviso?: string; sinVoz?: boolean };
+type ContenidoVista = { pasos?: Record<string, RespuestaPaso> } | null;
+
+/** Una entrega paso por paso, como la ve la persona (la suya, o la de los demás en una misión social): fotos, audio, video y texto. */
+function PasosDeEntrega({ mision, contenido, archivos }: { mision: MisionPortal; contenido: ContenidoVista; archivos: ArchivoVista[] }) {
+  return (
+    <div className="mt-2 space-y-2">
+      {mision.pasos.map((p) => {
+        const r = contenido?.pasos?.[p.id];
+        if (!r) return null;
+        const fotos = archivos.filter((a) => a.pasoId === p.id && a.tipo === 'foto' && a.url);
+        const audio = archivos.find((a) => a.pasoId === p.id && a.tipo === 'audio' && a.url);
+        const video = archivos.find((a) => a.pasoId === p.id && a.tipo === 'video' && a.url);
+        return (
+          <div key={p.id}>
+            <p className="text-[12px] text-[#8B93A1]">{p.titulo}</p>
+            {fotos.length > 0 && <div className="mt-1 grid grid-cols-3 gap-1.5">{fotos.map((f) => <img key={f.ruta} src={f.url} alt="" className="aspect-square w-full rounded-lg object-cover" />)}</div>}
+            {audio && <audio controls src={audio.url} className="mt-1 w-full" />}
+            {video && <video controls src={video.url} className="mt-1 w-full rounded-lg" playsInline />}
+            {!(fotos.length && 'fotos' in r && !r.texto) && !audio && !video && <p className="text-[14px] text-[#0F3D4D]">{describirRespuesta(p, r)}</p>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Lo que la persona ya mandó en esta misión (preworkGetMisEntregas): para verlo al volver a abrirla, por ejemplo cuando el
+ * equipo le pregunta algo sobre esa entrega. En un diario, todos sus registros.
+ */
+function LoQueEntregaste({ token, mision }: { token: string; mision: MisionPortal }) {
+  const [entregas, setEntregas] = useState<{ id: string; entregadaAt: string; contenido: ContenidoVista; archivos: ArchivoVista[] }[] | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    preworkGetMisEntregas({ token, misionId: mision.id })
+      .then((r) => { if (vivo) setEntregas(r.entregas ?? []); })
+      .catch(() => { if (vivo) setEntregas([]); });
+    return () => { vivo = false; };
+  }, [token, mision.id, mision.entregas]);
+  if (entregas === null) return <p className="mt-4 text-center text-[14px] text-[#8B93A1]">Cargando lo que mandaste…</p>;
+  if (entregas.length === 0) return null;
+  return (
+    <div className="mt-2 space-y-3" data-entregas={entregas.length}>
+      <p className="text-[15px] font-semibold text-[#0F3D4D]">Lo que mandaste</p>
+      {entregas.map((e) => (
+        <div key={e.id} className="rounded-2xl border border-[#E4EAEE] bg-white p-4">
+          <p className="text-[12px] text-[#8B93A1]">{fechaMx(e.entregadaAt)}</p>
+          <PasosDeEntrega mision={mision} contenido={e.contenido} archivos={e.archivos} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 interface EntradaFeed {
   id: string;
   alias: string;
   esMia: boolean;
-  contenido: { pasos?: Record<string, RespuestaPaso> } | null;
-  archivos: { pasoId?: string; tipo?: 'foto' | 'audio' | 'video'; ruta: string; url?: string }[];
+  contenido: ContenidoVista;
+  archivos: ArchivoVista[];
   likes: number;
   meGusta: boolean;
   comentarios: { alias: string; comentario: string; createdAt: string }[];
@@ -287,22 +363,7 @@ function FeedSocial({ token, mision }: { token: string; mision: MisionPortal }) 
       {entradas.map((e) => (
         <div key={e.id} className="rounded-2xl border border-[#E4EAEE] bg-white p-4">
           <p className="text-[13px] font-bold text-[#0F3D4D]">{e.esMia ? 'Tú' : e.alias}</p>
-          <div className="mt-2 space-y-2">
-            {mision.pasos.map((p) => {
-              const r = e.contenido?.pasos?.[p.id];
-              if (!r) return null;
-              const fotos = e.archivos.filter((a) => a.pasoId === p.id && a.tipo === 'foto' && a.url);
-              const audio = e.archivos.find((a) => a.pasoId === p.id && a.tipo === 'audio' && a.url);
-              return (
-                <div key={p.id}>
-                  <p className="text-[12px] text-[#8B93A1]">{p.titulo}</p>
-                  {fotos.length > 0 && <div className="mt-1 grid grid-cols-3 gap-1.5">{fotos.map((f) => <img key={f.ruta} src={f.url} alt="" className="aspect-square w-full rounded-lg object-cover" />)}</div>}
-                  {audio && <audio controls src={audio.url} className="mt-1 w-full" />}
-                  {!(fotos.length && 'fotos' in r && !r.texto) && !audio && <p className="text-[14px] text-[#0F3D4D]">{describirRespuesta(p, r)}</p>}
-                </div>
-              );
-            })}
-          </div>
+          <PasosDeEntrega mision={mision} contenido={e.contenido} archivos={e.archivos} />
           <div className="mt-3 flex items-center gap-3">
             <button type="button" onClick={() => void meGusta(e.id)} className={`text-[14px] font-semibold ${e.meGusta ? 'text-[#0F3D4D]' : 'text-[#8B93A1]'}`}>♥ {e.likes}</button>
           </div>

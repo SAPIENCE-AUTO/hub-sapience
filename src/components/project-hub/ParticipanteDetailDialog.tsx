@@ -7,7 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
-import { resumenDeEntrega, textoDeEntrada, textoDeHace } from '@/lib/prework/panel';
+import { ETIQUETA_FOLLOW_UP, estadoDeFollowUp, resumenDeEntrega, textoDeEntrada, textoDeHace } from '@/lib/prework/panel';
 import { RespuestaDetailDialog, type Respuesta } from './RespuestaDetailDialog';
 import { COLOR_ESTADO_ENTREGA } from './prework/iconos';
 
@@ -41,7 +41,7 @@ export function ParticipanteDetailDialog({
   onUpdated: () => void;
 }) {
   const [respuestas, setRespuestas] = useState<Respuesta[]>([]);
-  const [seguimientos, setSeguimientos] = useState<{ id: string; misionTitulo?: string; mensaje: string; respuestaParticipante?: string; createdAt: string }[]>([]);
+  const [seguimientos, setSeguimientos] = useState<{ id: string; misionTitulo?: string; mensaje: string; leido: boolean; respuestaParticipante?: string; respondidoAt?: string; createdAt: string }[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedRespuesta, setSelectedRespuesta] = useState<Respuesta | null>(null);
   const [nuevoMensaje, setNuevoMensaje] = useState('');
@@ -177,9 +177,11 @@ export function ParticipanteDetailDialog({
                   <p>{s.mensaje}</p>
                   {s.misionTitulo && <p className="text-[11px] text-muted-foreground">sobre: {s.misionTitulo}</p>}
                   {s.respuestaParticipante && (
-                    <p className="mt-1 text-xs text-muted-foreground">↳ {s.respuestaParticipante}</p>
+                    <p className="mt-1 rounded bg-muted/40 px-2 py-1 text-xs text-[#0F3D4D]"><span className="font-medium">Contestó:</span> {s.respuestaParticipante}</p>
                   )}
-                  <p className="text-[11px] text-muted-foreground">{new Date(s.createdAt).toLocaleString('es-MX')}</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {new Date(s.createdAt).toLocaleString('es-MX')} · {ETIQUETA_FOLLOW_UP[estadoDeFollowUp(s)]}{s.respondidoAt ? ` ${textoDeHace(s.respondidoAt)}` : ''}
+                  </p>
                 </div>
               ))}
               <Textarea

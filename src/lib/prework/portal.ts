@@ -24,7 +24,17 @@ export interface MisionPortal extends Programacion {
   ultimaEntregaAt?: string;
 }
 export interface EstudioPortal { id: string; nombre: string; fechaInicio?: string; dia: { hoy?: number | null; total: number } }
-export interface SeguimientoPortal { id: string; misionId?: string; mensaje: string; leido: boolean; respuestaParticipante?: string; createdAt: string }
+/** Un mensaje del equipo (follow-up) como lo manda preworkGetMisiones. */
+export interface SeguimientoPortal {
+  id: string;
+  misionId?: string;
+  misionTitulo?: string;
+  mensaje: string;
+  leido: boolean;
+  respuestaParticipante?: string;
+  respondidoAt?: string;
+  createdAt: string;
+}
 export interface CargaPortal { participanteNombre: string; hoy: string; estudios: EstudioPortal[]; misiones: MisionPortal[]; seguimientos: SeguimientoPortal[] }
 
 export const primerNombre = (nombre: string) => nombre.trim().split(/\s+/)[0] ?? '';
@@ -87,6 +97,61 @@ export function agruparPortal(carga: Pick<CargaPortal, 'estudios' | 'misiones' |
 
 /** Cuántos mensajes del equipo no ha leído. */
 export const sinLeer = (seguimientos: Pick<SeguimientoPortal, 'leido'>[]) => seguimientos.filter((s) => !s.leido).length;
+
+// ── Mensajes del equipo (follow-ups) ─────────────────────────────────────────────────────────────
+// Un follow-up casi siempre va sobre una misión («¿nos mandas también la foto de la puerta?»). En «Hoy» no se enseña el
+// texto: solo que hay un mensaje nuevo en esa actividad, y la persona lo lee al abrirla, junto con lo que ella entregó, para
+// saber de qué le hablan. Abrir la misión los marca como leídos; contestar se hace ahí mismo. Un mensaje sin misión (desde la
+// ficha de la persona) sí se lee y se contesta en «Hoy».
+
+/** Cuántos mensajes del equipo tiene cada misión y cuántos son nuevos (sin leer). */
+export function mensajesPorMision(seguimientos: Pick<SeguimientoPortal, 'misionId' | 'leido'>[]): Map<string, { total: number; nuevos: number }> {
+  const porMision = new Map<string, { total: number; nuevos: number }>();
+  for (const s of seguimientos) {
+    if (!s.misionId) continue;
+    const c = porMision.get(s.misionId) ?? { total: 0, nuevos: 0 };
+    c.total += 1;
+    if (!s.leido) c.nuevos += 1;
+    porMision.set(s.misionId, c);
+  }
+  return porMision;
+}
+
+/** Los mensajes de una misión, el más viejo primero: se leen como una conversación. */
+export function mensajesDeMision<S extends Pick<SeguimientoPortal, 'misionId' | 'createdAt'>>(seguimientos: S[], misionId: string): S[] {
+  return seguimientos.filter((s) => s.misionId === misionId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/**
+ * Lo que «Hoy» anuncia arriba: en qué actividades hay mensajes nuevos (en el orden de la lista: hoy, pendientes, próximas,
+ * entregadas) y los mensajes nuevos que no son sobre una misión, que se leen y contestan ahí mismo.
+ */
+export function avisoDeMensajes(carga: Pick<CargaPortal, 'estudios' | 'misiones' | 'hoy' | 'seguimientos'>): { actividades: { mision: MisionPortal; nuevos: number }[]; generales: SeguimientoPortal[] } {
+  const porMision = mensajesPorMision(carga.seguimientos);
+  const g = agruparPortal(carga);
+  const actividades = [...g.hoy, ...g.pendientes, ...g.proximas, ...g.listas].flatMap((m) => {
+    const c = porMision.get(m.id);
+    return c && c.nuevos > 0 ? [{ mision: m, nuevos: c.nuevos }] : [];
+  });
+  const generales = carga.seguimientos.filter((s) => !s.misionId && !s.leido).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return { actividades, generales };
+}
+
+/** La pastilla de la tarjeta: «1 mensaje nuevo», «2 mensajes nuevos» o, ya leídos, «Mensaje del equipo». Vacía si no hay. */
+export function textoDeMensajes(c: { total: number; nuevos: number } | undefined): string {
+  if (!c || c.total === 0) return '';
+  if (c.nuevos === 1) return '1 mensaje nuevo';
+  if (c.nuevos > 1) return `${c.nuevos} mensajes nuevos`;
+  return c.total === 1 ? 'Mensaje del equipo' : 'Mensajes del equipo';
+}
+
+/** Bajo el nombre de la actividad en el aviso de «Hoy»: «1 mensaje nuevo · Ábrela para leerlo y contestar». */
+export const textoDeAvisoActividad = (nuevos: number) =>
+  `${nuevos === 1 ? '1 mensaje nuevo' : `${nuevos} mensajes nuevos`} · Ábrela para leerlo${nuevos === 1 ? '' : 's'} y contestar`;
+
+/** Si una tarjeta se abre: para contestar (sePuedeAbrir) o para leer un mensaje del equipo, aunque ya esté entregada o todavía no se abra. */
+export const seAbre = (m: Pick<MisionPortal, 'disponible' | 'entregas' | 'permiteVarias' | 'pasos'>, mensajes?: { total: number }) =>
+  sePuedeAbrir(m) || !!(mensajes && mensajes.total > 0);
 
 /** Con 1 o 2 pasos se contesta todo en una pantalla; con más, un paso por pantalla. */
 export const modoDePasos = (pasos: { length: number }): 'todos' | 'uno' => (pasos.length <= 2 ? 'todos' : 'uno');

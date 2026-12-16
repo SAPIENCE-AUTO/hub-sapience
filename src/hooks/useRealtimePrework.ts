@@ -102,10 +102,13 @@ function useAblySSE(opts: {
   return { status };
 }
 
-/** Panel del moderador: se refresca solo cuando llega una entrega nueva a ESTE estudio. */
+/** Lo que el participante hizo con un follow-up: lo leyó o lo contestó (eventos `seguimiento.leido` / `seguimiento.respondido`). */
+export interface EventoSeguimiento { tipo: 'leido' | 'respondido'; participanteId?: string; misionId?: string | null; seguimientoId?: string }
+
+/** Panel del moderador: se refresca solo cuando llega una entrega nueva a ESTE estudio, o cuando alguien lee o contesta un follow-up. */
 export function useRealtimePreworkModerador({
-  estudioId, onRespuestaNueva, enabled = true,
-}: { estudioId?: string; onRespuestaNueva: () => void; enabled?: boolean }): { status: RealtimePreworkStatus } {
+  estudioId, onRespuestaNueva, onSeguimiento, enabled = true,
+}: { estudioId?: string; onRespuestaNueva: () => void; onSeguimiento?: (evento: EventoSeguimiento) => void; enabled?: boolean }): { status: RealtimePreworkStatus } {
   const channel = estudioId ? `prework:estudio:${estudioId}` : '';
   return useAblySSE({
     enabled: enabled && !!estudioId,
@@ -113,7 +116,13 @@ export function useRealtimePreworkModerador({
       const res = await getAblyToken({ channels: [channel] });
       return { ...res, channel };
     },
-    onEvent: (name) => { if (name === 'respuesta.created') onRespuestaNueva(); },
+    onEvent: (name, data) => {
+      if (name === 'respuesta.created') onRespuestaNueva();
+      if (name === 'seguimiento.respondido' || name === 'seguimiento.leido') {
+        const d = (data && typeof data === 'object' ? data : {}) as Omit<EventoSeguimiento, 'tipo'>;
+        onSeguimiento?.({ tipo: name === 'seguimiento.respondido' ? 'respondido' : 'leido', ...d });
+      }
+    },
   });
 }
 

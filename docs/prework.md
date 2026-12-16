@@ -23,7 +23,7 @@ El equipo arma un plan por días con misiones hechas de pasos; cada participante
 | Portal del participante (sharpli.mx) | `src/pages/Prework{Login,Home,Mision}Page.tsx`, `src/components/prework/captura/*`, rutas en `src/SoloFormularios.tsx` (y las mismas en `App.tsx` para probar en el dominio del Hub) |
 | Panel del equipo (Tools → Prework), cinco secciones | `src/components/project-hub/PreworkPanel.tsx` (las pestañas), `PreworkMisionesTab.tsx` (Plan), `PreworkParticipantesTab.tsx` (Personas), `prework/SeguimientoTab.tsx`, `prework/MaterialTab.tsx`, `prework/AnalisisTab.tsx`; piezas en `prework/*` (`ArmarConIA.tsx` es el panel de insumos y propuesta, `FilaEntrega.tsx`, `AnalisisDelEstudio.tsx`, `EntregaPorPasos.tsx`); la lógica pura (plan por días, seguimiento persona por día, fotos y grabaciones con sus filtros) en `src/lib/prework/panel.ts` |
 | Tablas | `server/scripts/add-prework-tables.ts` (las crea) + `server/scripts/add-prework-v2.ts` (esta versión) + `server/scripts/add-prework-v3.ts` (los insumos de «Armar con IA») + `server/scripts/add-prework-v4.ts` (la estrella de inspirador). No salen de `generate.py`. |
-| Pruebas | `server/scripts/test-prework.ts` (66 pruebas con PGlite, correo, Storage e IA simulados, datos inventados) y `test-prework-portal.ts` (la lógica pura del celular) |
+| Pruebas | `server/scripts/test-prework.ts` (79 pruebas con PGlite, correo, Storage e IA simulados, datos inventados) y `test-prework-portal.ts` (la lógica pura del celular, 22) |
 | Recordatorios por correo | `server/scripts/send-prework-reminders.ts` (a mano, sin cron) |
 
 Quién ve Prework en Tools: `TOOLS_ALLOWED_EMAILS` en `src/pages/ProjectHubPage.tsx` (hoy solo Sergio y Luis).
@@ -66,6 +66,34 @@ bien, de ahí se afinan las plantillas.
 - Una misión que no permite varias se entrega **una sola vez** («Ya entregaste esta actividad»). La validación es la misma en el
   celular y en el servidor (`validarEntrega`): los dos dicen el mismo error.
 
+### Los mensajes del equipo (follow-ups) en el celular
+
+Un follow-up va amarrado a una misión (o a ninguna, si se mandó desde la ficha de la persona). La regla es que **«Hoy» solo avisa
+en qué actividades hay mensajes y la persona los lee al abrir la actividad**, junto con lo que mandó, para que entienda de qué le
+hablan (`prework_seguimientos.mision_id`; la lógica sin React en `src/lib/prework/portal.ts`: `mensajesPorMision`,
+`mensajesDeMision`, `avisoDeMensajes`, `textoDeMensajes`, `textoDeAvisoActividad`, `seAbre`).
+
+- **En «Hoy»**: arriba, una sección «Mensaje(s) del equipo» con una tarjeta dorada por actividad con mensajes nuevos («Tu refri por
+  dentro · 1 mensaje nuevo · Ábrela para leerlo y contestar») que abre esa actividad, y, completo, cada mensaje general sin misión,
+  con su caja para contestar y «Entendido, sin contestar». Cada tarjeta de actividad lleva además la pastilla «N mensajes nuevos»
+  (dorada) o «Mensaje del equipo» (gris, ya leído). Una actividad **entregada o que todavía no se abre se puede tocar si tiene un
+  mensaje** (`seAbre`); sin mensaje, no. Cuando no queda nada nuevo, abajo un historial plegado «Mensajes del equipo (N)» con «Sobre:
+  misión» y «Tu respuesta: …».
+- **Dentro de la actividad** (`PreworkMisionPage.tsx`): los mensajes de esa misión van arriba, el más viejo primero
+  (`MensajeDelEquipo.tsx`), y debajo **«Lo que mandaste»** (`preworkGetMisEntregas`, solo lo suyo, con ligas firmadas). Abrirla
+  marca sus mensajes como leídos (`preworkMarcarSeguimientosLeidos` con `misionId`; un general se marca por `ids`); la tarjeta
+  sigue dorada mientras la tiene abierta. La persona contesta con un texto corto (`preworkResponderSeguimiento`, tope de 2,000
+  letras; contestar también es leer; «Cambiar mi respuesta» reemplaza la anterior). Los tres endpoints toman al participante de la
+  sesión: nadie lee, marca ni contesta lo de otro.
+- **En el panel**: en Seguimiento, debajo del correo de cada persona, cómo va su último follow-up («Follow-up sin ver» en ámbar,
+  «Follow-up visto, sin contestar», «Contestó: «…»» en teal, con « · N más»; `textoDeFollowUps` en `panel.ts`), al momento por
+  realtime (`seguimiento.leido` y `seguimiento.respondido` en el canal del estudio; una respuesta avisa con un toast). El diálogo
+  de follow-up deja elegir la misión entre **«Le faltan»** y **«Ya entregó»** (`misionesParaFollowUp`), y dice dónde lo va a leer
+  la persona. El detalle de una entrega lista los follow-ups de esa misión con su estado y la respuesta, y la ficha de la persona,
+  todos los suyos. `getPreworkSeguimientos` sirve todo el estudio (sin `participanteId`) o una persona, con `participanteId`,
+  `leido`, `respuestaParticipante` y `respondidoAt`.
+- No sale correo ni aviso al celular: la persona lo ve cuando tiene el portal abierto (realtime) o cuando vuelve a entrar.
+
 ## El panel del equipo: cinco secciones
 
 Tools → Prework → un estudio. Cada sección tiene un solo trabajo, en el orden en que se usa un prework (antes «Entregas»
@@ -81,7 +109,8 @@ mezclaba filtros, vistas, segmentación, comparación y el análisis en una mism
    de hoy; **al día** si no; **sin entrar** si nunca entró y nada fijo se le abrió; **fuera** si está excluida, pausada o en
    abandono (se ve, pero no cuenta). Arriba, los totales; en cada fila, la estrella de «inspirador» (a quién llevarse a la
    sesión, `prework_asignaciones.inspirador`, se pone y quita con `updatePreworkAsignacion`), «Reenviar invitación» para quien
-   no ha entrado y «Follow-up» (con la misión pendiente, opcional). Solo cuentan las misiones publicadas; un diario entregado
+   no ha entrado y «Follow-up» (sobre una misión que le falta o que ya entregó, o sin misión; ver «Los mensajes del equipo»
+   arriba: debajo del correo se ve si lo vio y qué contestó). Solo cuentan las misiones publicadas; un diario entregado
    varias veces cuenta una. En cada fila con entregas, **«Ficha»** abre la ficha de una página de esa persona
    (`prework/FichaDialog.tsx`): sus fotos y lo que dijo, día por día, con su perfil y la estrella, para llevársela a la sesión;
    se ve en la pantalla (un iframe con el mismo HTML del PDF), se imprime o se baja en PDF. Arriba, **«Fichas de todos (PDF)»**
@@ -116,8 +145,8 @@ mezclaba filtros, vistas, segmentación, comparación y el análisis en una mism
    análisis igual).
 
 El detalle de una entrega (`RespuestaDetailDialog.tsx`) ya no tiene el estado manual (entregada/revisada/destacada) ni el tag
-escrito a mano: quedan las pastillas de tags con su X, los «+ tag» que sugiere la IA, el análisis y el follow-up. La estrella
-reemplaza a «destacada».
+escrito a mano: quedan las pastillas de tags con su X, los «+ tag» que sugiere la IA, el análisis y el follow-up (con los que ya
+se le mandaron sobre esta misión, si los vio y qué contestó). La estrella reemplaza a «destacada».
 
 ## Entrar: liga general, correo y código (sin contraseña)
 
@@ -286,7 +315,13 @@ y «sin voz»; los filtros y la búsqueda sin acentos; la estrella que se pone y
 la búsqueda en todo el material y los conteos; la ficha de una persona con sus fotos firmadas, «Muy oscura», el perfil, el nombre
 escapado, el salto de página y la persona sin entregas; el plan del PowerPoint, los nombres de archivo, las rutas del zip y el csv;
 un zip real abierto con JSZip y un PowerPoint real abierto con sus láminas e imágenes; las fichas en PDF con el impresor simulado,
-de una persona, de todas y de un estudio sin gente; y el Excel real con ExcelJS, sus tres hojas y sus filas).
+de una persona, de todas y de un estudio sin gente; y el Excel real con ExcelJS, sus tres hojas y sus filas), y los follow-ups de
+ida y vuelta (el equipo manda uno sobre una misión y otro general y la persona los ve con el título y sin leer, otra persona no ve
+nada; abrir la misión marca solo los suyos de esa misión y un general se marca por id; la respuesta queda con su hora y marca
+leído, se puede cambiar, y nadie contesta lo de otro ni manda vacío ni más de 2,000 letras; lo que mandó vuelve con ligas
+firmadas y solo lo suyo; y en el panel el estado de cada follow-up, la línea de la fila y las misiones «le faltan» / «ya
+entregó»). `test-prework-portal.ts` cuida además los avisos del celular: los mensajes por misión y los nuevos, el orden de las
+actividades con mensajes, los generales sin leer, las pastillas y que una entregada o próxima se abre si tiene mensaje.
 
 ## Variables de entorno
 
@@ -310,6 +345,7 @@ con IA»; por defecto `claude-opus-5-5`). Compartidas con otros módulos: `ZITE_
 - Los exportes viejos no se borran solos del bucket (`prework/exportes/`); si algún día pesan, una limpieza por fecha.
 - Armar el plan desde la guía de tópicos (hoy desde los insumos: brief, propuesta, kick-off) y el Word del plan para correrlo
   por WhatsApp.
-- Follow-ups de ida y vuelta, aviso en el Hub cuando llegan entregas, recordatorio como tarea programada, borrar.
+- Aviso por correo o al celular cuando llega un follow-up (hoy solo se ve dentro del portal), aviso en el Hub cuando llegan
+  entregas, recordatorio como tarea programada, borrar.
 - Que «pausado» y «abandono» cierren la puerta de verdad (hoy solo `incluido` y el estudio apagado).
 - Abrirlo al equipo (hoy solo Sergio y Luis).

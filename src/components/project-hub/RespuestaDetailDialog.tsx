@@ -1,12 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { transcribirPreworkRespuesta, analizarPreworkRespuesta, tagPreworkRespuesta, createPreworkSeguimiento } from 'zite-endpoints-sdk';
+import { transcribirPreworkRespuesta, analizarPreworkRespuesta, tagPreworkRespuesta, createPreworkSeguimiento, getPreworkSeguimientos } from 'zite-endpoints-sdk';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { X } from 'lucide-react';
-import { textoDeHace, type Entrega } from '@/lib/prework/panel';
+import { ETIQUETA_FOLLOW_UP, estadoDeFollowUp, textoDeHace, type Entrega, type FollowUp } from '@/lib/prework/panel';
 import { EntregaPorPasos } from './prework/EntregaPorPasos';
 
 /** Una entrega como la manda getPreworkRespuestas (el nombre se conserva por los demás componentes del panel). */
@@ -18,8 +18,9 @@ const SENTIMIENTO_VARIANT: Record<string, 'default' | 'secondary' | 'destructive
 
 /**
  * El detalle de una entrega: paso por paso, transcripción, análisis con IA, los tags (los pone la IA y aquí solo se quitan o se
- * aceptan los sugeridos) y un follow-up a la persona. Ya no hay estado manual (Pendiente/Entregada/Revisada): una entrega está
- * o no está, y lo demás lo dice Seguimiento.
+ * aceptan los sugeridos) y un follow-up a la persona sobre esta misión (con los que ya se le mandaron, si los vio y qué contestó;
+ * ella lo lee al abrir la misión en su celular, junto con lo que mandó). Ya no hay estado manual (Pendiente/Entregada/Revisada):
+ * una entrega está o no está, y lo demás lo dice Seguimiento.
  */
 export function RespuestaDetailDialog({
   respuesta, open, onClose, estudioId, onUpdated, dia,
@@ -36,6 +37,19 @@ export function RespuestaDetailDialog({
   const [analizando, setAnalizando] = useState(false);
   const [seguimiento, setSeguimiento] = useState('');
   const [enviandoSeguimiento, setEnviandoSeguimiento] = useState(false);
+  // Los follow-ups que ya se le mandaron a esta persona sobre esta misión, con su estado y su respuesta.
+  const [historial, setHistorial] = useState<FollowUp[]>([]);
+  const [recarga, setRecarga] = useState(0);
+  const participanteId = respuesta?.participanteId;
+  const misionId = respuesta?.misionId;
+  useEffect(() => {
+    if (!open || !participanteId) { setHistorial([]); return; }
+    let vivo = true;
+    getPreworkSeguimientos({ estudioId, participanteId })
+      .then((r) => { if (vivo) setHistorial(((r.seguimientos ?? []) as FollowUp[]).filter((s) => s.misionId === misionId)); })
+      .catch(() => { /* sin historial: el detalle sigue sirviendo */ });
+    return () => { vivo = false; };
+  }, [open, estudioId, participanteId, misionId, recarga]);
 
   if (!respuesta) return null;
   // El análisis guardado aguanta los dos formatos: los nuevos traen porPaso y sinLeer; los de antes del 16-dic-2026 solo
@@ -93,6 +107,7 @@ export function RespuestaDetailDialog({
       });
       toast.success('Follow-up enviado');
       setSeguimiento('');
+      setRecarga((n) => n + 1);
     } catch (err) {
       toast.error((err as Error).message || 'No se pudo enviar el follow-up');
     } finally {
@@ -187,6 +202,20 @@ export function RespuestaDetailDialog({
           </div>
 
           <div className="space-y-1.5 border-t pt-3">
+            {historial.length > 0 && (
+              <div className="mb-2 space-y-1.5" data-historial={historial.length}>
+                <p className="text-xs font-medium text-muted-foreground">Follow-ups sobre esta misión</p>
+                {historial.map((s) => (
+                  <div key={s.id} className="rounded-md border p-2 text-sm">
+                    <p>{s.mensaje}</p>
+                    {s.respuestaParticipante && (
+                      <p className="mt-1 rounded bg-muted/40 px-2 py-1 text-xs text-[#0F3D4D]"><span className="font-medium">Contestó:</span> {s.respuestaParticipante}</p>
+                    )}
+                    <p className="text-[11px] text-muted-foreground">{textoDeHace(s.createdAt)} · {ETIQUETA_FOLLOW_UP[estadoDeFollowUp(s)]}</p>
+                  </div>
+                ))}
+              </div>
+            )}
             <p className="text-xs font-medium text-muted-foreground">Mandarle un follow-up</p>
             <Textarea
               value={seguimiento}
@@ -197,6 +226,7 @@ export function RespuestaDetailDialog({
             <Button size="sm" onClick={handleEnviarSeguimiento} disabled={enviandoSeguimiento || !seguimiento.trim()}>
               {enviandoSeguimiento ? 'Enviando…' : 'Enviar follow-up'}
             </Button>
+            <p className="text-[11px] text-muted-foreground">Lo lee al abrir esta misión en su celular, junto con lo que mandó, y puede contestar.</p>
           </div>
         </div>
       </DialogContent>

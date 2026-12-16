@@ -820,3 +820,63 @@ export function fechaLargaMx(iso: string | undefined | null, conHora = true): st
   if (!conHora) return fecha;
   return `${fecha}, ${d.toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Mexico_City' })}`;
 }
+
+// ── Follow-ups: cómo van (sin ver, visto, contestó) ──────────────────────────────────────────────
+// El equipo manda un follow-up desde Seguimiento, la ficha de la persona o el detalle de una entrega; la persona lo lee al
+// abrir la misión en el celular (o en «Hoy» si no es sobre una misión) y puede contestar. Aquí se decide qué dice cada fila.
+
+/** Un follow-up como lo manda getPreworkSeguimientos. */
+export interface FollowUp {
+  id: string;
+  participanteId: string;
+  misionId?: string;
+  misionTitulo?: string;
+  mensaje: string;
+  leido: boolean;
+  respuestaParticipante?: string;
+  respondidoAt?: string;
+  createdAt: string;
+}
+
+export type EstadoFollowUp = 'contesto' | 'visto' | 'sin_ver';
+export const ETIQUETA_FOLLOW_UP: Record<EstadoFollowUp, string> = { contesto: 'Contestó', visto: 'Visto, sin contestar', sin_ver: 'Sin ver' };
+
+export const estadoDeFollowUp = (s: Pick<FollowUp, 'leido' | 'respuestaParticipante'>): EstadoFollowUp =>
+  (s.respuestaParticipante ? 'contesto' : s.leido ? 'visto' : 'sin_ver');
+
+/** Los follow-ups de una persona, el más reciente primero. */
+export const followUpsDe = <S extends Pick<FollowUp, 'participanteId' | 'createdAt'>>(lista: S[], participanteId: string): S[] =>
+  lista.filter((s) => s.participanteId === participanteId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+const recortar = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
+
+/**
+ * La línea de la cuadrícula de Seguimiento: cómo va el último follow-up de esa persona («Contestó: «…»», «Follow-up visto,
+ * sin contestar», «Follow-up sin ver») y cuántos más hay. Nada si no le han mandado ninguno.
+ */
+export function textoDeFollowUps(lista: FollowUp[], participanteId: string): { texto: string; estado: EstadoFollowUp } | null {
+  const propios = followUpsDe(lista, participanteId);
+  const ultimo = propios[0];
+  if (!ultimo) return null;
+  const estado = estadoDeFollowUp(ultimo);
+  const base = estado === 'contesto' ? `Contestó: «${recortar(ultimo.respuestaParticipante ?? '', 60)}»`
+    : estado === 'visto' ? 'Follow-up visto, sin contestar' : 'Follow-up sin ver';
+  const mas = propios.length - 1;
+  return { texto: mas > 0 ? `${base} · ${mas} más` : base, estado };
+}
+
+/**
+ * Sobre qué misiones puede ir un follow-up a esa persona: primero las que le faltan (en el orden de los días), luego las que
+ * ya entregó (en el orden del plan). Antes solo se podía elegir entre las pendientes, y casi siempre se pregunta por una entrega.
+ */
+export function misionesParaFollowUp(
+  fila: Pick<FilaSeguimiento, 'participanteId' | 'dias'>,
+  misiones: Pick<MisionPanel, 'id' | 'titulo'>[],
+  entregas: { participanteId: string; misionId: string }[],
+): { pendientes: { id: string; titulo: string }[]; entregadas: { id: string; titulo: string }[] } {
+  const vistas = new Set<string>();
+  const pendientes = fila.dias.flatMap((d) => d.pendientes).filter((p) => (vistas.has(p.id) ? false : (vistas.add(p.id), true))).map((p) => ({ id: p.id, titulo: p.titulo }));
+  const conEntrega = new Set(entregas.filter((e) => e.participanteId === fila.participanteId).map((e) => e.misionId));
+  const entregadas = misiones.filter((m) => conEntrega.has(m.id) && !vistas.has(m.id)).map((m) => ({ id: m.id, titulo: m.titulo }));
+  return { pendientes, entregadas };
+}

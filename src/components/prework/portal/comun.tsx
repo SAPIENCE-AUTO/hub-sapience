@@ -26,10 +26,10 @@ export function Marco({ arriba, accion, children }: { arriba?: ReactNode; accion
   );
 }
 
-/** Un aviso centrado a media pantalla (cargando, no disponible, gracias). */
-export function Mensaje({ titulo, children, accion }: { titulo?: string; children?: ReactNode; accion?: ReactNode }) {
+/** Un aviso centrado a media pantalla (cargando, no disponible, gracias). `compacto` cuando arriba ya hay algo (los mensajes del equipo). */
+export function Mensaje({ titulo, children, accion, compacto }: { titulo?: string; children?: ReactNode; accion?: ReactNode; compacto?: boolean }) {
   return (
-    <div className="flex flex-col items-center gap-3 px-2 py-14 text-center">
+    <div className={`flex flex-col items-center gap-3 px-2 text-center ${compacto ? 'py-5' : 'py-14'}`}>
       {titulo && <p className="text-[20px] font-bold text-[#0F3D4D]">{titulo}</p>}
       {children && <div className="text-[15px] leading-relaxed text-[#5B687B]">{children}</div>}
       {accion && <div className="mt-3 w-full">{accion}</div>}

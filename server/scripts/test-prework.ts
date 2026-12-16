@@ -1,5 +1,5 @@
 // Pruebas del Prework (docs/prework.md) contra una base en memoria (PGlite) con el esquema real, el SQL real de
-// server/scripts/add-prework-tables.ts, add-prework-v2.ts, add-prework-v3.ts y add-prework-v4.ts, igual que en producción. Nada sale a internet: el correo,
+// server/scripts/add-prework-tables.ts, add-prework-v2.ts, add-prework-v3.ts, add-prework-v4.ts y add-prework-v5.ts, igual que en producción. Nada sale a internet: el correo,
 // Storage y la transcripción se simulan. Todo con datos inventados.
 //
 // Lo que cuidan: el catálogo de pasos (lo que se valida de cada tipo, los archivos aplanados, el texto para la IA), los días
@@ -51,6 +51,11 @@ const ep: Record<string, { run: (input: any, context: any, ...resto: any[]) => P
   transcribir: (await import('../../src/api/transcribirPreworkRespuesta')).default,
   status: (await import('../../src/api/getPreworkParticipacionStatus')).default,
   asignacion: (await import('../../src/api/updatePreworkAsignacion')).default,
+  seguimientoCrear: (await import('../../src/api/createPreworkSeguimiento')).default,
+  seguimientos: (await import('../../src/api/getPreworkSeguimientos')).default,
+  leidos: (await import('../../src/api/preworkMarcarSeguimientosLeidos')).default,
+  responder: (await import('../../src/api/preworkResponderSeguimiento')).default,
+  misEntregas: (await import('../../src/api/preworkGetMisEntregas')).default,
 };
 
 let n = 0;
@@ -1389,6 +1394,137 @@ await prueba('el Excel de las entregas: una fila por paso contestado con el perf
   const correos = Array.from({ length: st2.participantes.length }, (_, i) => personas.getCell(5 + i, 2).value);
   assert.ok(correos.includes('mariana@ejemplo.test'));
   assert.equal(leido.getWorksheet('Misiones')!.rowCount, 4 + ms2.misiones.length);
+});
+
+
+// ═══ L. Follow-ups de ida y vuelta: el equipo pregunta sobre una misión, la persona lo lee al abrirla y contesta ═══
+console.log('\n— follow-ups de ida y vuelta —');
+
+// Una segunda persona con sesión, para comprobar que nadie lee, marca ni contesta lo de otro.
+await ep.invitar.run({ estudioId: estudio.id, participantes: [{ nombre: 'Toño Prueba', email: 'tono@ejemplo.test' }], sinCorreo: true }, equipo);
+ahora = new Date(ahora.getTime() + 61_000);
+proximoCodigo = '777888';
+await ep.pedir.run({ email: 'tono@ejemplo.test' }, anonimo);
+const tokenTono = ((await ep.entrar.run({ email: 'tono@ejemplo.test', codigo: '777888' }, anonimo)) as any).token;
+let followUpRefri = '';
+let followUpGeneral = '';
+const tituloRefri = (await una(`select titulo from prework_misiones where id = $1`, [misionRefri])).titulo as string;
+
+await prueba('el equipo manda un follow-up sobre la misión del refri y otro general: la persona los ve con el título de la misión y sin leer; el equipo, con quién', async () => {
+  followUpRefri = ((await ep.seguimientoCrear.run({ estudioId: estudio.id, participanteId: mariana, misionId: misionRefri, mensaje: '¿Nos mandas también una foto de la puerta?' }, equipo)) as any).id;
+  followUpGeneral = ((await ep.seguimientoCrear.run({ estudioId: estudio.id, participanteId: mariana, mensaje: 'Gracias por entrar, Mariana. Mañana viene una actividad corta.' }, equipo)) as any).id;
+  const lista: any = await ep.misionesP.run({ token }, anonimo);
+  const delRefri = lista.seguimientos.find((x: any) => x.id === followUpRefri);
+  assert.equal(delRefri.misionId, misionRefri);
+  assert.equal(delRefri.misionTitulo, tituloRefri);
+  assert.equal(delRefri.leido, false);
+  assert.equal(delRefri.respuestaParticipante, undefined);
+  assert.equal(delRefri.respondidoAt, undefined);
+  assert.match(delRefri.createdAt, /^\d{4}-\d{2}-\d{2}T/);
+  const general = lista.seguimientos.find((x: any) => x.id === followUpGeneral);
+  assert.equal(general.misionId, undefined);
+  assert.equal(general.misionTitulo, undefined);
+  assert.equal(general.leido, false);
+  // Toño no ve nada de Mariana.
+  assert.equal(((await ep.misionesP.run({ token: tokenTono }, anonimo)) as any).seguimientos.length, 0);
+  // El equipo: de todo el estudio (con el id de la persona) o de una sola.
+  const todos: any = await ep.seguimientos.run({ estudioId: estudio.id }, equipo);
+  const mios = todos.seguimientos.filter((x: any) => [followUpRefri, followUpGeneral].includes(x.id));
+  assert.equal(mios.length, 2);
+  assert.ok(mios.every((x: any) => x.participanteId === mariana && x.leido === false && x.respondidoAt === undefined));
+  assert.equal(mios.find((x: any) => x.id === followUpRefri).misionTitulo, tituloRefri);
+  const deMariana: any = await ep.seguimientos.run({ estudioId: estudio.id, participanteId: mariana }, equipo);
+  assert.ok(deMariana.seguimientos.every((x: any) => x.participanteId === mariana));
+  assert.ok(deMariana.seguimientos.some((x: any) => x.id === followUpRefri));
+  await rechaza(() => ep.seguimientos.run({ estudioId: estudio.id }, anonimo), 'Sesión requerida');
+});
+
+await prueba('abrir la misión marca sus mensajes como leídos: solo los de esa persona y esa misión; un mensaje general se marca por su id', async () => {
+  assert.deepEqual(await ep.leidos.run({ token: tokenTono, misionId: misionRefri }, anonimo), { marcados: 0 }, 'Toño no marca lo de Mariana');
+  assert.deepEqual(await ep.leidos.run({ token, misionId: misionRefri }, anonimo), { marcados: 1 });
+  assert.deepEqual(await ep.leidos.run({ token, misionId: misionRefri }, anonimo), { marcados: 0 }, 'ya estaba leído');
+  let lista: any = await ep.misionesP.run({ token }, anonimo);
+  assert.equal(lista.seguimientos.find((x: any) => x.id === followUpRefri).leido, true);
+  assert.equal(lista.seguimientos.find((x: any) => x.id === followUpGeneral).leido, false, 'el general sigue sin leer');
+  assert.deepEqual(await ep.leidos.run({ token, ids: [followUpGeneral] }, anonimo), { marcados: 1 });
+  lista = await ep.misionesP.run({ token }, anonimo);
+  assert.equal(lista.seguimientos.find((x: any) => x.id === followUpGeneral).leido, true);
+  assert.equal((await una(`select leido from prework_seguimientos where id = $1`, [followUpGeneral])).leido, true);
+  await rechaza(() => ep.leidos.run({ token }, anonimo), 'Falta decir qué mensajes se leyeron');
+  await rechaza(() => ep.leidos.run({ token: 'inventado', misionId: misionRefri }, anonimo), 'Sesión inválida');
+});
+
+await prueba('la persona contesta desde el celular: queda con su hora, marca leído, se puede cambiar, y solo un mensaje suyo', async () => {
+  const otro = ((await ep.seguimientoCrear.run({ estudioId: estudio.id, participanteId: mariana, misionId: misionRefri, mensaje: '¿Y qué hay en el cajón de abajo?' }, equipo)) as any).id;
+  const r: any = await ep.responder.run({ token, seguimientoId: otro, respuesta: '  Puras verduras y un queso  ' }, anonimo);
+  assert.equal(r.ok, true);
+  assert.match(r.respondidoAt, /^\d{4}-\d{2}-\d{2}T/);
+  const fila = await una(`select respuesta_participante, leido from prework_seguimientos where id = $1`, [otro]);
+  assert.equal(fila.respuesta_participante, 'Puras verduras y un queso', 'sin espacios de más');
+  assert.equal(fila.leido, true, 'contestar también es leer');
+  const equipoVe: any = await ep.seguimientos.run({ estudioId: estudio.id, participanteId: mariana }, equipo);
+  const visto = equipoVe.seguimientos.find((x: any) => x.id === otro);
+  assert.equal(visto.respuestaParticipante, 'Puras verduras y un queso');
+  assert.match(visto.respondidoAt, /^\d{4}-\d{2}-\d{2}T/);
+  const celular: any = await ep.misionesP.run({ token }, anonimo);
+  assert.equal(celular.seguimientos.find((x: any) => x.id === otro).respuestaParticipante, 'Puras verduras y un queso');
+  // Cambiar la respuesta la reemplaza.
+  await ep.responder.run({ token, seguimientoId: otro, respuesta: 'Verduras, un queso y las cervezas' }, anonimo);
+  assert.equal((await una(`select respuesta_participante from prework_seguimientos where id = $1`, [otro])).respuesta_participante, 'Verduras, un queso y las cervezas');
+  // Lo que no se puede.
+  await rechaza(() => ep.responder.run({ token: tokenTono, seguimientoId: otro, respuesta: 'Soy Toño' }, anonimo), 'no es tuyo');
+  assert.equal((await una(`select respuesta_participante from prework_seguimientos where id = $1`, [otro])).respuesta_participante, 'Verduras, un queso y las cervezas', 'Toño no tocó nada');
+  await rechaza(() => ep.responder.run({ token, seguimientoId: otro, respuesta: '   ' }, anonimo), 'Escribe tu respuesta');
+  await rechaza(() => ep.responder.run({ token, seguimientoId: otro, respuesta: 'x'.repeat(2001) }, anonimo), 'muy larga');
+  await rechaza(() => ep.responder.run({ token, seguimientoId: '00000000-0000-0000-0000-000000000000', respuesta: 'hola' }, anonimo), 'no es tuyo');
+  await rechaza(() => ep.responder.run({ token: 'inventado', seguimientoId: otro, respuesta: 'hola' }, anonimo), 'Sesión inválida');
+});
+
+await prueba('lo que la persona ya mandó en una misión vuelve al celular con ligas firmadas, y solo lo suyo', async () => {
+  const r: any = await ep.misEntregas.run({ token, misionId: misionRefri }, anonimo);
+  assert.ok(r.entregas.length >= 1);
+  const mia = r.entregas.find((e: any) => e.id === entregaRefri);
+  assert.ok(mia, 'la entrega del refri de Mariana');
+  assert.match(mia.entregadaAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(mia.contenido.pasos.p1.fotos.length, 2);
+  assert.equal(mia.archivos.length, 2);
+  assert.ok(mia.archivos.every((a: any) => a.pasoId === 'p1' && a.tipo === 'foto' && a.url.startsWith('https://firmada.test/')));
+  assert.deepEqual(((await ep.misEntregas.run({ token: tokenTono, misionId: misionRefri }, anonimo)) as any).entregas, [], 'Toño no ve lo de Mariana');
+  assert.deepEqual(((await ep.misEntregas.run({ token, misionId: '00000000-0000-0000-0000-000000000000' }, anonimo)) as any).entregas, []);
+  await rechaza(() => ep.misEntregas.run({ token: 'inventado', misionId: misionRefri }, anonimo), 'Sesión inválida');
+});
+
+await prueba('en el panel: cómo va cada follow-up (sin ver, visto, contestó), la línea de la fila y sobre qué misiones puede ir uno', async () => {
+  const panel = await import('../../src/lib/prework/panel');
+  assert.equal(panel.estadoDeFollowUp({ leido: false }), 'sin_ver');
+  assert.equal(panel.estadoDeFollowUp({ leido: true }), 'visto');
+  assert.equal(panel.estadoDeFollowUp({ leido: true, respuestaParticipante: 'Sí' }), 'contesto');
+  const f = (extra: Partial<import('../../src/lib/prework/panel').FollowUp>): import('../../src/lib/prework/panel').FollowUp =>
+    ({ id: 'x', participanteId: 'pa1', mensaje: 'm', leido: false, createdAt: '2026-12-16T10:00:00Z', ...extra });
+  assert.equal(panel.textoDeFollowUps([], 'pa1'), null);
+  assert.deepEqual(panel.textoDeFollowUps([f({ id: 'a' })], 'pa1'), { texto: 'Follow-up sin ver', estado: 'sin_ver' });
+  assert.deepEqual(panel.textoDeFollowUps([f({ id: 'a', leido: true })], 'pa1'), { texto: 'Follow-up visto, sin contestar', estado: 'visto' });
+  // El más reciente manda, y se dice cuántos más hay.
+  const lista = [
+    f({ id: 'a', createdAt: '2026-12-15T10:00:00Z', leido: true }),
+    f({ id: 'b', createdAt: '2026-12-16T10:00:00Z', leido: true, respuestaParticipante: 'Claro, va la de la puerta' }),
+    f({ id: 'c', participanteId: 'pa2' }),
+  ];
+  assert.deepEqual(panel.textoDeFollowUps(lista, 'pa1'), { texto: 'Contestó: «Claro, va la de la puerta» · 1 más', estado: 'contesto' });
+  assert.deepEqual(panel.textoDeFollowUps(lista, 'pa2'), { texto: 'Follow-up sin ver', estado: 'sin_ver' });
+  const larga = panel.textoDeFollowUps([f({ leido: true, respuestaParticipante: 'a'.repeat(100) })], 'pa1')!.texto;
+  assert.ok(larga.includes('…') && larga.length < 80, larga);
+  // Sobre qué misiones: primero las que le faltan (en orden de día, sin repetir), luego las que ya entregó (en el orden del plan).
+  const misiones = [{ id: 'm1', titulo: 'Refri' }, { id: 'm2', titulo: 'Momento' }, { id: 'm3', titulo: 'Compra' }, { id: 'm4', titulo: 'Cierre' }];
+  const fila = { participanteId: 'pa1', dias: [
+    { dia: 1, estado: 'pendiente' as const, abiertas: 2, entregadas: 1, pendientes: [{ id: 'm2', titulo: 'Momento' }] },
+    { dia: 2, estado: 'pendiente' as const, abiertas: 1, entregadas: 0, pendientes: [{ id: 'm3', titulo: 'Compra' }, { id: 'm2', titulo: 'Momento' }] },
+  ] };
+  const entregas = [{ participanteId: 'pa1', misionId: 'm1' }, { participanteId: 'pa1', misionId: 'm1' }, { participanteId: 'pa2', misionId: 'm4' }];
+  assert.deepEqual(panel.misionesParaFollowUp(fila, misiones, entregas), {
+    pendientes: [{ id: 'm2', titulo: 'Momento' }, { id: 'm3', titulo: 'Compra' }],
+    entregadas: [{ id: 'm1', titulo: 'Refri' }],
+  });
 });
 
 console.log(`\n${n - fallas} de ${n} pruebas pasaron${fallas ? `, ${fallas} FALLARON` : ''}`);

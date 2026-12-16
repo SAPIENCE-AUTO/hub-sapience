@@ -4,9 +4,10 @@
 // uso: node server/node_modules/.bin/tsx server/scripts/test-prework-portal.ts
 import assert from 'node:assert/strict';
 import {
-  agruparPortal, AVISO_FOTO_OSCURA, AVISO_SIN_VOZ, BARRAS_DEL_MEDIDOR, barrasDeNivel, describirRespuesta, elegirMimeAudio, esNoAutorizado, estadoTarjeta,
-  fechaCorta, formatearSegundos, fotosOscuras, fotosPorRevisar, hayVoz, mensajeDeError, modoDePasos, nivelDeMuestras, primerNombre, sePuedeAbrir, sinLeer,
-  subtituloTarjeta, textoDePalabras, textoDia, textoSeAbre, UMBRAL_VOZ, type MisionPortal,
+  agruparPortal, AVISO_FOTO_OSCURA, AVISO_SIN_VOZ, avisoDeMensajes, BARRAS_DEL_MEDIDOR, barrasDeNivel, describirRespuesta, elegirMimeAudio, esNoAutorizado, estadoTarjeta,
+  fechaCorta, formatearSegundos, fotosOscuras, fotosPorRevisar, hayVoz, mensajeDeError, mensajesDeMision, mensajesPorMision, modoDePasos, nivelDeMuestras, primerNombre,
+  seAbre, sePuedeAbrir, sinLeer, subtituloTarjeta, textoDeAvisoActividad, textoDeMensajes, textoDePalabras, textoDia, textoSeAbre, UMBRAL_VOZ,
+  type MisionPortal, type SeguimientoPortal,
 } from '../../src/lib/prework/portal';
 import { pasoNuevo, type PasoDe } from '../../src/lib/prework/tipos';
 import { plantilla } from '../../src/lib/prework/plantillas';
@@ -199,6 +200,74 @@ prueba('los avisos al participante son cortos, de tú y sin tecnicismos', () => 
   }
   assert.match(AVISO_SIN_VOZ, /graba de nuevo\.$/);
   assert.match(AVISO_FOTO_OSCURA, /¿La tomas otra vez\?$/);
+});
+
+
+// ── Mensajes del equipo (follow-ups) en el celular ──
+const msg = (extra: Partial<SeguimientoPortal>): SeguimientoPortal => ({ id: 'x', mensaje: 'm', leido: false, createdAt: '2026-12-16T10:00:00Z', ...extra });
+
+prueba('mensajesPorMision cuenta los mensajes y los nuevos de cada misión, y deja fuera los que no son sobre una misión', () => {
+  const m = mensajesPorMision([
+    msg({ id: 'a', misionId: 'm1' }), msg({ id: 'b', misionId: 'm1', leido: true }), msg({ id: 'c', misionId: 'm2', leido: true }), msg({ id: 'd' }),
+  ]);
+  assert.deepEqual(m.get('m1'), { total: 2, nuevos: 1 });
+  assert.deepEqual(m.get('m2'), { total: 1, nuevos: 0 });
+  assert.equal(m.get('m3'), undefined);
+  assert.equal(m.size, 2);
+});
+
+prueba('mensajesDeMision: solo los de esa misión, el más viejo primero (se leen como conversación)', () => {
+  const lista = [msg({ id: 'b', misionId: 'm1', createdAt: '2026-12-16T12:00:00Z' }), msg({ id: 'c', misionId: 'm2' }), msg({ id: 'a', misionId: 'm1', createdAt: '2026-12-15T12:00:00Z' })];
+  assert.deepEqual(mensajesDeMision(lista, 'm1').map((s) => s.id), ['a', 'b']);
+  assert.deepEqual(mensajesDeMision(lista, 'm9'), []);
+});
+
+prueba('avisoDeMensajes: en qué actividades hay mensajes nuevos (en el orden de la lista) y los generales sin leer, los leídos no', () => {
+  const carga = {
+    hoy: '2026-12-11',
+    estudios: [{ id: 'e1', nombre: 'Uno', fechaInicio: '2026-12-10', dia: { hoy: 2, total: 3 } }],
+    misiones: [
+      base({ id: 'entregada', estudioId: 'e1', diaRelativo: 1, dia: 1, fechaDisponible: '2026-12-10', entregas: 1 }),
+      base({ id: 'proxima', estudioId: 'e1', diaRelativo: 3, dia: 3, fechaDisponible: '2026-12-12', disponible: false }),
+      base({ id: 'hoy', estudioId: 'e1', diaRelativo: 2, dia: 2, fechaDisponible: '2026-12-11' }),
+      base({ id: 'pendiente', estudioId: 'e1', diaRelativo: 1, dia: 1, fechaDisponible: '2026-12-10' }),
+    ],
+    seguimientos: [
+      msg({ id: 'a', misionId: 'entregada' }),
+      msg({ id: 'b', misionId: 'entregada' }),
+      msg({ id: 'c', misionId: 'proxima' }),
+      msg({ id: 'd', misionId: 'hoy', leido: true }),
+      msg({ id: 'e', createdAt: '2026-12-16T12:00:00Z' }),
+      msg({ id: 'f', createdAt: '2026-12-15T12:00:00Z' }),
+      msg({ id: 'g', leido: true }),
+    ],
+  };
+  const aviso = avisoDeMensajes(carga);
+  assert.deepEqual(aviso.actividades.map((a) => [a.mision.id, a.nuevos]), [['proxima', 1], ['entregada', 2]], 'hoy ya leído no sale; próximas antes que entregadas');
+  assert.deepEqual(aviso.generales.map((s) => s.id), ['f', 'e'], 'el más viejo primero; el leído no');
+  assert.deepEqual(avisoDeMensajes({ ...carga, seguimientos: [] }), { actividades: [], generales: [] });
+});
+
+prueba('la pastilla de la tarjeta y el aviso: «1 mensaje nuevo», «2 mensajes nuevos», «Mensaje del equipo» ya leídos, nada si no hay', () => {
+  assert.equal(textoDeMensajes(undefined), '');
+  assert.equal(textoDeMensajes({ total: 0, nuevos: 0 }), '');
+  assert.equal(textoDeMensajes({ total: 1, nuevos: 1 }), '1 mensaje nuevo');
+  assert.equal(textoDeMensajes({ total: 3, nuevos: 2 }), '2 mensajes nuevos');
+  assert.equal(textoDeMensajes({ total: 1, nuevos: 0 }), 'Mensaje del equipo');
+  assert.equal(textoDeMensajes({ total: 2, nuevos: 0 }), 'Mensajes del equipo');
+  assert.equal(textoDeAvisoActividad(1), '1 mensaje nuevo · Ábrela para leerlo y contestar');
+  assert.equal(textoDeAvisoActividad(2), '2 mensajes nuevos · Ábrela para leerlos y contestar');
+});
+
+prueba('seAbre: una misión entregada o que todavía no se abre se puede tocar si tiene un mensaje del equipo; sin mensaje, igual que antes', () => {
+  const entregada = base({ entregas: 1 });
+  const proxima = base({ disponible: false });
+  assert.equal(sePuedeAbrir(entregada), false);
+  assert.equal(seAbre(entregada), false);
+  assert.equal(seAbre(entregada, { total: 1 }), true);
+  assert.equal(seAbre(proxima, { total: 2 }), true);
+  assert.equal(seAbre(proxima, { total: 0 }), false);
+  assert.equal(seAbre(base({}), undefined), true, 'una de hoy se abre como siempre');
 });
 
 console.log(`\n${n - fallas} de ${n} pruebas pasaron${fallas ? `, ${fallas} FALLARON` : ''}`);

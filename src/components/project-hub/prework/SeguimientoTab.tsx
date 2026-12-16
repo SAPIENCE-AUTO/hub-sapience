@@ -2,19 +2,19 @@ import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Check, FileText, Mail, MessageSquare, Star } from 'lucide-react';
 import {
-  createPreworkSeguimiento, getPreworkMisiones, getPreworkParticipacionStatus, getPreworkPerfilesEstudio, getPreworkRespuestas,
+  createPreworkSeguimiento, getPreworkMisiones, getPreworkParticipacionStatus, getPreworkPerfilesEstudio, getPreworkRespuestas, getPreworkSeguimientos,
   preworkInvitarParticipantes, updatePreworkAsignacion,
 } from 'zite-endpoints-sdk';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useRealtimePreworkModerador } from '@/hooks/useRealtimePrework';
 import {
-  armarSeguimiento, ETIQUETA_DIA, ETIQUETA_SITUACION, hoyMexico, textoDeHace, textoDeResumenSeguimiento,
-  type DiaSeguimiento, type Entrega, type FilaSeguimiento, type MisionPanel, type Perfil, type Situacion,
+  armarSeguimiento, ETIQUETA_DIA, ETIQUETA_SITUACION, hoyMexico, misionesParaFollowUp, textoDeFollowUps, textoDeHace, textoDeResumenSeguimiento,
+  type DiaSeguimiento, type Entrega, type FilaSeguimiento, type FollowUp, type MisionPanel, type Perfil, type Situacion,
 } from '@/lib/prework/panel';
 import { ParticipanteDetailDialog, type ParticipanteFila } from '../ParticipanteDetailDialog';
 import { BotonFichasPdf, FichaDialog } from './FichaDialog';
@@ -63,20 +63,36 @@ function PastillaSituacion({ s }: { s: Situacion }) {
   );
 }
 
+/** Debajo del correo: cómo va el último follow-up de esa persona (contestó, visto, sin ver). Nada si no le han mandado ninguno. */
+function LineaFollowUp({ followUps, participanteId }: { followUps: FollowUp[]; participanteId: string }) {
+  const f = textoDeFollowUps(followUps, participanteId);
+  if (!f) return null;
+  const color = f.estado === 'contesto' ? 'font-medium text-[#0F3D4D]' : f.estado === 'sin_ver' ? 'text-[#B7791F]' : 'text-muted-foreground';
+  // Con tope de ancho: si no, una respuesta larga ensancha la columna fija de «Persona» y tapa las demás.
+  return (
+    <p className={`flex max-w-[240px] items-center gap-1 text-[11px] ${color}`} title={f.texto} data-followup={f.estado}>
+      <MessageSquare className="h-3 w-3 shrink-0" /><span className="truncate">{f.texto}</span>
+    </p>
+  );
+}
+
 const LEYENDA: { estado: DiaSeguimiento['estado']; d: DiaSeguimiento }[] = (['entrego', 'parcial', 'pendiente', 'futuro', 'sin_entrar'] as const)
   .map((estado) => ({ estado, d: { dia: 0, estado, abiertas: 0, entregadas: 0, pendientes: [] } }));
 
 /**
  * La sección «Seguimiento»: cada persona por día (entregó todo, una parte, pendiente, todavía no se abre, no ha entrado), con
  * su situación (al día, atrasada, sin entrar, fuera), la estrella de «inspirador», reenviar la invitación a quien no ha
- * entrado, un follow-up por persona y la ficha de una página (sus fotos y lo que dijo, para llevarla a la sesión). La lógica
- * está en armarSeguimiento y ficha.ts (src/lib/prework/); aquí solo se dibuja.
+ * entrado, un follow-up por persona (sobre una misión que le falta o que ya entregó; la persona lo lee al abrir esa misión en
+ * su celular y puede contestar: debajo de su correo se ve si lo vio y qué contestó, al momento, por realtime) y la ficha de
+ * una página (sus fotos y lo que dijo, para llevarla a la sesión). La lógica está en armarSeguimiento, textoDeFollowUps y
+ * ficha.ts (src/lib/prework/); aquí solo se dibuja.
  */
 export function SeguimientoTab({ estudioId, estudioNombre }: { estudioId: string; estudioNombre?: string }) {
   const [participantes, setParticipantes] = useState<ParticipanteFila[]>([]);
   const [misiones, setMisiones] = useState<MisionPanel[]>([]);
   const [entregas, setEntregas] = useState<Entrega[]>([]);
   const [perfiles, setPerfiles] = useState<Perfil[]>([]);
+  const [followUps, setFollowUps] = useState<FollowUp[]>([]);
   const [loading, setLoading] = useState(true);
   const [detalle, setDetalle] = useState<ParticipanteFila | null>(null);
   const [ficha, setFicha] = useState<ParticipanteFila | null>(null);
@@ -91,26 +107,46 @@ export function SeguimientoTab({ estudioId, estudioNombre }: { estudioId: string
   const cargar = async () => {
     setLoading(true);
     try {
-      const [s, m, r, pf] = await Promise.all([
+      const [s, m, r, pf, fu] = await Promise.all([
         getPreworkParticipacionStatus({ estudioId }),
         getPreworkMisiones({ estudioId }),
         getPreworkRespuestas({ estudioId }),
         // El perfil sale de Reclutamiento y puede no existir: sin él la ficha va sin sus pastillas.
         getPreworkPerfilesEstudio({ estudioId }).catch(() => ({ perfiles: [] })),
+        // Los follow-ups de todo el estudio, para la línea de cada fila; si fallan, la cuadrícula carga igual.
+        getPreworkSeguimientos({ estudioId }).catch(() => ({ seguimientos: [] })),
       ]);
       setParticipantes(s.participantes ?? []);
       setMisiones(m.misiones ?? []);
       setEntregas(r.respuestas ?? []);
       setPerfiles(pf.perfiles ?? []);
+      setFollowUps(fu.seguimientos ?? []);
     } catch (err) {
       toast.error((err as Error).message || 'No se pudo cargar el seguimiento');
     } finally {
       setLoading(false);
     }
   };
+  const recargarFollowUps = async () => {
+    try {
+      const r = await getPreworkSeguimientos({ estudioId });
+      setFollowUps(r.seguimientos ?? []);
+    } catch { /* se queda lo de antes */ }
+  };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { cargar(); }, [estudioId]);
-  useRealtimePreworkModerador({ estudioId, onRespuestaNueva: () => cargar() });
+  useRealtimePreworkModerador({
+    estudioId,
+    onRespuestaNueva: () => cargar(),
+    // La persona leyó o contestó un follow-up: la línea de su fila cambia al momento, y si contestó se avisa.
+    onSeguimiento: (e) => {
+      void recargarFollowUps();
+      if (e.tipo === 'respondido') {
+        const quien = participantes.find((p) => p.participanteId === e.participanteId)?.nombre ?? 'Alguien';
+        toast.success(`${quien} contestó tu follow-up`);
+      }
+    },
+  });
 
   const entregasLigeras = useMemo(() => entregas.map((x) => ({ participanteId: x.participanteId, misionId: x.misionId })), [entregas]);
   const seguimiento = useMemo(() => armarSeguimiento(participantes, misiones, entregasLigeras, hoyMexico()), [participantes, misiones, entregasLigeras]);
@@ -161,6 +197,7 @@ export function SeguimientoTab({ estudioId, estudioNombre }: { estudioId: string
       });
       toast.success('Follow-up enviado');
       setFollowUp(null);
+      void recargarFollowUps();
     } catch (err) {
       toast.error((err as Error).message || 'No se pudo enviar el follow-up');
     } finally {
@@ -168,11 +205,8 @@ export function SeguimientoTab({ estudioId, estudioNombre }: { estudioId: string
     }
   };
 
-  // Las misiones que a esa persona le faltan (sin repetir), para elegir sobre cuál va el follow-up.
-  const pendientesDe = (fila: FilaSeguimiento) => {
-    const vistas = new Set<string>();
-    return fila.dias.flatMap((d) => d.pendientes).filter((p) => (vistas.has(p.id) ? false : (vistas.add(p.id), true)));
-  };
+  // Sobre qué misión puede ir el follow-up: las que a esa persona le faltan y las que ya entregó.
+  const opcionesFollowUp = followUp ? misionesParaFollowUp(followUp, misiones, entregasLigeras) : null;
 
   const { resumen, dias, filas } = seguimiento;
   const tarjetas: { rotulo: string; valor: number; rojo?: boolean }[] = [
@@ -247,6 +281,7 @@ export function SeguimientoTab({ estudioId, estudioNombre }: { estudioId: string
                               <button type="button" className="min-w-0 text-left" onClick={() => original && setDetalle(original)}>
                                 <p className="truncate font-semibold">{fila.nombre}</p>
                                 <p className="truncate text-xs text-muted-foreground">{fila.email}</p>
+                                <LineaFollowUp followUps={followUps} participanteId={fila.participanteId} />
                               </button>
                             </div>
                           </td>
@@ -316,16 +351,30 @@ export function SeguimientoTab({ estudioId, estudioNombre }: { estudioId: string
           </DialogHeader>
           {followUp && (
             <div className="space-y-3">
-              {pendientesDe(followUp).length > 0 && (
+              {opcionesFollowUp && (opcionesFollowUp.pendientes.length > 0 || opcionesFollowUp.entregadas.length > 0) && (
                 <div className="space-y-1">
                   <p className="text-xs font-medium text-muted-foreground">Sobre qué misión</p>
                   <Select value={misionFollowUp} onValueChange={setMisionFollowUp}>
                     <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value={SIN_MISION}>Sin misión en particular</SelectItem>
-                      {pendientesDe(followUp).map((p) => <SelectItem key={p.id} value={p.id}>{p.titulo}</SelectItem>)}
+                      {opcionesFollowUp.pendientes.length > 0 && (
+                        <SelectGroup>
+                          <SelectLabel className="text-[11px]">Le faltan</SelectLabel>
+                          {opcionesFollowUp.pendientes.map((p) => <SelectItem key={p.id} value={p.id}>{p.titulo}</SelectItem>)}
+                        </SelectGroup>
+                      )}
+                      {opcionesFollowUp.entregadas.length > 0 && (
+                        <SelectGroup>
+                          <SelectLabel className="text-[11px]">Ya entregó</SelectLabel>
+                          {opcionesFollowUp.entregadas.map((p) => <SelectItem key={p.id} value={p.id}>{p.titulo}</SelectItem>)}
+                        </SelectGroup>
+                      )}
                     </SelectContent>
                   </Select>
+                  <p className="text-[11px] text-muted-foreground">
+                    {misionFollowUp === SIN_MISION ? 'Lo lee en «Hoy» de su celular y puede contestar ahí.' : 'Lo lee al abrir esa misión en su celular, junto con lo que mandó, y puede contestar.'}
+                  </p>
                 </div>
               )}
               <Textarea value={mensaje} onChange={(e) => setMensaje(e.target.value)} placeholder="Escribe un mensaje…" rows={3} autoFocus />

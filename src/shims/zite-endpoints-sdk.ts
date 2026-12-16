@@ -517,6 +517,9 @@ export const preworkEntrarConCodigo = (input?: any): Promise<any> => call('prewo
 export const preworkGetAblyToken = (input?: any): Promise<any> => call('preworkGetAblyToken', input);
 export const preworkGetFeedSocial = (input?: any): Promise<any> => call('preworkGetFeedSocial', input);
 export const preworkGetMisiones = (input?: any): Promise<any> => call('preworkGetMisiones', input);
+export const preworkGetMisEntregas = (input?: any): Promise<any> => call('preworkGetMisEntregas', input);
+export const preworkMarcarSeguimientosLeidos = (input?: any): Promise<any> => call('preworkMarcarSeguimientosLeidos', input);
+export const preworkResponderSeguimiento = (input?: any): Promise<any> => call('preworkResponderSeguimiento', input);
 export const preworkInvitarParticipantes = (input?: any): Promise<any> => call('preworkInvitarParticipantes', input);
 export const preworkPedirCodigo = (input?: any): Promise<any> => call('preworkPedirCodigo', input);
 export const preworkReaccionarRespuesta = (input?: any): Promise<any> => call('preworkReaccionarRespuesta', input);

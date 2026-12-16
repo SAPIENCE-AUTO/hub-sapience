@@ -33,9 +33,13 @@ const misionSchema = z.object({
 const seguimientoSchema = z.object({
   id: z.string(),
   misionId: z.string().optional(),
+  /** El título de la misión sobre la que va el mensaje (para decirlo aunque la misión ya no esté en la lista). */
+  misionTitulo: z.string().optional(),
   mensaje: z.string(),
   leido: z.boolean(),
   respuestaParticipante: z.string().optional(),
+  /** Cuándo contestó (si contestó). */
+  respondidoAt: z.string().optional(),
   createdAt: z.string(),
 });
 
@@ -69,12 +73,17 @@ export default createEndpoint({
     const { estudios, misiones } = await misionesDelParticipante(session.participanteId, hoy);
 
     const { rows: seguimientos } = await pool.query<{
-      id: string; mision_id: string | null; mensaje: string; leido: boolean; respuesta_participante: string | null; created_at: Date | string;
+      id: string; mision_id: string | null; mision_titulo: string | null; mensaje: string; leido: boolean; respuesta_participante: string | null;
+      created_at: Date | string; updated_at: Date | string;
     }>(
-      `select id, mision_id, mensaje, leido, respuesta_participante, created_at
-       from prework_seguimientos where prework_participante_id = $1 order by created_at desc`,
+      `select s.id, s.mision_id, m.titulo as mision_titulo, s.mensaje, s.leido, s.respuesta_participante, s.created_at, s.updated_at
+         from prework_seguimientos s
+         left join prework_misiones m on m.id = s.mision_id
+        where s.prework_participante_id = $1
+        order by s.created_at desc`,
       [session.participanteId],
     );
+    const iso = (v: Date | string) => (v instanceof Date ? v.toISOString() : String(v));
 
     return {
       participanteNombre: participanteRows[0].nombre,
@@ -103,10 +112,12 @@ export default createEndpoint({
       seguimientos: seguimientos.map((s) => ({
         id: s.id,
         misionId: s.mision_id ?? undefined,
+        misionTitulo: s.mision_titulo ?? undefined,
         mensaje: s.mensaje,
         leido: s.leido,
         respuestaParticipante: s.respuesta_participante ?? undefined,
-        createdAt: s.created_at instanceof Date ? s.created_at.toISOString() : String(s.created_at),
+        respondidoAt: s.respuesta_participante ? iso(s.updated_at) : undefined,
+        createdAt: iso(s.created_at),
       })),
     };
   },
