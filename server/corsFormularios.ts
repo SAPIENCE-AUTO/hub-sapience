@@ -11,9 +11,13 @@ export const FORMULARIO_ENDPOINTS = new Set([
   'getCodigoPostal', 'sugerirDireccion', 'detalleDireccion', 'upload',
   // página para firmar el NDA (/nda/:token): ver, firmar y rechazar con la liga personal
   'getNDAPublic', 'signNDA', 'rejectNDA',
-  // portal del Prework (/prework): entrar con código, ver y entregar misiones, el feed social y el realtime (docs/prework.md)
+  // portal del Prework (/prework): entrar con código, ver y entregar misiones, el feed social, el realtime y los follow-ups del
+  // equipo (leerlos, contestarlos y ver lo que mandó) (docs/prework.md). Todo endpoint público prework* tiene que estar aquí:
+  // lo cuida una prueba en server/scripts/test-prework.ts, porque faltar aquí solo falla en producción (16-dic-2026: faltaban
+  // los tres de los follow-ups y el celular decía «No se pudo mandar tu respuesta. Revisa tu conexión»).
   'preworkPedirCodigo', 'preworkEntrarConCodigo', 'preworkGetMisiones', 'preworkSubmitRespuesta',
   'preworkGetFeedSocial', 'preworkReaccionarRespuesta', 'preworkGetAblyToken',
+  'preworkGetMisEntregas', 'preworkMarcarSeguimientosLeidos', 'preworkResponderSeguimiento',
 ]);
 
 /** El origen que CORS deja pasar para llamar al servicio `nombre`, o null si no. `hub` son los orígenes del front del Hub (ZITE_APP_URL). */

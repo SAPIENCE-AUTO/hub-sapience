@@ -170,6 +170,16 @@ Por qué código y no un link al correo: en el celular el link se abre en el nav
 dos pestañas; con el código se queda en la misma pantalla. Por qué sin contraseña: la olvidan y «olvidé mi contraseña» acaba
 mandando… un código al correo.
 
+## CORS: lo que el celular puede llamar desde sharpli.mx
+
+El portal vive en `sharpli.mx` y la API en otro dominio, así que el navegador solo deja pasar los servicios que están en
+`FORMULARIO_ENDPOINTS` de `server/corsFormularios.ts`. **Todo endpoint público del Prework (`authenticated: false`,
+`prework*`) tiene que estar ahí**; si falta, la pantalla falla solo en producción y en silencio («Revisa tu conexión»),
+porque las pruebas en el navegador corren con un servidor de mentira sin CORS. Pasó el 16-dic-2026 con los tres de los
+follow-ups (`preworkGetMisEntregas`, `preworkMarcarSeguimientosLeidos`, `preworkResponderSeguimiento`): la primera
+respuesta real de Sergio a un follow-up no salió. Desde entonces una prueba de `test-prework.ts` recorre `src/api/prework*.ts`
+y exige que cada público esté en la lista.
+
 ## Archivos: privados
 
 Las fotos, notas de voz y videos van al **bucket privado** `formularios` (el mismo de los Filtros, `PREWORK_BUCKET` lo cambia)

@@ -8,6 +8,9 @@
 // con pasos del panel y lo que ve el participante; las entregas (validación, archivos solo de su carpeta, una sola vez salvo
 // diario, ligas firmadas para el equipo), la transcripción en segundo plano y «Armar con IA» (los insumos por estudio y el plan).
 // uso: node server/node_modules/.bin/tsx server/scripts/test-prework.ts
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { FORMULARIO_ENDPOINTS, origenPermitido } from '../corsFormularios';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1697,6 +1700,20 @@ await prueba('la transcripción le dice al transcriptor el idioma del estudio (e
   } finally {
     transcribir.depsTranscribir.transcribir = antes;
   }
+});
+
+await prueba('todo endpoint público del portal (authenticated: false, prework*) está en la lista de CORS del dominio de participantes', async () => {
+  const dir = fileURLToPath(new URL('../../src/api/', import.meta.url));
+  const publicos = readdirSync(dir)
+    .filter((f) => /^prework.*\.ts$/.test(f) && readFileSync(dir + f, 'utf8').includes('authenticated: false'))
+    .map((f) => f.replace(/\.ts$/, ''));
+  assert.ok(publicos.length >= 10, 'públicos: ' + publicos.join(', '));
+  const faltan = publicos.filter((n) => !FORMULARIO_ENDPOINTS.has(n));
+  assert.deepEqual(faltan, [], 'faltan en server/corsFormularios.ts (desde sharpli.mx el navegador los bloquea en silencio): ' + faltan.join(', '));
+  for (const n of ['preworkResponderSeguimiento', 'preworkMarcarSeguimientosLeidos', 'preworkGetMisEntregas']) {
+    assert.equal(origenPermitido('https://sharpli.mx', n, []), 'https://sharpli.mx', n);
+  }
+  assert.equal(origenPermitido('https://sharpli.mx', 'getPreworkRespuestas', []), null, 'lo del equipo no se abre al dominio de participantes');
 });
 
 await prueba('adjustPreworkPlan: los insumos van primero si los hay, luego el plan corregido y el pedido; lo que contesta vuelve normalizado; sin misiones válidas el plan se queda como estaba; y sin insumos también funciona', async () => {
