@@ -15,6 +15,7 @@ import { zoomWebhookApp } from './webhooks/zoom';
 import { recallWebhookApp } from './webhooks/recall';
 import { checkRateLimit, clientIp } from './rateLimit';
 import { origenPermitido } from './corsFormularios';
+import { programarAvisosDePrework } from './preworkAvisosProgramados';
 import type { CompiledEndpoint } from './compat/endpoint';
 
 /**
@@ -235,3 +236,6 @@ const port = Number(process.env.PORT ?? 8787);
 serve({ fetch: app.fetch, port }, (info) => {
   console.log(`[server] escuchando en http://localhost:${info.port}`);
 });
+
+// Los recordatorios del Prework salen solos cada mañana (server/preworkAvisosProgramados.ts; solo en Render).
+programarAvisosDePrework();

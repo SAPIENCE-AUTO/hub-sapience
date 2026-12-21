@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { createEndpoint, pool } from '../../server/compat';
 import { fechaHoyMexico } from '../../server/preworkDate';
+import { TIPOS_AVISO, type EstadoDeAvisos } from '../lib/prework/avisos';
+import { estadoDeAvisosDelEstudio } from '../serverUtils/prework/avisos';
 
 const filaSchema = z.object({
   participanteId: z.string(),
@@ -14,6 +16,14 @@ const filaSchema = z.object({
   ultimaActividad: z.string().optional(),
   /** La estrella: a quién llevarse a la sesión (Seguimiento y Material). */
   inspirador: z.boolean(),
+  /** Los recordatorios automáticos (src/lib/prework/avisos.ts): cuántos le han llegado y si ya dejó de contestar. */
+  avisos: z.object({
+    enviados: z.number(),
+    ultimoFecha: z.string().optional(),
+    ultimoTipo: z.enum(TIPOS_AVISO).optional(),
+    sinRespuesta: z.number(),
+    dejoDeContestar: z.boolean(),
+  }).optional(),
 });
 
 /**
@@ -55,6 +65,14 @@ export default createEndpoint({
       [input.estudioId, hoy],
     );
 
+    // Los avisos no deben tumbar Seguimiento: si algo falla (por ejemplo, falta la tabla de add-prework-v7.ts), la fila sale sin ellos.
+    let avisos = new Map<string, EstadoDeAvisos>();
+    try {
+      avisos = await estadoDeAvisosDelEstudio(input.estudioId, hoy);
+    } catch (e) {
+      console.error('[getPreworkParticipacionStatus] no se pudieron leer los avisos:', (e as Error).message);
+    }
+
     return {
       participantes: rows.map(r => ({
         participanteId: r.participante_id,
@@ -67,6 +85,7 @@ export default createEndpoint({
         misionesCompletadas: Number(r.misiones_completadas ?? 0),
         ultimaActividad: r.ultima_actividad ?? undefined,
         inspirador: !!r.inspirador,
+        avisos: avisos.get(r.participante_id),
       })),
     };
   },

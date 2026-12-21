@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { Check, FileText, Mail, MessageSquare, Star } from 'lucide-react';
+import { Bell, BellOff, Check, FileText, Mail, MessageSquare, Star } from 'lucide-react';
+import { TEXTO_RECORDATORIOS, textoDeAvisos, type EstadoDeAvisos } from '@/lib/prework/avisos';
 import {
   createPreworkSeguimiento, getPreworkMisiones, getPreworkParticipacionStatus, getPreworkPerfilesEstudio, getPreworkRespuestas, getPreworkSeguimientos,
   preworkInvitarParticipantes, updatePreworkAsignacion,
@@ -72,6 +73,19 @@ function LineaFollowUp({ followUps, participanteId }: { followUps: FollowUp[]; p
   return (
     <p className={`flex max-w-[240px] items-center gap-1 text-[11px] ${color}`} title={f.texto} data-followup={f.estado}>
       <MessageSquare className="h-3 w-3 shrink-0" /><span className="truncate">{f.texto}</span>
+    </p>
+  );
+}
+
+/** Debajo del follow-up: los recordatorios automáticos que le han llegado, o «Dejó de contestar» cuando ya no se le mandan. */
+function LineaAvisos({ avisos }: { avisos?: EstadoDeAvisos }) {
+  const a = textoDeAvisos(avisos);
+  if (!a) return null;
+  const color = a.estado === 'dejo' ? 'font-medium text-[#B42318]' : 'text-muted-foreground';
+  return (
+    <p className={`flex max-w-[240px] items-center gap-1 text-[11px] ${color}`} title={a.ayuda} data-avisos={a.estado}>
+      {a.estado === 'dejo' ? <BellOff className="h-3 w-3 shrink-0" /> : <Bell className="h-3 w-3 shrink-0" />}
+      <span className="truncate">{a.texto}</span>
     </p>
   );
 }
@@ -243,6 +257,7 @@ export function SeguimientoTab({ estudioId, estudioNombre }: { estudioId: string
             ))}
           </div>
           <p className="text-xs text-muted-foreground">{textoDeResumenSeguimiento(resumen)}</p>
+          <p className="flex items-start gap-1 text-xs text-muted-foreground"><Bell className="mt-0.5 h-3 w-3 shrink-0" />{TEXTO_RECORDATORIOS}</p>
 
           {!hayPublicadas && <p className="text-sm text-muted-foreground">Todavía no hay misiones publicadas: publica el plan para ver el avance.</p>}
           {participantes.length === 0 && <p className="text-sm text-muted-foreground">Todavía no hay nadie invitado.</p>}
@@ -282,6 +297,7 @@ export function SeguimientoTab({ estudioId, estudioNombre }: { estudioId: string
                                 <p className="truncate font-semibold">{fila.nombre}</p>
                                 <p className="truncate text-xs text-muted-foreground">{fila.email}</p>
                                 <LineaFollowUp followUps={followUps} participanteId={fila.participanteId} />
+                                <LineaAvisos avisos={original?.avisos} />
                               </button>
                             </div>
                           </td>

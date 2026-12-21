@@ -24,9 +24,9 @@ El equipo arma un plan por días con misiones hechas de pasos; cada participante
 | Endpoints del equipo | `getPreworkEstudios`, `createPreworkEstudio`, `updatePreworkEstudio`, `getPreworkMisiones`, `createPreworkMision`, `updatePreworkMision`, `getPreworkRespuestas`, `transcribirPreworkRespuesta`, `analizarPreworkRespuesta`, `analizarPreworkEstudio`, `preworkInvitarParticipantes`, `getPreworkParticipacionStatus`, `getPreworkParticipantesCandidatos`, `generatePreworkPlan` (streaming), `getPreworkInsumos`, `savePreworkInsumos`, tags, seguimientos… |
 | Portal del participante (sharpli.mx) | `src/pages/Prework{Login,Home,Mision}Page.tsx`, `src/components/prework/captura/*`, rutas en `src/SoloFormularios.tsx` (y las mismas en `App.tsx` para probar en el dominio del Hub) |
 | Panel del equipo (Tools → Prework), cinco secciones | `src/components/project-hub/PreworkPanel.tsx` (las pestañas), `PreworkMisionesTab.tsx` (Plan), `PreworkParticipantesTab.tsx` (Personas), `prework/SeguimientoTab.tsx`, `prework/MaterialTab.tsx`, `prework/AnalisisTab.tsx`; piezas en `prework/*` (`ArmarConIA.tsx` es el panel de insumos y propuesta, `FilaEntrega.tsx`, `AnalisisDelEstudio.tsx`, `EntregaPorPasos.tsx`); la lógica pura (plan por días, seguimiento persona por día, fotos y grabaciones con sus filtros) en `src/lib/prework/panel.ts` |
-| Tablas | `server/scripts/add-prework-tables.ts` (las crea) + `server/scripts/add-prework-v2.ts` (esta versión) + `server/scripts/add-prework-v3.ts` (los insumos de «Armar con IA») + `server/scripts/add-prework-v4.ts` (la estrella de inspirador). No salen de `generate.py`. |
-| Pruebas | `server/scripts/test-prework.ts` (87 pruebas con PGlite, correo, Storage e IA simulados, datos inventados), `test-prework-portal.ts` (la lógica pura del celular y los textos en los tres idiomas, 31), `test-prework-idioma.ts` (el idioma de punta a punta con PGlite, 15) y `test-prework-guia.ts` (la guía en Word y PDF, 11) |
-| Recordatorios por correo | `server/scripts/send-prework-reminders.ts` (a mano, sin cron) |
+| Tablas | `server/scripts/add-prework-tables.ts` (las crea) + `server/scripts/add-prework-v2.ts` (esta versión) + `server/scripts/add-prework-v3.ts` (los insumos de «Armar con IA») + `server/scripts/add-prework-v4.ts` (la estrella de inspirador) + `add-prework-v5.ts` (el análisis guardado) + `add-prework-v6.ts` (el idioma) + `add-prework-v7.ts` (los recordatorios). No salen de `generate.py`. |
+| Pruebas | `server/scripts/test-prework.ts` (102 pruebas con PGlite, correo, Storage e IA simulados, datos inventados), `test-prework-portal.ts` (la lógica pura del celular y los textos en los tres idiomas, 31), `test-prework-idioma.ts` (el idioma de punta a punta con PGlite, 15) y `test-prework-guia.ts` (la guía en Word y PDF, 11) |
+| Recordatorios por correo (salen solos cada mañana) | la regla en `src/lib/prework/avisos.ts`, el envío en `src/serverUtils/prework/avisos.ts`, la vuelta cada 10 minutos en `server/preworkAvisosProgramados.ts` (la arranca `server/index.ts`, solo en Render); a mano o en simulacro, `server/scripts/send-prework-reminders.ts` |
 
 Quién ve Prework en Tools: `TOOLS_ALLOWED_EMAILS` en `src/pages/ProjectHubPage.tsx` (hoy solo Sergio y Luis).
 
@@ -62,7 +62,8 @@ bien, de ahí se afinan las plantillas.
 
 - Dos formas de programar una misión (ya estaban en la base): **fecha fija** para todos, o **«Día N»** contado desde el día en
   que cada persona entra por primera vez (`prework_asignaciones.fecha_inicio`, se estampa sola con la primera entrada y no se
-  edita). «Hoy» es la fecha de México (`server/preworkDate.ts`); no hay cron: lo que se abre, se abre al consultar.
+  edita). «Hoy» es la fecha de México (`server/preworkDate.ts`); lo que se abre, se abre al consultar (lo único que corre solo son
+  los recordatorios de cada mañana, ver «Recordatorios por correo»).
 - El participante ve **«Día N de M»** por estudio y su lista en cuatro partes: hoy, pendientes de otros días, próximas («Se abre
   el…») y entregadas (`agruparMisiones` en `tipos.ts`). Un diario entregado sigue en «hoy». Los borradores no existen para él.
 - Una misión que no permite varias se entrega **una sola vez** («Ya entregaste esta actividad»). La validación es la misma en el
@@ -96,6 +97,42 @@ hablan (`prework_seguimientos.mision_id`; la lógica sin React en `src/lib/prewo
   `leido`, `respuestaParticipante` y `respondidoAt`.
 - No sale correo ni aviso al celular: la persona lo ve cuando tiene el portal abierto (realtime) o cuando vuelve a entrar.
 
+## Recordatorios por correo: cada mañana, con tope
+
+Criterio de Sergio (21-dic-2026): que nadie se quede sin saber que tiene algo pendiente, pero sin mandarle correos para siempre
+a quien ya se fue.
+
+**Un correo al día como máximo** por persona y estudio, desde las 9 de la mañana, hora de México. Cuál le toca:
+
+| Cómo va la persona | Qué le llega | ¿Cuenta para el tope? |
+|---|---|---|
+| Al día | «Hoy se abre: …», solo si ese día se le abre algo | No |
+| Atrasada (le falta algo que se abrió antes de hoy) | «Te falta: …», lo pendiente en el orden del plan y, en el mismo correo, lo que se abre hoy | Sí |
+| No ha entrado | «Todavía no entras», con la liga, del día siguiente a la invitación hasta 3 días después (si el estudio solo tiene fechas fijas, desde el día siguiente a que se abre la primera) | Sí |
+| Excluida, pausada, en abandono o completada; el estudio apagado; ya entregó todo | Nada | — |
+
+- **El tope:** dos avisos seguidos sin respuesta y ya no se le manda otro. «Respuesta» es entrar, si no había entrado, o
+  entregar algo, si ya estaba dentro. Si vuelve y entrega, la cuenta empieza de cero. Un «Hoy se abre» no cuenta.
+- **Cuándo termina:** nada después de 2 días de su último día del prework, ni a quien lleva más de 3 días invitado sin entrar
+  (así a los invitados de las pruebas de septiembre no les llega nada).
+- **En Seguimiento**, debajo del correo de cada persona: «N avisos por correo · el último el 21 dic» y, cuando ya no se le
+  mandan, **«Dejó de contestar · 2 avisos sin respuesta»** en rojo, para que el equipo decida si le escribe por WhatsApp o la
+  pasa a abandono (`estadoDeAvisos` y `textoDeAvisos` en `avisos.ts`; `getPreworkParticipacionStatus` manda `avisos` en cada
+  fila). Arriba de la cuadrícula, una línea explica la regla (`TEXTO_RECORDATORIOS`).
+- **Cómo corre:** el servidor revisa cada 10 minutos (`server/preworkAvisosProgramados.ts`) y, a partir de las 9, manda lo del
+  día (`enviarAvisosDelDia`). Cada aviso aparta su día en `prework_avisos` antes de mandarse (uno por persona, estudio y fecha),
+  así que un servidor reiniciado a media mañana no repite y dos vueltas a la vez no duplican. Si Outlook no lo acepta, el día se
+  suelta y la siguiente vuelta lo intenta de nuevo; después de las 8 de la noche ya no sale nada ese día. Solo corre en Render
+  (`RENDER=true`): en una computadora no, porque ahí el `.env` es la base de producción. `PREWORK_AVISOS_AUTOMATICOS=off` lo
+  apaga y `=on` lo prende en otro lado. Si falta la tabla, no sale ningún recordatorio (el servidor lo avisa en el registro una
+  vez al día) y Seguimiento carga igual, sin la línea de avisos.
+- **A mano:** `cd server && npx tsx --env-file=../.env scripts/send-prework-reminders.ts --simular` dice qué saldría hoy y por
+  qué, sin mandar ni guardar nada (los correos salen tapados; `--fecha=AAAA-MM-DD` para otro día). Sin `--simular` manda lo de
+  hoy, igual que la vuelta del servidor.
+- Los textos están en `textos.ts` (`avisoSeAbre*`, `avisoTeFalta*`, `avisoTambienHoy`, `avisoNoEntra*`, en los tres idiomas) y
+  el correo en `correoDeAviso` (`correo.ts`), en el idioma del estudio. La tabla vieja `prework_recordatorios_enviados` ya no se
+  usa.
+
 ## El panel del equipo: cinco secciones
 
 Tools → Prework → un estudio. Cada sección tiene un solo trabajo, en el orden en que se usa un prework (antes «Entregas»
@@ -112,7 +149,8 @@ mezclaba filtros, vistas, segmentación, comparación y el análisis en una mism
    abandono (se ve, pero no cuenta). Arriba, los totales; en cada fila, la estrella de «inspirador» (a quién llevarse a la
    sesión, `prework_asignaciones.inspirador`, se pone y quita con `updatePreworkAsignacion`), «Reenviar invitación» para quien
    no ha entrado y «Follow-up» (sobre una misión que le falta o que ya entregó, o sin misión; ver «Los mensajes del equipo»
-   arriba: debajo del correo se ve si lo vio y qué contestó). Solo cuentan las misiones publicadas; un diario entregado
+   arriba: debajo del correo se ve si lo vio y qué contestó). Debajo también va cuántos recordatorios lleva o «Dejó de
+   contestar» (ver «Recordatorios por correo»). Solo cuentan las misiones publicadas; un diario entregado
    varias veces cuenta una. En cada fila con entregas, **«Ficha»** abre la ficha de una página de esa persona
    (`prework/FichaDialog.tsx`): sus fotos y lo que dijo, día por día, con su perfil y la estrella, para llevársela a la sesión;
    se ve en la pantalla (un iframe con el mismo HTML del PDF), se imprime o se baja en PDF. Arriba, **«Fichas de todos (PDF)»**
@@ -320,9 +358,9 @@ panel del equipo sigue en español siempre. El idioma manda en todo lo que lee e
   entrar, entregar, contestar y marcar leídos, y los endpoints públicos contestan en ese idioma (los errores de entrega,
   «ya entregaste», «no disponible», la sesión vencida, «Te quedan N intentos»). Lo que escribió el equipo (títulos,
   instrucciones, opciones, follow-ups) va tal cual, en el idioma en que lo escribió.
-- **Los correos** (invitación, código y recordatorio, `src/serverUtils/prework/correo.ts`) salen en el idioma del estudio,
+- **Los correos** (invitación, código y recordatorios, `src/serverUtils/prework/correo.ts`) salen en el idioma del estudio,
   con `<html lang>`; el del código siempre en el del estudio activo con la invitación más reciente (`participanteInvitado`
-  en `codigo.ts`), aunque la persona esté en dos estudios; `send-prework-reminders.ts` igual.
+  en `codigo.ts`), aunque la persona esté en dos estudios; cada recordatorio, en el del estudio que lo manda.
 - **Las plantillas y el plan de 3 días** salen traducidos (`plantillas(idioma)` y `plantilla(clave, idioma)`, diccionarios
   `EN` y `PT` en `plantillas.ts` con todo lo que lee el participante; el nombre y la descripción de cada plantilla, que ve el
   equipo en el menú, siguen en español) y **«Armar con IA»** escribe las misiones en el idioma del estudio, con los
@@ -383,6 +421,15 @@ ellas, la pestaña Análisis lo dice en claro y el análisis se calcula pero no 
 cd server && npx tsx --env-file=../.env scripts/add-prework-v5.ts
 ```
 
+Los recordatorios de cada mañana se apuntan en `prework_avisos`, que crea `server/scripts/add-prework-v7.ts` (21-dic-2026):
+un renglón por persona, estudio y día con el tipo (`se_abre`, `te_falta`, `no_entra`), las misiones que nombró y `enviado_at`
+(vacío mientras se manda). La llave única de estudio, persona y fecha es lo que impide mandar dos el mismo día. Idempotente,
+**no se ejecuta solo y va antes de desplegar**; sin ella no sale ningún recordatorio, pero lo demás funciona igual.
+
+```
+cd server && npx tsx --env-file=../.env scripts/add-prework-v7.ts
+```
+
 Los exportes (zip, PowerPoint, PDF de fichas) no tocan la base: quedan en el bucket privado en `prework/exportes/<estudio>/`
 con la fecha y hora en el nombre, y la liga firmada dura una hora.
 
@@ -392,7 +439,7 @@ con la fecha y hora en el nombre, y la liga firmada dura una hora.
 node server/node_modules/.bin/tsx server/scripts/test-prework.ts
 ```
 
-Base en memoria con el esquema real y el SQL real de los cinco scripts; correo, Storage y transcripción simulados; datos
+Base en memoria con el esquema real y el SQL real de los siete scripts; correo, Storage y transcripción simulados; datos
 inventados. Cuidan el catálogo (qué se valida de cada tipo, archivos aplanados, texto para la IA), los días del estudio, las
 plantillas, la entrada con código (solo invitados, 15 minutos, 5 intentos, un minuto entre códigos, el código se gasta y nunca
 queda en claro), las misiones con pasos (panel y participante), las entregas (una sola vez salvo diario, archivos solo de su
@@ -417,13 +464,18 @@ leído, se puede cambiar, y nadie contesta lo de otro ni manda vacío ni más de
 firmadas y solo lo suyo; y en el panel el estado de cada follow-up, la línea de la fila y las misiones «le faltan» / «ya
 entregó»), y lo de este corte (la propuesta de «Armar con IA» que se corrige a mano con las funciones puras del panel, el pedido
 de ajuste con el plan aplanado y `adjustPreworkPlan` de punta a punta con una IA simulada, el idioma del estudio al crearlo,
-cambiarlo y leerlo, las plantillas completas en inglés y portugués, el idioma en el pedido a la IA y en el transcriptor).
+cambiarlo y leerlo, las plantillas completas en inglés y portugués, el idioma en el pedido a la IA y en el transcriptor), y los recordatorios (a quién le toca qué cada día: al día,
+atrasada, sin entrar, fuera, el estudio apagado, las fechas fijas, los dos días de gracia y nunca dos el mismo día; el tope de
+dos avisos sin respuesta y la cuenta que vuelve a cero al entregar; la línea de Seguimiento; la hora de México y que solo corra
+en Render; y con la base, el simulacro que no manda ni guarda, el envío en el idioma de cada estudio, la misma mañana sin
+repetir, dos vueltas a la vez sin duplicar, el reintento cuando Outlook falla, la línea en el estatus y todo funcionando sin
+la tabla).
 `test-prework-portal.ts` cuida además los avisos del celular (los mensajes por misión y los nuevos, el orden de las actividades
 con mensajes, los generales sin leer, las pastillas y que una entregada o próxima se abre si tiene mensaje) y los textos del
 portal en los tres idiomas (mismas llaves, los textos con número, `validarEntrega`, cómo se decide el idioma, las fechas).
 `test-prework-idioma.ts` (PGlite) sigue el idioma de punta a punta: invitación y código en inglés con `?idioma=en`, los
 mensajes de pantalla en el idioma del estudio o el que mande el celular, los errores de entrega y los follow-ups por idioma,
-una persona en dos estudios, el recordatorio y el transcriptor en portugués. `test-prework-guia.ts` cuida la guía: el modelo
+una persona en dos estudios, los recordatorios en portugués, inglés y español, y el transcriptor en portugués. `test-prework-guia.ts` cuida la guía: el modelo
 con los 7 tipos, diario, estímulos, fecha fija, archivadas y minutos, el HTML, un Word real abierto con JSZip, el PDF con el
 impresor simulado y el endpoint con y sin `misiones`.
 
@@ -439,7 +491,8 @@ avisa al arrancar, y no se guarda ni se manda nada.
 
 Opcionales: `PREWORK_PUBLIC_URL` (liga general; por defecto `https://sharpli.mx/prework`), `PREWORK_SEND_AS_EMAIL` (remitente;
 por defecto `sesiones@sapience.com.mx`), `PREWORK_BUCKET` (por defecto el de los Filtros), `PREWORK_MODELO_IA` (modelo de «Armar
-con IA»; por defecto `claude-opus-5-5`). Compartidas con otros módulos: `ZITE_OPENAI_ACCESS_TOKEN`, `ZITE_ABLY_API_KEY`.
+con IA»; por defecto `claude-opus-5-5`), `PREWORK_AVISOS_AUTOMATICOS` (`off` apaga los recordatorios de cada mañana;
+`on` los prende fuera de Render). Compartidas con otros módulos: `ZITE_OPENAI_ACCESS_TOKEN`, `ZITE_ABLY_API_KEY`.
 
 ## Lo que sigue (no está hecho)
 
@@ -452,6 +505,8 @@ con IA»; por defecto `claude-opus-5-5`). Compartidas con otros módulos: `ZITE_
 - Armar el plan desde la guía de tópicos (hoy desde los insumos: brief, propuesta, kick-off) y el Word del plan para correrlo
   por WhatsApp.
 - Aviso por correo o al celular cuando llega un follow-up (hoy solo se ve dentro del portal), aviso en el Hub cuando llegan
-  entregas, recordatorio como tarea programada, borrar.
-- Que «pausado» y «abandono» cierren la puerta de verdad (hoy solo `incluido` y el estudio apagado).
+  entregas, borrar.
+- Los recordatorios no se han visto con gente real: la primera mañana con un estudio de verdad dirá si la hora y el tono sirven.
+- Que «pausado» y «abandono» cierren la puerta de verdad (hoy solo `incluido` y el estudio apagado; ya no les llegan
+  recordatorios, pero todavía pueden entrar).
 - Abrirlo al equipo (hoy solo Sergio y Luis).

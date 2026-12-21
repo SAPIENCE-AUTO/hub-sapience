@@ -260,9 +260,18 @@ export const ES = {
     `Te invitamos a participar en ${estudioHtml} (${proyectoHtml}). Durante unos días te iremos pidiendo actividades cortas desde tu celular: una foto, una nota de voz, un par de preguntas.`,
   correoInvitacionSinContrasena: 'Entra con este mismo correo y te mandamos un código; no necesitas contraseña.',
   correoBotonEntrar: 'Entrar',
-  correoRecordatorioAsunto: (estudio: string) => `Nueva actividad — ${estudio}`,
-  correoRecordatorioTitulo: 'Nueva actividad hoy',
-  correoRecordatorioParrafo: (misionHtml: string, estudioHtml: string) => `Ya está disponible ${misionHtml} en ${estudioHtml}.`,
+
+  // Recordatorios de cada mañana (src/lib/prework/avisos.ts): «se abre», «te falta» y «todavía no entras»; uno al día como máximo
+  avisoSeAbreAsunto: (estudio: string, n: number) => (n === 1 ? `Hoy se abre una actividad — ${estudio}` : `Hoy se abren ${n} actividades — ${estudio}`),
+  avisoSeAbreTitulo: (n: number) => (n === 1 ? 'Hoy tienes una actividad nueva' : `Hoy tienes ${n} actividades nuevas`),
+  avisoSeAbreParrafo: (estudioHtml: string) => `Hoy se abre en ${estudioHtml}:`,
+  avisoTeFaltaAsunto: (estudio: string, n: number) => (n === 1 ? `Te falta una actividad — ${estudio}` : `Te faltan ${n} actividades — ${estudio}`),
+  avisoTeFaltaTitulo: (n: number) => (n === 1 ? 'Te falta una actividad' : `Te faltan ${n} actividades`),
+  avisoTeFaltaParrafo: (estudioHtml: string) => `Todavía te falta esto en ${estudioHtml}:`,
+  avisoTambienHoy: 'Y hoy se abre:',
+  avisoNoEntraAsunto: (estudio: string) => `Todavía no entras a ${estudio}`,
+  avisoNoEntraTitulo: 'Te estamos esperando',
+  avisoNoEntraParrafo: (estudioHtml: string) => `Te invitamos a ${estudioHtml} y todavía no entras. Son actividades cortas, desde tu celular.`,
 };
 
 export type Textos = typeof ES;
@@ -502,9 +511,17 @@ export const EN: Textos = {
     `We'd like you to take part in ${estudioHtml} (${proyectoHtml}). Over the next few days we'll ask you for short activities from your phone: a photo, a voice note, a couple of questions.`,
   correoInvitacionSinContrasena: "Sign in with this same email and we'll send you a code; no password needed.",
   correoBotonEntrar: 'Sign in',
-  correoRecordatorioAsunto: (estudio) => `New activity — ${estudio}`,
-  correoRecordatorioTitulo: 'New activity today',
-  correoRecordatorioParrafo: (misionHtml, estudioHtml) => `${misionHtml} is now available in ${estudioHtml}.`,
+
+  avisoSeAbreAsunto: (estudio, n) => (n === 1 ? `A new activity opens today — ${estudio}` : `${n} new activities open today — ${estudio}`),
+  avisoSeAbreTitulo: (n) => (n === 1 ? 'You have a new activity today' : `You have ${n} new activities today`),
+  avisoSeAbreParrafo: (estudioHtml) => `Opening today in ${estudioHtml}:`,
+  avisoTeFaltaAsunto: (estudio, n) => (n === 1 ? `You still have one activity to do — ${estudio}` : `You still have ${n} activities to do — ${estudio}`),
+  avisoTeFaltaTitulo: (n) => (n === 1 ? 'One activity left' : `${n} activities left`),
+  avisoTeFaltaParrafo: (estudioHtml) => `You still have this to do in ${estudioHtml}:`,
+  avisoTambienHoy: 'And opening today:',
+  avisoNoEntraAsunto: (estudio) => `You haven't signed in to ${estudio} yet`,
+  avisoNoEntraTitulo: "We're waiting for you",
+  avisoNoEntraParrafo: (estudioHtml) => `We invited you to ${estudioHtml} and you haven't signed in yet. The activities are short and you can do them from your phone.`,
 };
 
 export const PT: Textos = {
@@ -731,9 +748,17 @@ export const PT: Textos = {
     `Queremos convidar você para participar de ${estudioHtml} (${proyectoHtml}). Durante alguns dias vamos pedir atividades curtas pelo celular: uma foto, uma nota de voz, algumas perguntas.`,
   correoInvitacionSinContrasena: 'Entre com este mesmo e-mail e mandamos um código; você não precisa de senha.',
   correoBotonEntrar: 'Entrar',
-  correoRecordatorioAsunto: (estudio) => `Atividade nova — ${estudio}`,
-  correoRecordatorioTitulo: 'Atividade nova hoje',
-  correoRecordatorioParrafo: (misionHtml, estudioHtml) => `${misionHtml} já está disponível em ${estudioHtml}.`,
+
+  avisoSeAbreAsunto: (estudio, n) => (n === 1 ? `Hoje abre uma atividade — ${estudio}` : `Hoje abrem ${n} atividades — ${estudio}`),
+  avisoSeAbreTitulo: (n) => (n === 1 ? 'Você tem uma atividade nova hoje' : `Você tem ${n} atividades novas hoje`),
+  avisoSeAbreParrafo: (estudioHtml) => `Hoje abre em ${estudioHtml}:`,
+  avisoTeFaltaAsunto: (estudio, n) => (n === 1 ? `Falta uma atividade — ${estudio}` : `Faltam ${n} atividades — ${estudio}`),
+  avisoTeFaltaTitulo: (n) => (n === 1 ? 'Falta uma atividade' : `Faltam ${n} atividades`),
+  avisoTeFaltaParrafo: (estudioHtml) => `Ainda falta isto em ${estudioHtml}:`,
+  avisoTambienHoy: 'E hoje abre:',
+  avisoNoEntraAsunto: (estudio) => `Você ainda não entrou em ${estudio}`,
+  avisoNoEntraTitulo: 'Estamos esperando você',
+  avisoNoEntraParrafo: (estudioHtml) => `Convidamos você para ${estudioHtml} e você ainda não entrou. São atividades curtas, pelo celular.`,
 };
 
 const POR_IDIOMA: Record<Idioma, Textos> = { es: ES, en: EN, pt: PT };

@@ -41,6 +41,7 @@ const { SQL_PREWORK_V3 } = await import('./add-prework-v3');
 const { SQL_PREWORK_V4 } = await import('./add-prework-v4');
 const { SQL_PREWORK_V5 } = await import('./add-prework-v5');
 const { SQL_PREWORK_V6 } = await import('./add-prework-v6');
+const { SQL_PREWORK_V7 } = await import('./add-prework-v7');
 // Los endpoints devuelven `unknown` desde run(); aquí se miran como `any` para leer lo que contestan sin ceremonia.
 const ep: Record<string, { run: (input: any, context: any, ...resto: any[]) => Promise<any> }> = {
   pedir: (await import('../../src/api/preworkPedirCodigo')).default,
@@ -97,6 +98,7 @@ for (const sql of SQL_PREWORK_V3) await pg.exec(sql);
 for (const sql of SQL_PREWORK_V4) await pg.exec(sql);
 for (const sql of SQL_PREWORK_V5) await pg.exec(sql);
 for (const sql of SQL_PREWORK_V6) await pg.exec(sql);
+for (const sql of SQL_PREWORK_V7) await pg.exec(sql);
 
 const una = async (sql: string, params: unknown[] = []) => (await pg.query<any>(sql, params as any)).rows[0];
 const todas = async (sql: string, params: unknown[] = []) => (await pg.query<any>(sql, params as any)).rows;
@@ -783,8 +785,8 @@ await prueba('un correo con la liga general nunca lleva el código de nadie ni u
   }
   const inv = correo.correoDeInvitacion({ nombre: 'Ana', estudioNombre: 'E', proyectoNombre: 'P', url: 'https://sharpli.mx/prework' });
   assert.ok(inv.html.includes('>Entrar<') && inv.html.includes('sharpli.mx/prework'));
-  const rec = correo.correoDeRecordatorio({ nombre: 'Ana', misionTitulo: 'Tu refri', estudioNombre: 'E', url: 'https://sharpli.mx/prework' });
-  assert.ok(rec.asunto.includes('Nueva actividad') && rec.html.includes('Tu refri'));
+  const aviso = correo.correoDeAviso({ tipo: 'te_falta', nombre: 'Ana', estudioNombre: 'E', pendientes: ['Tu refri'], abreHoy: [], url: 'https://sharpli.mx/prework' });
+  assert.ok(aviso.asunto.includes('Te falta una actividad') && aviso.html.includes('Tu refri'));
 });
 
 // ── Armar con IA: de los insumos a las misiones (src/serverUtils/prework/{ia,insumos}.ts, getPreworkInsumos, savePreworkInsumos, generatePreworkPlan) ──
@@ -1757,6 +1759,295 @@ await prueba('adjustPreworkPlan: los insumos van primero si los hay, luego el pl
     ia.depsIA.llamar = llamarReal;
   }
 });
+
+// ═══ N. Recordatorios automáticos (src/lib/prework/avisos.ts, src/serverUtils/prework/avisos.ts, server/preworkAvisosProgramados.ts) ═══
+// El criterio de Sergio (21-dic-2026): un correo al día como máximo; «se abre» a quien va al día, «te falta» a quien va atrasada,
+// «todavía no entras» a quien no ha entrado; dos avisos seguidos sin respuesta y ya no se le manda otro; si vuelve y entrega, la
+// cuenta empieza de cero; nada a quien está fuera, con el estudio apagado ni después de 2 días de su último día.
+console.log('\n— recordatorios automáticos —');
+const av = await import('../../src/lib/prework/avisos');
+const avisosSrv = await import('../../src/serverUtils/prework/avisos');
+const programados = await import('../preworkAvisosProgramados');
+
+{
+  type PersonaDeAviso = import('../../src/lib/prework/avisos').PersonaDeAviso;
+  const D = '2026-12-21';
+  const m = (id: string, dia: number, orden = 0) => ({ id, titulo: id, modoProgramacion: 'relativo_inicio' as const, diaRelativo: dia, orden });
+  const fija = (id: string, fecha: string) => ({ id, titulo: id, modoProgramacion: 'fecha_fija' as const, fechaLanzamiento: fecha });
+  const plan = [m('refri', 1), m('desayuno', 2), m('super', 3)];
+  const persona = (extra: Partial<PersonaDeAviso> = {}): PersonaDeAviso =>
+    ({ estudioActivo: true, incluido: true, estadoParticipacion: 'activo', fechaInicio: D, invitadoEl: sumarDias(D, -1), entregas: [], avisos: [], ...extra });
+  const entrega = (misionId: string, fecha: string, hora = '20:00:00Z') => ({ misionId, at: `${fecha}T${hora}` });
+  const aviso = (tipo: 'se_abre' | 'te_falta' | 'no_entra', fecha: string, hora = '15:00:00Z') => ({ fecha, tipo, enviadoAt: `${fecha}T${hora}` });
+  const titulos = (xs: { titulo: string }[]) => xs.map((x) => x.titulo);
+
+  await prueba('avisos: a quien va al día le llega «hoy se abre» solo el día que se abre algo, y no cuenta para el tope', () => {
+    let d = av.decidirAviso(persona(), plan, D);
+    assert.equal(d.tipo, 'se_abre');
+    assert.deepEqual(titulos(d.abreHoy), ['refri']);
+    assert.deepEqual(d.pendientes, []);
+    d = av.decidirAviso(persona({ entregas: [entrega('refri', D)] }), plan, D);
+    assert.equal(d.tipo, null);
+    assert.equal(d.motivo, 'va al día y hoy no se abre nada');
+    d = av.decidirAviso(persona({ entregas: [entrega('refri', D)], avisos: [aviso('se_abre', D)] }), plan, sumarDias(D, 1));
+    assert.equal(d.tipo, 'se_abre');
+    assert.deepEqual(titulos(d.abreHoy), ['desayuno']);
+    assert.equal(d.sinRespuesta, 0, '«se abre» no cuenta para el tope');
+    d = av.decidirAviso(persona({ entregas: ['refri', 'desayuno', 'super'].map((x) => entrega(x, D)) }), plan, sumarDias(D, 2));
+    assert.equal(d.tipo, null);
+    assert.equal(d.motivo, 'ya entregó todo');
+  });
+
+  await prueba('avisos: a quien va atrasada, «te falta» con lo pendiente en orden y, en el mismo correo, lo que se abre hoy', () => {
+    let d = av.decidirAviso(persona(), plan, sumarDias(D, 1));
+    assert.equal(d.tipo, 'te_falta');
+    assert.deepEqual(titulos(d.pendientes), ['refri']);
+    assert.deepEqual(titulos(d.abreHoy), ['desayuno']);
+    d = av.decidirAviso(persona(), plan, sumarDias(D, 2));
+    assert.deepEqual(titulos(d.pendientes), ['refri', 'desayuno']);
+    assert.deepEqual(titulos(d.abreHoy), ['super']);
+    d = av.decidirAviso(persona(), [m('segunda', 1, 2), m('primera', 1, 1)], sumarDias(D, 1));
+    assert.deepEqual(titulos(d.pendientes), ['primera', 'segunda'], 'las del mismo día, en el orden del plan');
+  });
+
+  await prueba('avisos: dos «te falta» seguidos sin entregar nada y ya no se le manda otro; si entrega, la cuenta empieza de cero', () => {
+    const dos = [aviso('te_falta', sumarDias(D, 1)), aviso('te_falta', sumarDias(D, 2))];
+    let d = av.decidirAviso(persona({ avisos: dos }), plan, sumarDias(D, 3));
+    assert.equal(d.tipo, null);
+    assert.equal(d.dejoDeContestar, true);
+    assert.equal(d.sinRespuesta, 2);
+    assert.match(d.motivo, /dejó de contestar/);
+    d = av.decidirAviso(persona({ avisos: dos, entregas: [entrega('refri', sumarDias(D, 2))] }), plan, sumarDias(D, 3));
+    assert.equal(d.tipo, 'te_falta', 'entregó después del segundo aviso: vuelve a recibir');
+    assert.equal(d.sinRespuesta, 0);
+    assert.equal(d.dejoDeContestar, false);
+    assert.deepEqual(titulos(d.pendientes), ['desayuno', 'super']);
+    d = av.decidirAviso(persona({ avisos: dos, entregas: [entrega('refri', D, '10:00:00Z')] }), plan, sumarDias(D, 3));
+    assert.equal(d.dejoDeContestar, true, 'lo que entregó antes de los avisos no cuenta como respuesta');
+    d = av.decidirAviso(persona({ avisos: [aviso('se_abre', D), aviso('te_falta', sumarDias(D, 1))] }), plan, sumarDias(D, 2));
+    assert.equal(d.tipo, 'te_falta', 'un «se abre» y un «te falta»: todavía le toca otro');
+    assert.equal(d.sinRespuesta, 1);
+  });
+
+  await prueba('avisos: a quien no ha entrado, el día siguiente a la invitación y el otro; nada el mismo día, después del tope ni con invitaciones viejas', () => {
+    const sinEntrar = persona({ fechaInicio: null, invitadoEl: D });
+    assert.equal(av.decidirAviso(sinEntrar, plan, D).tipo, null, 'el día de la invitación ya le llegó la invitación');
+    assert.equal(av.decidirAviso(sinEntrar, plan, sumarDias(D, 1)).tipo, 'no_entra');
+    assert.equal(av.decidirAviso(persona({ fechaInicio: null, invitadoEl: D, avisos: [aviso('no_entra', sumarDias(D, 1))] }), plan, sumarDias(D, 2)).tipo, 'no_entra');
+    const dosAvisos = [aviso('no_entra', sumarDias(D, 1)), aviso('no_entra', sumarDias(D, 2))];
+    const d = av.decidirAviso(persona({ fechaInicio: null, invitadoEl: D, avisos: dosAvisos }), plan, sumarDias(D, 3));
+    assert.equal(d.tipo, null);
+    assert.equal(d.dejoDeContestar, true);
+    assert.match(av.decidirAviso(persona({ fechaInicio: null, invitadoEl: '2026-09-03' }), plan, D).motivo, /más de 3 días/);
+    assert.equal(av.decidirAviso(persona({ fechaInicio: null, invitadoEl: null }), plan, D).motivo, 'no tiene invitación');
+    const e = av.decidirAviso(persona({ fechaInicio: sumarDias(D, 3), invitadoEl: D, avisos: dosAvisos }), plan, sumarDias(D, 4));
+    assert.equal(e.tipo, 'te_falta', 'ya que entra, los avisos de «no entra» no cuentan para «te falta»');
+    assert.equal(e.sinRespuesta, 0);
+  });
+
+  await prueba('avisos: con fechas fijas no se le recuerda entrar antes de que se abra la primera actividad', () => {
+    const fijas = [fija('x', sumarDias(D, 3)), fija('y', sumarDias(D, 4))];
+    const sinEntrar = persona({ fechaInicio: null, invitadoEl: D });
+    assert.equal(av.decidirAviso(sinEntrar, fijas, sumarDias(D, 1)).tipo, null);
+    assert.equal(av.decidirAviso(sinEntrar, fijas, sumarDias(D, 3)).tipo, null, 'el día que se abre la primera, todavía no');
+    assert.equal(av.decidirAviso(sinEntrar, fijas, sumarDias(D, 4)).tipo, 'no_entra');
+    assert.equal(av.decidirAviso(sinEntrar, fijas, sumarDias(D, 8)).tipo, null);
+    const d = av.decidirAviso(persona(), fijas, sumarDias(D, 4));
+    assert.equal(d.tipo, 'te_falta');
+    assert.deepEqual(titulos(d.pendientes), ['x']);
+    assert.deepEqual(titulos(d.abreHoy), ['y']);
+  });
+
+  await prueba('avisos: nada a quien está fuera (excluida, pausada, en abandono, completada) ni si el estudio está apagado o no tiene actividades', () => {
+    const casos: [Partial<PersonaDeAviso>, string][] = [
+      [{ incluido: false }, 'está excluida del estudio'],
+      [{ estadoParticipacion: 'pausado' }, 'está pausada'],
+      [{ estadoParticipacion: 'abandono' }, 'está en abandono'],
+      [{ estadoParticipacion: 'completado' }, 'la marcaron como completada'],
+      [{ estudioActivo: false }, 'el estudio está apagado'],
+    ];
+    for (const [extra, motivo] of casos) {
+      const d = av.decidirAviso(persona(extra), plan, sumarDias(D, 1));
+      assert.equal(d.tipo, null, motivo);
+      assert.equal(d.motivo, motivo);
+    }
+    assert.equal(av.decidirAviso(persona(), [], sumarDias(D, 1)).motivo, 'el estudio no tiene actividades publicadas');
+  });
+
+  await prueba('avisos: dos días de gracia después de su último día y luego nada; y nunca dos el mismo día', () => {
+    assert.equal(av.decidirAviso(persona(), plan, sumarDias(D, 4)).tipo, 'te_falta');
+    assert.match(av.decidirAviso(persona(), plan, sumarDias(D, 5)).motivo, /ya pasaron 2 días/);
+    const d = av.decidirAviso(persona({ avisos: [aviso('se_abre', sumarDias(D, 1))] }), plan, sumarDias(D, 1));
+    assert.equal(d.tipo, null);
+    assert.equal(d.motivo, 'ya se le mandó un aviso hoy');
+  });
+
+  await prueba('avisos: la línea de Seguimiento dice cuántos lleva y «Dejó de contestar» cuando ya no se le mandan', () => {
+    assert.equal(av.textoDeAvisos(undefined), null);
+    assert.equal(av.textoDeAvisos({ enviados: 0, sinRespuesta: 0, dejoDeContestar: false }), null);
+    const uno = av.estadoDeAvisos(persona({ avisos: [aviso('se_abre', D)] }), plan, sumarDias(D, 1));
+    assert.deepEqual(uno, { enviados: 1, ultimoFecha: D, ultimoTipo: 'se_abre', sinRespuesta: 0, dejoDeContestar: false });
+    assert.equal(av.textoDeAvisos(uno)!.texto, '1 aviso por correo · el último el 21 dic');
+    const dejo = av.estadoDeAvisos(persona({ avisos: [aviso('te_falta', sumarDias(D, 1)), aviso('te_falta', sumarDias(D, 2))] }), plan, sumarDias(D, 3));
+    assert.equal(dejo.dejoDeContestar, true);
+    assert.equal(dejo.ultimoFecha, sumarDias(D, 2));
+    const t = av.textoDeAvisos(dejo)!;
+    assert.equal(t.estado, 'dejo');
+    assert.equal(t.texto, 'Dejó de contestar · 2 avisos sin respuesta');
+    assert.match(av.TEXTO_RECORDATORIOS, /a las 9/);
+  });
+
+  await prueba('avisos: salen de 9 de la mañana a 8 de la noche, hora de México, y solo en Render', () => {
+    assert.deepEqual([8, 9, 19, 20].map((h) => programados.tocaMandar(h)), [false, true, true, false]);
+    assert.deepEqual(programados.horaEnMexico(new Date('2026-12-21T15:30:00Z')), { fecha: '2026-12-21', hora: 9 });
+    assert.deepEqual(programados.horaEnMexico(new Date('2026-12-22T05:30:00Z')), { fecha: '2026-12-21', hora: 23 });
+    assert.equal(programados.avisosAutomaticosPrendidos({ RENDER: 'true' }), true);
+    assert.equal(programados.avisosAutomaticosPrendidos({}), false, 'en una computadora no: ahí la base es la de producción');
+    assert.equal(programados.avisosAutomaticosPrendidos({ RENDER: 'true', PREWORK_AVISOS_AUTOMATICOS: 'off' }), false);
+    assert.equal(programados.avisosAutomaticosPrendidos({ PREWORK_AVISOS_AUTOMATICOS: 'on' }), true);
+  });
+}
+
+// ── Con la base: el simulacro, el envío de verdad, el tope, los reintentos y Seguimiento ──
+{
+  // Solo los estudios de esta parte quedan prendidos: los de arriba tienen sus propias personas y misiones.
+  const prendidosAntes = (await todas(`select id from prework_estudios where activo = true`)).map((r) => r.id as string);
+  await pg.query(`update prework_estudios set activo = false`);
+  const proyAv = await una(`insert into projects (project_code, full_name, status) values ('PRY-901', 'Avisos 2027', 'En curso') returning id`);
+  const eAv = await una(`insert into prework_estudios (proyecto_id, nombre, activo) values ($1, 'Recordatorios', true) returning id`, [proyAv.id]);
+  const eEn = await una(`insert into prework_estudios (proyecto_id, nombre, activo, idioma) values ($1, 'Breakfast', true, 'en') returning id`, [proyAv.id]);
+  const misionAv = async (estudioId: string, titulo: string, dia: number, estado = 'publicada') =>
+    ((await ep.crear.run({ estudioId, mision: { ...refri, titulo, modoProgramacion: 'relativo_inicio', diaRelativo: dia, estado } }, equipo)) as { id: string }).id;
+  const mRefri = await misionAv(eAv.id, 'Tu refri', 1);
+  await misionAv(eAv.id, 'Tu desayuno', 2);
+  await misionAv(eAv.id, 'Tu súper', 3);
+  await misionAv(eAv.id, 'Borrador', 1, 'borrador');
+  await misionAv(eEn.id, 'Inside your fridge', 1);
+  const alta = async (nombre: string, email: string, estudioId: string, a: { fechaInicio?: string | null; invitado?: string | null; estado?: string; incluido?: boolean }) => {
+    const p = await una(`insert into prework_participantes (email, nombre) values ($1, $2) returning id`, [email, nombre]);
+    await pg.query(
+      `insert into prework_asignaciones (prework_participante_id, prework_estudio_id, invitado_at, fecha_inicio, estado_participacion, incluido) values ($1, $2, $3, $4, $5, $6)`,
+      [p.id, estudioId, a.invitado ?? null, a.fechaInicio ?? null, a.estado ?? 'activo', a.incluido ?? true],
+    );
+    return p.id as string;
+  };
+  const entregaAv = (misionId: string, participanteId: string, estudioId: string, at: string) =>
+    pg.query(
+      `insert into prework_respuestas (mision_id, prework_participante_id, prework_estudio_id, estado, entregada_at) values ($1, $2, $3, 'entregada', $4)`,
+      [misionId, participanteId, estudioId, at],
+    );
+  const invitadoAyer = `${ayer}T18:00:00Z`;
+  const ana = await alta('Ana Aviso', 'ana.aviso@ejemplo.test', eAv.id, { fechaInicio: ayer, invitado: invitadoAyer });
+  await entregaAv(mRefri, ana, eAv.id, `${ayer}T18:30:00Z`);
+  const beto = await alta('Beto Aviso', 'beto.aviso@ejemplo.test', eAv.id, { fechaInicio: ayer, invitado: invitadoAyer });
+  await alta('Caro Aviso', 'caro.aviso@ejemplo.test', eAv.id, { invitado: invitadoAyer });
+  await alta('Dani Aviso', 'dani.aviso@ejemplo.test', eAv.id, { invitado: '2026-09-03T18:00:00Z' });
+  await alta('Eva Aviso', 'eva.aviso@ejemplo.test', eAv.id, { fechaInicio: ayer, invitado: invitadoAyer, estado: 'pausado' });
+  await alta('Fer Aviso', 'fer.aviso@ejemplo.test', eAv.id, { fechaInicio: ayer, invitado: invitadoAyer, incluido: false });
+  await alta('Gabi Aviso', 'gabi.aviso@ejemplo.test', eEn.id, { fechaInicio: ayer, invitado: invitadoAyer });
+  const por = (r: { decisiones: { email: string }[] }, quien: string) => r.decisiones.find((d) => d.email === `${quien}.aviso@ejemplo.test`) as any;
+  const pasado = sumarDias(hoy, 2);
+
+  await prueba('avisos con la base: el simulacro dice qué saldría sin mandar ni guardar nada', async () => {
+    const antes = enviados.length;
+    const r = await avisosSrv.enviarAvisosDelDia({ hoy, simular: true });
+    assert.equal(por(r, 'ana').tipo, 'se_abre');
+    assert.deepEqual(por(r, 'ana').misiones, ['Tu desayuno']);
+    assert.equal(por(r, 'beto').tipo, 'te_falta');
+    assert.deepEqual(por(r, 'beto').misiones, ['Tu refri', 'Tu desayuno']);
+    assert.equal(por(r, 'caro').tipo, 'no_entra');
+    assert.equal(por(r, 'gabi').tipo, 'te_falta');
+    for (const [quien, motivo] of [['dani', /más de 3 días/], ['eva', /pausada/], ['fer', /excluida/]] as const) {
+      assert.equal(por(r, quien).tipo, null);
+      assert.match(por(r, quien).motivo, motivo);
+    }
+    assert.ok(r.decisiones.every((d) => !d.misiones.includes('Borrador')), 'lo que está en borrador no se avisa');
+    assert.ok(r.decisiones.every((d) => d.resultado === (d.tipo ? 'simulado' : 'nada')));
+    assert.equal(enviados.length, antes);
+    assert.equal((await una(`select count(*)::int as n from prework_avisos`)).n, 0);
+  });
+
+  await prueba('avisos con la base: el envío manda uno por persona, en el idioma de su estudio, y la misma mañana no repite', async () => {
+    const antes = enviados.length;
+    const r = await avisosSrv.enviarAvisosDelDia({ hoy });
+    assert.equal(r.enviados, 4);
+    assert.equal(r.fallidos, 0);
+    const nuevos = enviados.slice(antes);
+    const a = (quien: string) => nuevos.find((c) => c.para === `${quien}.aviso@ejemplo.test`)!;
+    assert.deepEqual(nuevos.map((c) => c.para.split('.')[0]).sort(), ['ana', 'beto', 'caro', 'gabi']);
+    assert.equal(a('ana').asunto, 'Hoy se abre una actividad — Recordatorios');
+    assert.ok(a('ana').html.includes('<b>Tu desayuno</b>'));
+    assert.equal(a('beto').asunto, 'Te falta una actividad — Recordatorios');
+    assert.ok(a('beto').html.includes('<b>Tu refri</b>') && a('beto').html.includes('Y hoy se abre:') && a('beto').html.includes('<b>Tu desayuno</b>'));
+    assert.equal(a('caro').asunto, 'Todavía no entras a Recordatorios');
+    assert.ok(a('caro').html.includes('no necesitas contraseña'));
+    assert.equal(a('gabi').asunto, 'You still have one activity to do — Breakfast');
+    assert.ok(a('gabi').html.includes('<html lang="en">') && a('gabi').html.includes('href="https://sharpli.mx/prework?idioma=en"'));
+    assert.ok(nuevos.every((c) => c.desde === 'sesiones@sapience.com.mx' && c.html.includes('sharpli.mx/prework')));
+    const filas = await todas(`select fecha, enviado_at from prework_avisos`);
+    assert.equal(filas.length, 4);
+    assert.ok(filas.every((f) => f.fecha === hoy && f.enviado_at));
+    const otraVez = await avisosSrv.enviarAvisosDelDia({ hoy });
+    assert.equal(otraVez.enviados, 0, 'el servidor reiniciado a media mañana no repite');
+    assert.equal(por(otraVez, 'beto').motivo, 'ya se le mandó un aviso hoy');
+    assert.equal(enviados.length, antes + 4);
+  });
+
+  await prueba('avisos con la base: dos envíos a la vez no duplican; el tope corta a quien no hace nada y una entrega lo reactiva', async () => {
+    const antes = enviados.length;
+    const [x, y] = await Promise.all([avisosSrv.enviarAvisosDelDia({ hoy: manana }), avisosSrv.enviarAvisosDelDia({ hoy: manana })]);
+    assert.equal(x.enviados + y.enviados, 4, 'Ana, Beto, Caro y Gabi, una vez cada quien');
+    const nuevos = enviados.slice(antes);
+    assert.equal(new Set(nuevos.map((c) => c.para)).size, 4);
+    assert.equal(nuevos.find((c) => c.para === 'ana.aviso@ejemplo.test')!.asunto, 'Te falta una actividad — Recordatorios');
+    const r = await avisosSrv.enviarAvisosDelDia({ hoy: pasado, simular: true });
+    for (const quien of ['beto', 'caro', 'gabi']) assert.match(por(r, quien).motivo, /dejó de contestar/, quien);
+    assert.equal(por(r, 'ana').tipo, 'te_falta', 'Ana lleva uno sin respuesta: todavía le toca');
+    await entregaAv(mRefri, beto, eAv.id, new Date(Date.now() + 1000).toISOString());
+    const r2 = await avisosSrv.enviarAvisosDelDia({ hoy: pasado, simular: true });
+    assert.equal(por(r2, 'beto').tipo, 'te_falta', 'Beto entregó: la cuenta empieza de cero');
+    assert.deepEqual(por(r2, 'beto').misiones, ['Tu desayuno', 'Tu súper']);
+  });
+
+  await prueba('avisos con la base: si Outlook no lo acepta, no cuenta y la siguiente vuelta lo vuelve a intentar', async () => {
+    fallarEnvio = true;
+    try {
+      const r = await avisosSrv.enviarAvisosDelDia({ hoy: pasado });
+      assert.equal(r.enviados, 0);
+      assert.equal(r.fallidos, 2, 'Ana y Beto');
+      assert.equal(por(r, 'ana').resultado, 'fallo');
+      assert.equal((await una(`select count(*)::int as n from prework_avisos where fecha = $1`, [pasado])).n, 0, 'la fila se suelta');
+    } finally {
+      fallarEnvio = false;
+    }
+    const antes = enviados.length;
+    const r = await avisosSrv.enviarAvisosDelDia({ hoy: pasado });
+    assert.equal(r.enviados, 2);
+    assert.deepEqual(enviados.slice(antes).map((c) => c.para).sort(), ['ana.aviso@ejemplo.test', 'beto.aviso@ejemplo.test']);
+  });
+
+  await prueba('avisos en Seguimiento: cuántos lleva cada persona y «Dejó de contestar»; sin la tabla, todo sigue funcionando', async () => {
+    const s: any = await ep.status.run({ estudioId: eEn.id }, equipo);
+    const g = s.participantes.find((p: any) => p.email === 'gabi.aviso@ejemplo.test');
+    assert.deepEqual(g.avisos, { enviados: 2, ultimoFecha: manana, ultimoTipo: 'te_falta', sinRespuesta: 2, dejoDeContestar: true });
+    const s2: any = await ep.status.run({ estudioId: eAv.id }, equipo);
+    assert.equal(s2.participantes.find((p: any) => p.email === 'dani.aviso@ejemplo.test').avisos.enviados, 0);
+    await pg.exec(`drop table prework_avisos`);
+    try {
+      const s3: any = await ep.status.run({ estudioId: eEn.id }, equipo);
+      assert.equal(s3.participantes.find((p: any) => p.email === 'gabi.aviso@ejemplo.test').avisos.enviados, 0, 'sin la tabla, la lista sale igual');
+      const sim = await avisosSrv.enviarAvisosDelDia({ hoy, simular: true });
+      assert.ok(sim.decisiones.length > 0, 'el simulacro funciona aunque falte la tabla');
+      await rechaza(() => avisosSrv.enviarAvisosDelDia({ hoy }), 'Falta la tabla prework_avisos');
+      assert.equal(await programados.vueltaDeAvisos(new Date('2030-01-07T16:00:00Z'), null), '2030-01-07', 'la vuelta del servidor no truena');
+      assert.equal(await programados.vueltaDeAvisos(new Date('2030-01-07T13:00:00Z'), null), null, 'antes de las 9 no hace nada');
+    } finally {
+      for (const sql of SQL_PREWORK_V7) await pg.exec(sql);
+    }
+  });
+
+  await pg.query(`update prework_estudios set activo = true where id = any($1::uuid[])`, [prendidosAntes]);
+}
 
 console.log(`\n${n - fallas} de ${n} pruebas pasaron${fallas ? `, ${fallas} FALLARON` : ''}`);
 await pg.close();

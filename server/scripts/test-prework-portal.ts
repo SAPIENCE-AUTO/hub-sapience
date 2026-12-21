@@ -336,7 +336,7 @@ prueba('los textos con número o nombre en inglés y portugués: día, intentos,
   assert.equal(EN.correoCodigoAsunto('123456'), 'Your sign-in code: 123456');
   assert.equal(PT.correoCodigoAsunto('123456'), 'Seu código para entrar: 123456');
   assert.equal(EN.correoInvitacionAsunto('Prework'), "You're invited to Prework");
-  assert.equal(PT.correoRecordatorioAsunto('Prework'), 'Atividade nova — Prework');
+  assert.equal(PT.avisoTeFaltaAsunto('Prework', 2), 'Faltam 2 atividades — Prework');
   assert.equal(EN.correoCodigoVale(15), "It's valid for 15 minutes. If you didn't request it, you can ignore this email.");
 });
 

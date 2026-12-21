@@ -281,23 +281,25 @@ await prueba('una persona en dos estudios activos: el código sale en el idioma 
   assert.ok(ultimo().html.includes('<html lang="pt">'));
 });
 
-// ═══ D. El recordatorio y el transcriptor ═══════════════════════════════════════════════════════════════════════════════
-console.log('\n— recordatorio y transcriptor —');
+// ═══ D. Los recordatorios y el transcriptor ═══════════════════════════════════════════════════════════════════════════════
+console.log('\n— recordatorios y transcriptor —');
 
-await prueba('el recordatorio en portugués y en inglés, con su liga; en español igual que hoy («Nueva actividad»)', () => {
-  const pt = correo.correoDeRecordatorio({ nombre: 'Sofía', misionTitulo: 'Sua geladeira por dentro', estudioNombre: 'Prework café da manhã', url: correo.urlDelPortal('pt'), idioma: 'pt' });
-  assert.equal(pt.asunto, 'Atividade nova — Prework café da manhã');
+await prueba('los recordatorios de cada mañana en portugués y en inglés, con su liga; en español sin ?idioma', () => {
+  const pt = correo.correoDeAviso({ tipo: 'te_falta', nombre: 'Sofía', estudioNombre: 'Prework café da manhã', pendientes: ['Sua geladeira por dentro', 'Seu café'], abreHoy: ['Sua feira'], url: correo.urlDelPortal('pt'), idioma: 'pt' });
+  assert.equal(pt.asunto, 'Faltam 2 atividades — Prework café da manhã');
   assert.ok(pt.html.includes('<html lang="pt">'));
   assert.ok(pt.html.includes('href="https://sharpli.mx/prework?idioma=pt"'));
-  assert.ok(pt.html.includes('<b>Sua geladeira por dentro</b>'));
-  const en = correo.correoDeRecordatorio({ nombre: 'Emma', misionTitulo: 'Inside your fridge', estudioNombre: 'Breakfast prework', url: correo.urlDelPortal('en'), idioma: 'en' });
-  assert.equal(en.asunto, 'New activity — Breakfast prework');
-  assert.ok(en.html.includes('Hi Emma'));
-  const es = correo.correoDeRecordatorio({ nombre: 'Sofía', misionTitulo: 'Tu refri', estudioNombre: 'Prework desayunos', url: correo.urlDelPortal() });
-  assert.ok(es.asunto.includes('Nueva actividad'));
-  assert.ok(es.html.includes('<html lang="es">'));
-  assert.ok(!es.html.includes('?idioma='));
-  assert.equal(ES.correoRecordatorioAsunto('X'), 'Nueva actividad — X');
+  assert.ok(pt.html.includes('<b>Sua geladeira por dentro</b>') && pt.html.includes('E hoje abre:') && pt.html.includes('<b>Sua feira</b>'));
+  const en = correo.correoDeAviso({ tipo: 'se_abre', nombre: 'Emma', estudioNombre: 'Breakfast prework', pendientes: [], abreHoy: ['Inside your fridge'], url: correo.urlDelPortal('en'), idioma: 'en' });
+  assert.equal(en.asunto, 'A new activity opens today — Breakfast prework');
+  assert.ok(en.html.includes('Hi Emma') && en.html.includes('<b>Inside your fridge</b>'));
+  const noEntra = correo.correoDeAviso({ tipo: 'no_entra', nombre: 'Emma', estudioNombre: 'Breakfast prework', pendientes: [], abreHoy: [], url: correo.urlDelPortal('en'), idioma: 'en' });
+  assert.equal(noEntra.asunto, "You haven't signed in to Breakfast prework yet");
+  const es = correo.correoDeAviso({ tipo: 'te_falta', nombre: 'Sofía', estudioNombre: 'Prework desayunos', pendientes: ['Tu refri <b>'], abreHoy: [], url: correo.urlDelPortal() });
+  assert.equal(es.asunto, 'Te falta una actividad — Prework desayunos');
+  assert.ok(es.html.includes('<html lang="es">') && !es.html.includes('?idioma='));
+  assert.ok(es.html.includes('Tu refri &lt;b&gt;'), 'el título de la misión va escapado');
+  assert.equal(ES.avisoSeAbreAsunto('X', 3), 'Hoy se abren 3 actividades — X');
 });
 
 await prueba('transcripcionDudosa: lo que el transcriptor inventa en portugués se toma como «sin voz»; una frase real con ã, ç y õ no', () => {

@@ -1,3 +1,4 @@
+import type { EstadoDeAvisos } from '@/lib/prework/avisos';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { getPreworkRespuestas, getPreworkSeguimientos, createPreworkSeguimiento, updatePreworkAsignacion, preworkInvitarParticipantes } from 'zite-endpoints-sdk';
@@ -23,6 +24,8 @@ export interface ParticipanteFila {
   ultimaActividad?: string;
   /** La estrella de Seguimiento y Material. */
   inspirador?: boolean;
+  /** Los recordatorios automáticos que le han llegado (src/lib/prework/avisos.ts). */
+  avisos?: EstadoDeAvisos;
 }
 
 const ESTADOS = ['activo', 'pausado', 'completado', 'abandono'] as const;

@@ -1,7 +1,8 @@
-// Los correos que el Prework le manda a los participantes: la invitación, el código para entrar y el recordatorio. Salen por
+// Los correos que el Prework le manda a los participantes: la invitación, el código para entrar y el aviso de cada mañana. Salen por
 // Outlook (Microsoft Graph) desde el buzón de sesiones, el mismo del NDA; PREWORK_SEND_AS_EMAIL lo cambia sin tocar el código.
 // Cada correo va en el idioma del estudio (src/lib/prework/idioma.ts; los textos en src/lib/prework/textos.ts; español si no se
 // dice): el <html lang>, el asunto y el cuerpo. El remitente y el logo no cambian.
+import type { TipoAviso } from '../../lib/prework/avisos';
 import type { Idioma } from '../../lib/prework/idioma';
 import { textos } from '../../lib/prework/textos';
 import { enviarPorOutlook, type EnvioCorreo } from '../nda/outlook';
@@ -84,14 +85,40 @@ export function correoDeInvitacion(o: { nombre: string; estudioNombre: string; p
   };
 }
 
-/** El aviso de que hoy hay una actividad nueva (lo manda server/scripts/send-prework-reminders.ts). */
-export function correoDeRecordatorio(o: { nombre: string; misionTitulo: string; estudioNombre: string; url: string; idioma?: Idioma }): { asunto: string; html: string } {
+/**
+ * El recordatorio de cada mañana (src/serverUtils/prework/avisos.ts; la regla en src/lib/prework/avisos.ts): lo que se abre hoy,
+ * lo que le falta (con lo de hoy en el mismo correo) o que todavía no entra. Uno al día como máximo, con la liga general.
+ */
+export function correoDeAviso(o: {
+  tipo: TipoAviso; nombre: string; estudioNombre: string; pendientes: string[]; abreHoy: string[]; url: string; idioma?: Idioma;
+}): { asunto: string; html: string } {
   const idioma = o.idioma ?? 'es';
   const t = textos(idioma);
-  return {
-    asunto: t.correoRecordatorioAsunto(o.estudioNombre),
-    html: marco(t.correoRecordatorioTitulo, `
-          <p style="margin:0; color:#111827; font-size:15px;">${escapar(t.correoHola(o.nombre))}</p>
-          <p style="margin:12px 0 0; color:#374151; font-size:15px;">${t.correoRecordatorioParrafo(`<b>${escapar(o.misionTitulo)}</b>`, `<b>${escapar(o.estudioNombre)}</b>`)}</p>${botonEntrar(o.url, t.correoBotonEntrar)}`, idioma),
-  };
+  const estudio = `<b>${escapar(o.estudioNombre)}</b>`;
+  const hola = `
+          <p style="margin:0; color:#111827; font-size:15px;">${escapar(t.correoHola(o.nombre))}</p>`;
+  const parrafo = (html: string) => `
+          <p style="margin:12px 0 0; color:#374151; font-size:15px;">${html}</p>`;
+  const lista = (titulos: string[]) => `
+          <ul style="margin:8px 0 0; padding-left:20px; color:#111827; font-size:15px;">${titulos.map((x) => `<li style="margin:4px 0;"><b>${escapar(x)}</b></li>`).join('')}</ul>`;
+  let asunto: string;
+  let titulo: string;
+  let cuerpo: string;
+  if (o.tipo === 'no_entra') {
+    asunto = t.avisoNoEntraAsunto(o.estudioNombre);
+    titulo = t.avisoNoEntraTitulo;
+    cuerpo = hola + parrafo(t.avisoNoEntraParrafo(estudio)) + parrafo(escapar(t.correoInvitacionSinContrasena));
+  } else if (o.tipo === 'te_falta') {
+    asunto = t.avisoTeFaltaAsunto(o.estudioNombre, o.pendientes.length);
+    titulo = t.avisoTeFaltaTitulo(o.pendientes.length);
+    cuerpo = hola + parrafo(t.avisoTeFaltaParrafo(estudio)) + lista(o.pendientes)
+      + (o.abreHoy.length ? parrafo(escapar(t.avisoTambienHoy)) + lista(o.abreHoy) : '');
+  } else {
+    asunto = t.avisoSeAbreAsunto(o.estudioNombre, o.abreHoy.length);
+    titulo = t.avisoSeAbreTitulo(o.abreHoy.length);
+    cuerpo = hola + parrafo(t.avisoSeAbreParrafo(estudio)) + lista(o.abreHoy);
+  }
+  const direccion = `
+          <p style="margin:12px 0 0; color:#6B7280; font-size:13px; text-align:center;">${escapar(o.url.replace(/^https?:\/\//, ''))}</p>`;
+  return { asunto, html: marco(escapar(titulo), cuerpo + botonEntrar(o.url, t.correoBotonEntrar) + direccion, idioma) };
 }
