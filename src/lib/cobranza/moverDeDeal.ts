@@ -8,6 +8,8 @@ export interface FacturaPorMover {
   invoiceNumber?: string;
   /** Moneda de la factura (no cambia al mover). */
   currency?: string;
+  /** Valor anotado en la otra moneda, si lo tiene (para contar en un deal de otra moneda). */
+  dealSubtotal?: number;
   /** Etiqueta de proyecto que trae hoy. */
   projectCode?: string;
   dealId?: string;
@@ -90,7 +92,7 @@ export function planearMovimiento(f: FacturaPorMover, d: DealDestino): PlanMovim
   if (quitaProyecto) avisos.push(`Traía la etiqueta del proyecto ${etiqueta}, que no es de este deal: se le quita.`);
   if (cambiaCliente) avisos.push(`El deal es de otro cliente (${f.client?.trim() || 'sin cliente'} → ${d.client?.trim() || 'sin cliente'}): la factura pasa a ser de ese cliente.`);
   if (quitaRazonSocial) avisos.push(`Se le quita la razón social${f.razonSocial?.name ? ` (${f.razonSocial.name})` : ''}, porque es de otro cliente.`);
-  if (monedaDistinta) avisos.push(`La factura está en ${monedaDeFactura === 'OTRA' ? 'otra moneda' : monedaDeFactura} y el deal en ${monedaDelDeal === 'OTRA' ? 'otra moneda' : monedaDelDeal}: no suma en lo facturado de ese deal.`);
+  if (monedaDistinta && !(f.dealSubtotal && f.dealSubtotal > 0)) avisos.push(`La factura está en ${monedaDeFactura === 'OTRA' ? 'otra moneda' : monedaDeFactura} y el deal en ${monedaDelDeal === 'OTRA' ? 'otra moneda' : monedaDelDeal}: no suma en lo facturado de ese deal hasta que le anotes su valor en la moneda del deal.`);
 
   return { mismoDeal, projectCode: etiqueta && !quitaProyecto ? etiqueta : null, quitaProyecto, cambiaCliente, quitaRazonSocial, monedaDistinta, avisos };
 }

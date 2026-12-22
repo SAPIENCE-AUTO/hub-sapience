@@ -57,6 +57,9 @@ export default createEndpoint({
     collectionAmount: z.number().optional(),
     /** Monto de la factura sin IVA; las heredadas de Zite no lo traen. */
     subtotal: z.number().optional(),
+    dealSubtotal: z.number().optional(),
+    /** Moneda del deal de la factura (MXN, USD). */
+    dealCurrency: z.string().optional(),
     clientPo: z.string().optional(),
     /** Folio fiscal (UUID) del CFDI. */
     cfdiUuid: z.string().optional(),
@@ -113,7 +116,7 @@ export default createEndpoint({
     const cliente = await resolverCliente({ clientId: firstLinkId(record.clientId), client: record.client, projectCode: record.projectCode });
 
     const [deal, responsibleUser, attachmentsRes, auditLogRes, entidadesRes, contactosRes, dealProjects, empresasRes] = await Promise.all([
-      dealId ? Deals.findOne({ id: dealId, fields: ['dealName'] }) : Promise.resolve(null),
+      dealId ? Deals.findOne({ id: dealId, fields: ['dealName', 'currency'] }) : Promise.resolve(null),
       responsibleUserId ? Users.findOne({ id: responsibleUserId, fields: ['firstName', 'lastName'] }) : Promise.resolve(null),
       pool.query(
         `select id, doc_type, name, file_url, description, uploaded_by_email, uploaded_by_name, uploaded_at
@@ -153,6 +156,8 @@ export default createEndpoint({
       quotedAmount: record.quotedAmount,
       collectionAmount: record.collectionAmount,
       subtotal: record.subtotal,
+      dealSubtotal: record.dealSubtotal,
+      dealCurrency: deal?.currency ? String(deal.currency).split(' ')[0] : undefined,
       clientPo: record.clientPo,
       cfdiUuid: record.cfdiUuid,
       billingEntityId: firstLinkId(record.billingEntityId),

@@ -780,6 +780,7 @@ export const SCHEMA: Record<string, TableDef> = {
       cfdiUuid: { col: 'cfdi_uuid', kind: 'text' },
       billingEntityId: { col: 'billing_entity_id', kind: 'link', target: 'billing_entities' },
       cancelledAt: { col: 'cancelled_at', kind: 'datetime' },
+      dealSubtotal: { col: 'deal_subtotal', kind: 'number' },
       createdAt: { col: 'created_at', kind: 'datetime' },
       updatedAt: { col: 'updated_at', kind: 'datetime' }
     },

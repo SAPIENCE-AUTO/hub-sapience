@@ -3,6 +3,8 @@ import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getCobranzaDeals } from 'zite-endpoints-sdk';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { TEAL, TEAL_2 } from '@/lib/toolColors';
 import { fechaCorta, monto, textoDePistas, type AccionRevision } from '@/lib/cobranza/alegra';
 import { agruparPorDeal, type DealFacturable, type FacturaSuma, type ResumenDeal } from '@/lib/cobranza/porDeal';
@@ -14,7 +16,7 @@ interface Props {
   pendientes: PendienteConAcciones[];
   /** El id de Alegra que se está guardando. */
   resolviendo: string | null;
-  onResolver: (alegraId: string, accion: AccionRevision, dealId?: string) => void;
+  onResolver: (alegraId: string, accion: AccionRevision, dealId?: string, valorEnDeal?: number) => void;
   /** Las facturas de Cobranza: con ellas se calcula cuánto le falta facturar a cada deal en «Elegir el deal». */
   procesos: FacturaSuma[];
   hoy: string;
@@ -32,6 +34,9 @@ export default function BandaAlegra({ pendientes, resolviendo, onResolver, proce
   const [eligiendo, setEligiendo] = useState<PendienteConAcciones | null>(null);
   const [abierto, setAbierto] = useState(false);
   const [deals, setDeals] = useState<DealFacturable[] | null>(null);
+  // Elegido un deal en la otra moneda: antes de guardar se confirma cuánto vale la factura en la moneda del deal.
+  const [cambio, setCambio] = useState<{ p: PendienteConAcciones; dealId: string; dealNombre: string; moneda: string } | null>(null);
+  const [valor, setValor] = useState('');
 
   // La lista completa de deals se pide la primera vez que se abre «Elegir el deal».
   useEffect(() => {
@@ -43,15 +48,18 @@ export default function BandaAlegra({ pendientes, resolviendo, onResolver, proce
     return () => { vigente = false; };
   }, [abierto, deals]);
 
-  // Los deals de la misma moneda que la factura, menos los perdidos: primero los que la lectura sugirió, luego los que todavía tienen algo por
-  // facturar (el de más saldo arriba), luego los que no tienen precio y siguen abiertos, y al final los que ya están facturados completos.
+  // Todos los deals en pesos o dólares menos los perdidos: primero los que la lectura sugirió; después los de la misma moneda que la factura y luego
+  // los de la otra, y dentro de cada una los que tienen algo por facturar, los que no tienen precio y siguen abiertos y los ya facturados completos.
   const opciones = useMemo<ResumenDeal[]>(() => {
     if (!eligiendo || !deals) return [];
-    const mismos = deals.filter(d => d.phase !== 'Perdido' && normalizarMoneda(d.currency) === eligiendo.moneda);
+    const mismos = deals.filter(d => d.phase !== 'Perdido' && normalizarMoneda(d.currency) !== 'OTRA');
+    const otraMoneda = (r: ResumenDeal) => (r.moneda === eligiendo.moneda ? 0 : 1);
     const sugeridos = new Map(eligiendo.candidatos.map((c, i) => [c.dealId, i]));
     const grupo = (r: ResumenDeal) => (sugeridos.has(r.deal.id) ? 0 : r.porFacturar > 0 ? 1 : r.sinPrecio && !r.terminado ? 2 : 3);
     return agruparPorDeal(mismos, procesos, hoy).sort((a, b) =>
-      grupo(a) - grupo(b)
+      (sugeridos.has(a.deal.id) ? 0 : 1) - (sugeridos.has(b.deal.id) ? 0 : 1)
+      || otraMoneda(a) - otraMoneda(b)
+      || grupo(a) - grupo(b)
       || (sugeridos.get(a.deal.id) ?? 0) - (sugeridos.get(b.deal.id) ?? 0)
       || b.porFacturar - a.porFacturar
       || (a.deal.name ?? '').localeCompare(b.deal.name ?? '', 'es'));
@@ -95,11 +103,40 @@ export default function BandaAlegra({ pendientes, resolviendo, onResolver, proce
         open={abierto}
         cargando={abierto && !deals}
         onClose={() => setAbierto(false)}
-        onElegir={r => { setAbierto(false); if (eligiendo) onResolver(eligiendo.alegraId, 'asignar', r.deal.id); }}
+        onElegir={r => {
+          setAbierto(false);
+          if (!eligiendo) return;
+          if (r.moneda === eligiendo.moneda) { onResolver(eligiendo.alegraId, 'asignar', r.deal.id); return; }
+          const t = eligiendo.tipoDeCambio;
+          setValor(eligiendo.moneda === 'USD' && t ? String(Math.round(eligiendo.subtotal * t * 100) / 100) : '');
+          setCambio({ p: eligiendo, dealId: r.deal.id, dealNombre: r.deal.name ?? 'el deal', moneda: r.moneda });
+        }}
         titulo={eligiendo ? `¿De qué deal es ${eligiendo.folio}?` : undefined}
         subtitulo={eligiendo ? `${eligiendo.clienteNombre} · ${monto(eligiendo.subtotal, eligiendo.moneda)} sin IVA · ${fechaCorta(eligiendo.fecha)}` : undefined}
-        nota={eligiendo ? `Salen todos los deals en ${eligiendo.moneda === 'USD' ? 'dólares' : 'pesos'}, menos los perdidos: primero los que más se parecen a la factura y luego los que todavía tienen algo por facturar.` : undefined}
+        nota="Salen todos los deals menos los perdidos: primero los que más se parecen a la factura, luego los de su misma moneda y al final los de la otra."
       />
+
+      <Dialog open={!!cambio} onOpenChange={o => { if (!o) setCambio(null); }}>
+        <DialogContent className="max-w-sm">
+          {cambio && (
+            <form
+              className="space-y-3"
+              onSubmit={e => { e.preventDefault(); if (!(Number(valor) > 0)) return; onResolver(cambio.p.alegraId, 'asignar', cambio.dealId, Number(valor)); setCambio(null); }}
+            >
+              <DialogHeader><DialogTitle>¿Cuánto vale en {cambio.moneda === 'USD' ? 'dólares' : 'pesos'}?</DialogTitle></DialogHeader>
+              <p className="text-sm text-muted-foreground">
+                {cambio.p.folio} es de {monto(cambio.p.subtotal, cambio.p.moneda)} sin IVA y {cambio.dealNombre} está en {cambio.moneda === 'USD' ? 'dólares' : 'pesos'}. Con este valor cuenta contra el precio del deal.
+              </p>
+              <Input type="number" min={0} step="0.01" autoFocus aria-label="Valor sin IVA en la moneda del deal" value={valor} onChange={e => setValor(e.target.value)} />
+              {cambio.p.moneda === 'USD' && cambio.p.tipoDeCambio ? <p className="text-xs text-muted-foreground">Calculado con el tipo de cambio de Alegra ({cambio.p.tipoDeCambio}); corrígelo si usaron otro.</p> : null}
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="ghost" onClick={() => setCambio(null)}>Cancelar</Button>
+                <Button type="submit" className="text-white hover:opacity-90" style={{ backgroundColor: TEAL }} disabled={!(Number(valor) > 0)}>Poner en {cambio.dealNombre}</Button>
+              </div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

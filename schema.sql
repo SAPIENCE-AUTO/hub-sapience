@@ -991,6 +991,7 @@ create table collection_processes (
   cfdi_uuid                     text,
   billing_entity_id             uuid references billing_entities(id) on delete set null,
   cancelled_at                  timestamptz,
+  deal_subtotal                 numeric(14,2),
   created_at                    timestamptz not null default now(),
   updated_at                    timestamptz not null default now(),
   constraint collection_processes_currency_chk check ("currency" is null or "currency" in ('MXN', 'USD', 'EUR')),

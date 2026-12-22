@@ -13,7 +13,7 @@ import MoverFacturaDialog from './MoverFacturaDialog';
 import { toast } from 'sonner';
 import { fmtCurrency } from '../../lib/format';
 import type { FacturaPorMover } from '@/lib/cobranza/moverDeDeal';
-import { hoyLocal, vencimientoParaLista } from '@/lib/cobranza/resumen';
+import { hoyLocal, vencimientoParaLista, normalizarMoneda } from '@/lib/cobranza/resumen';
 import { fasesQueAplican, pasosDelProceso, siguientePaso } from '@/lib/clientes/fases';
 import { REGIMENES_FISCALES, etiquetaSat } from '@/lib/clientes/catalogos';
 import type { Contacto, Entidad } from '@/components/clientes/tipos';
@@ -240,6 +240,10 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
   const [creditDays, setCreditDays] = useState('');
   const [subtotal, setSubtotal] = useState('');
   const [total, setTotal] = useState('');
+  const [valorEnDeal, setValorEnDeal] = useState('');
+  // Factura en otra moneda que su deal (p. ej. facturada en dólares a un deal en pesos): se anota cuánto vale en la del deal.
+  const otraMoneda = !!detail?.dealCurrency && normalizarMoneda(detail.currency) !== normalizarMoneda(detail.dealCurrency);
+  const nombreMoneda = detail?.dealCurrency === 'USD' ? 'dólares' : 'pesos';
   const [clientPo, setClientPo] = useState('');
   const [cfdiUuid, setCfdiUuid] = useState('');
   const [empresaId, setEmpresaId] = useState('');
@@ -262,6 +266,7 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
     setCreditDays(d.creditDays != null ? String(d.creditDays) : '');
     setSubtotal(d.subtotal != null ? String(d.subtotal) : '');
     setTotal(d.collectionAmount != null ? String(d.collectionAmount) : '');
+    setValorEnDeal(d.dealSubtotal != null ? String(d.dealSubtotal) : '');
     setClientPo(d.clientPo ?? '');
     setCfdiUuid(d.cfdiUuid ?? '');
     setEmpresaId(d.billingEntityId ?? '');
@@ -305,6 +310,8 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
         // Los montos vacíos no se mandan (no se pueden borrar); los demás se mandan siempre: el servidor solo anota lo que de verdad cambió.
         subtotal: subtotal !== '' ? Number(subtotal) : undefined,
         collectionAmount: total !== '' ? Number(total) : undefined,
+        // Vaciado a propósito se borra (0).
+        dealSubtotal: otraMoneda ? Number(valorEnDeal || 0) : undefined,
         clientPo,
         cfdiUuid,
         billingEntityId: empresaId,
@@ -391,6 +398,7 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
   const facturaPorMover: FacturaPorMover = {
     invoiceNumber: detail.invoiceNumber,
     currency: detail.currency,
+    dealSubtotal: detail.dealSubtotal,
     projectCode: detail.projectCode?.trim(),
     dealId: detail.dealId,
     dealName: detail.dealName,
@@ -462,6 +470,7 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
           <InfoRow label="Empresa operadora" value={detail.billingEntities.find((e: { id: string; name: string }) => e.id === detail.billingEntityId)?.name} />
           <InfoRow label="Monto sin IVA" value={detail.subtotal != null ? fmtCurrency(detail.subtotal, detail.currency) : undefined} />
           <InfoRow label="Monto con IVA" value={fmtCurrency(detail.collectionAmount, detail.currency)} />
+          {otraMoneda && <InfoRow label={`Valor sin IVA en ${nombreMoneda}`} value={detail.dealSubtotal != null ? fmtCurrency(detail.dealSubtotal, detail.dealCurrency) : 'Sin anotar'} />}
           <InfoRow label="OC del cliente" value={detail.clientPo} />
           <InfoRow label="Proforma creada" value={fmtDate(detail.proformaCreatedAt)} />
           <InfoRow label="Proforma enviada" value={fmtDate(detail.proformaSentAt)} />
@@ -500,6 +509,13 @@ export default function FacturaDetalle({ processId, onChanged, onMoved }: Props)
             <label className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium">Monto con IVA</label>
             <Input type="number" min={0} step="0.01" className="h-9 text-sm tabular-nums" value={total} onChange={e => setTotal(e.target.value)} disabled={!canEdit} />
           </div>
+          {otraMoneda && (
+            <div className="col-span-2 space-y-1.5">
+              <label className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium">Valor sin IVA en {nombreMoneda}</label>
+              <Input type="number" min={0} step="0.01" className="h-9 text-sm tabular-nums" value={valorEnDeal} onChange={e => setValorEnDeal(e.target.value)} disabled={!canEdit} />
+              <p className="text-xs text-muted-foreground">La factura es en {detail.currency} y el deal en {nombreMoneda}: con este valor cuenta contra el precio del deal.</p>
+            </div>
+          )}
           <div className="space-y-1.5">
             <label className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium">Días de crédito</label>
             <Input type="number" min={0} className="h-9 text-sm" value={creditDays} onChange={e => setCreditDays(e.target.value)} disabled={!canEdit} />

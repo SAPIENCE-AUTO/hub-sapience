@@ -13,6 +13,8 @@ export default createEndpoint({
     accion: z.enum(['asignar', 'ignorar', 'cancelar', 'dejar']),
     /** Con «asignar»: el deal donde va. */
     dealId: z.string().optional(),
+    /** Con «asignar» a un deal en otra moneda que la factura: su valor sin IVA en la del deal. */
+    valorEnDeal: z.number().optional(),
   }),
   outputSchema: z.object({
     /** Lo que pasó, en una frase. */

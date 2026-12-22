@@ -101,7 +101,7 @@ await prueba('plan: la razón social se quita solo si es de otro cliente que el 
 await prueba('plan: moneda distinta (la del deal puede traer bandera): se avisa que no suma y la factura no cambia de moneda', () => {
   const p = M.planearMovimiento(factura({ currency: 'MXN' }), destino({ currency: 'USD 🇺🇸' }));
   assert.equal(p.monedaDistinta, true);
-  assert.deepEqual(p.avisos, ['La factura está en MXN y el deal en USD: no suma en lo facturado de ese deal.']);
+  assert.deepEqual(p.avisos, ['La factura está en MXN y el deal en USD: no suma en lo facturado de ese deal hasta que le anotes su valor en la moneda del deal.']);
   assert.equal(M.planearMovimiento(factura({ currency: 'MXN' }), destino({ currency: 'MXN 🇲🇽' })).monedaDistinta, false);
   assert.equal(M.planearMovimiento(factura({ currency: undefined }), destino({ currency: undefined })).monedaDistinta, false, 'sin moneda se toma pesos, como en todo Cobranza');
   assert.match(M.planearMovimiento(factura({ currency: 'MXN' }), destino({ currency: 'EUR 🇪🇺' })).avisos[0], /otra moneda/);
@@ -287,7 +287,7 @@ await prueba('mover a un deal de otro cliente: la factura pasa a ser de ese clie
 });
 await prueba('mover a un deal en otra moneda: la factura conserva su moneda, se avisa que no suma y no se copia un precio de otra moneda', async () => {
   const r = await mover(f4, dUsd);
-  assert.deepEqual(r.avisos, ['La factura está en MXN y el deal en USD: no suma en lo facturado de ese deal.']);
+  assert.deepEqual(r.avisos, ['La factura está en MXN y el deal en USD: no suma en lo facturado de ese deal hasta que le anotes su valor en la moneda del deal.']);
   const f = await fila(f4);
   assert.equal(f.deal_id, dUsd);
   assert.equal(f.currency, 'MXN');

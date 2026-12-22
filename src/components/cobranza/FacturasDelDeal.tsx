@@ -5,7 +5,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { getCobranzaDeals, getCollectionProcesses } from 'zite-endpoints-sdk';
 import { useAuth } from 'zite-auth-sdk';
 import { fmtCurrency } from '@/lib/format';
-import { hoyLocal, soloFecha, vencimientoParaLista } from '@/lib/cobranza/resumen';
+import { hoyLocal, normalizarMoneda, soloFecha, vencimientoParaLista } from '@/lib/cobranza/resumen';
 import { montoSinIva, resumenDeDeal, type DealFacturable, type FacturaSuma } from '@/lib/cobranza/porDeal';
 import Pastilla from '@/components/clientes/Pastilla';
 import BarraAvance, { LeyendaBarra } from './BarraAvance';
@@ -149,7 +149,7 @@ export default function FacturasDelDeal({ dealId, projectCode, onChanged }: Prop
         <BarraAvance barra={resumen.barra} moneda={moneda} />
         <LeyendaBarra />
         {resumen.sobrefacturado && <p className="text-xs text-amber-700 dark:text-amber-400">Lo facturado ya pasa el precio del deal.</p>}
-        {resumen.mezclaMonedas && <p className="text-xs text-amber-700 dark:text-amber-400">Hay facturas en otra moneda que el deal: no se suman aquí.</p>}
+        {resumen.mezclaMonedas && <p className="text-xs text-amber-700 dark:text-amber-400">Hay facturas en otra moneda que el deal que no se suman aquí: anota en cada una su valor en la moneda del deal.</p>}
       </div>
 
       {ordenadas.length === 0 ? (
@@ -186,6 +186,7 @@ export default function FacturasDelDeal({ dealId, projectCode, onChanged }: Prop
                     </td>
                     <td className="px-4 py-2.5 text-right whitespace-nowrap">
                       <p className="tabular-nums font-medium">{fmtCurrency(montoSinIva(f), f.currency)}</p>
+                      {f.dealSubtotal != null && normalizarMoneda(f.currency) !== resumen.moneda && <p className="text-xs text-muted-foreground tabular-nums">{fmtCurrency(f.dealSubtotal, moneda)} en el deal</p>}
                       <p className="text-xs text-muted-foreground tabular-nums">{f.subtotal != null ? `${fmtCurrency(f.collectionAmount, f.currency)} con IVA` : 'sin desglose de IVA'}</p>
                     </td>
                     <td className="px-4 py-2.5 whitespace-nowrap">

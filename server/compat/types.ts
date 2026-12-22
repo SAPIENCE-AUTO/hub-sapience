@@ -694,6 +694,7 @@ export interface CollectionProcessesRecordType {
   cfdiUuid?: string;
   billingEntityId?: string[];
   cancelledAt?: string;
+  dealSubtotal?: number;
   createdAt?: string;
   updatedAt?: string;
 }

@@ -12,6 +12,8 @@ const ORDEN: Tramo[] = ['atrasado', 'semana', 'por_vencer', 'sin_fecha', 'por_in
 export type Moneda = 'MXN' | 'USD';
 
 export interface ProcesoResumen {
+  /** Solo si la factura está en otra moneda que su deal: su valor sin IVA en la moneda del deal. */
+  dealSubtotal?: number;
   id?: string;
   projectCode?: string;
   phase?: string;
@@ -29,6 +31,15 @@ export interface ProcesoResumen {
 
 /** Monto sin IVA de una factura; las heredadas, que solo traen el monto a cobrar, usan ese. */
 export const montoSinIva = (p: ProcesoResumen): number => p.subtotal ?? p.collectionAmount ?? 0;
+
+/**
+ * Lo que una factura cuenta en su deal, sin IVA y en la moneda del deal. En la misma moneda es su monto; en otra, el valor que se le anotó
+ * (`dealSubtotal`); sin ese valor no se puede sumar y devuelve null.
+ */
+export function montoEnElDeal(f: ProcesoResumen, monedaDelDeal?: string | null): number | null {
+  if (normalizarMoneda(f.currency) === normalizarMoneda(monedaDelDeal)) return montoSinIva(f);
+  return f.dealSubtotal != null && f.dealSubtotal > 0 ? f.dealSubtotal : null;
+}
 
 const DIA = 86_400_000;
 

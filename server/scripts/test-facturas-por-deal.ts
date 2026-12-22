@@ -60,6 +60,13 @@ await prueba('por deal: facturado, cobrado, por cobrar, atrasado y falta factura
   assert.equal(r.sobrefacturado, false);
   assert.deepEqual(r.barra, { cobrado: 100000, atrasado: 100000, porVencer: 50000, porFacturar: 50000, base: 300000 });
 });
+await prueba('por deal: una factura en otra moneda cuenta con su valor en la del deal (facturado, cobrado y falta)', () => {
+  const r = D.resumenDeDeal(deal({ price: 334800 }), [fac({ currency: 'USD', subtotal: 19408.7, dealSubtotal: 334800, status: 'Pagado', paidAt: '2026-10-20' })], HOY);
+  assert.deepEqual([r.facturas, r.facturado, r.cobrado, r.porFacturar, r.mezclaMonedas], [1, 334800, 334800, 0, false]);
+  const misma = D.resumenDeDeal(deal(), [fac({ dealSubtotal: 5 })], HOY);
+  assert.equal(misma.facturado, 100000, 'en la moneda del deal manda su monto, no el valor anotado');
+});
+
 await prueba('por deal: una factura heredada sin desglose de IVA suma su monto a cobrar', () => {
   const r = D.resumenDeDeal(deal(), [fac({ subtotal: undefined, collectionAmount: 80000 })], HOY);
   assert.equal(r.facturado, 80000);
@@ -204,7 +211,7 @@ const base = { invoiceDate: '2026-10-01', creditDays: 30, subtotal: 100000, tota
 const UUID1 = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
 const UUID2 = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
 const registrar = (extra: Record<string, unknown>, ctx = dueno) => ep.registrar.run({ ...base, invoiceNumber: 'F-1', ...extra }, ctx) as Promise<any>;
-const fila = (pid: string) => una(`select project_code, deal_id, client, client_id, client_entity_id, billing_entity_id, currency, quoted_amount, subtotal, collection_amount, client_po, cfdi_uuid,
+const fila = (pid: string) => una(`select project_code, deal_id, client, client_id, client_entity_id, billing_entity_id, currency, quoted_amount, subtotal, collection_amount, client_po, cfdi_uuid, deal_subtotal,
   phase, status, invoice_number, invoice_created_at::text as invoice_created_at, scheduled_payment_date::text as scheduled, credit_days, applicable_phases, cancelled_at
   from collection_processes where id = $1`, [pid]);
 const bitacora = async (pid: string) => (await pg.query<any>(`select action, comments from collection_audit_log where collection_process_id = $1 order by "timestamp", action`, [pid])).rows;
@@ -363,6 +370,17 @@ await prueba('el detalle trae los campos de la factura, los proyectos de su deal
 });
 
 // ── Editar una factura ──────────────────────────────────────────────────────
+await prueba('editar: el valor en la moneda del deal se guarda, sale en la lista y el detalle con la moneda del deal, y 0 lo borra', async () => {
+  const pid = (await registrar({ dealId: d1, invoiceNumber: 'E-FX' })).collectionProcessId;
+  await ep.guardar.run({ id: pid, dealSubtotal: 334800 }, dueno);
+  assert.equal((await fila(pid)).deal_subtotal, 334800);
+  const det = (await ep.detalle.run({ id: pid }, dueno)) as any;
+  assert.deepEqual([det.dealSubtotal, det.dealCurrency], [334800, 'MXN']);
+  assert.equal(((await ep.lista.run({ dealId: d1 }, dueno)) as any).processes.find((x: any) => x.id === pid).dealSubtotal, 334800);
+  assert.ok((await bitacora(pid)).some((x: any) => x.comments?.includes('valor en la moneda del deal')));
+  await ep.guardar.run({ id: pid, dealSubtotal: 0 }, dueno);
+  assert.equal((await fila(pid)).deal_subtotal, null);
+});
 await prueba('editar: montos, OC, folio fiscal, empresa operadora y proyecto se guardan y la bitácora dice qué cambió', async () => {
   const pid = (await registrar({ dealId: d1, invoiceNumber: 'E-1' })).collectionProcessId;
   await ep.guardar.run({ id: pid, subtotal: 150000, collectionAmount: 174000, clientPo: 'OC-99', cfdiUuid: '9b2c1f0e-1111-4222-8333-444455556666', billingEntityId: emp2, projectCode: 'P-B' }, dueno);
@@ -522,7 +540,11 @@ await prueba('script de columnas: agrega las 5 columnas y los índices a una tab
   // El índice único: el mismo folio fiscal no se repite (sin importar mayúsculas), pero varias facturas sin folio fiscal sí pueden convivir.
   await copia.exec(`insert into collection_processes (project_code, cfdi_uuid) values ('X-1', 'AAAAAAAA-0000-4000-8000-000000000001'), ('X-2', null), ('X-3', ''), ('X-4', null)`);
   await assert.rejects(() => copia.exec(`insert into collection_processes (project_code, cfdi_uuid) values ('X-5', 'aaaaaaaa-0000-4000-8000-000000000001')`));
-  // Y las columnas que deja el script son las mismas que describe schema.sql (generado por generate.py).
+  // El script posterior (valor en la moneda del deal), también dos veces.
+  const otro = fs.readFileSync(new URL('./add-cobranza-valor-en-deal.ts', import.meta.url), 'utf8');
+  await copia.exec('alter table collection_processes drop column deal_subtotal');
+  for (let vez = 0; vez < 2; vez++) for (const m of otro.matchAll(/pool\.query\(`([\s\S]*?)`\)/g)) await copia.exec(m[1]);
+  // Y las columnas que dejan los scripts son las mismas que describe schema.sql (generado por generate.py).
   const deEsquema = (await pg.query<any>(`select column_name from information_schema.columns where table_name = 'collection_processes' order by column_name`)).rows.map(r => r.column_name);
   const deCopia = (await copia.query<any>(`select column_name from information_schema.columns where table_name = 'collection_processes' order by column_name`)).rows.map(r => r.column_name);
   assert.deepEqual(deCopia, deEsquema);

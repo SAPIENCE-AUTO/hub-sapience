@@ -31,6 +31,7 @@ const Pendiente = z.object({
   subtotal: z.number(),
   total: z.number(),
   moneda: z.string(),
+  tipoDeCambio: z.number().nullable().optional(),
   descripcion: z.string(),
   oc: z.string().nullable(),
   candidatos: z.array(Candidato),

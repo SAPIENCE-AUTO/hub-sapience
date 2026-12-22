@@ -15,6 +15,8 @@ const processSchema = z.object({
   collectionAmount: z.number().optional(),
   /** Monto de la factura sin IVA; las heredadas de Zite no lo traen. */
   subtotal: z.number().optional(),
+  /** En otra moneda que su deal: valor sin IVA en la del deal. */
+  dealSubtotal: z.number().optional(),
   clientPo: z.string().optional(),
   /** Folio fiscal (UUID) del CFDI. */
   cfdiUuid: z.string().optional(),
@@ -141,6 +143,7 @@ export default createEndpoint({
           quotedAmount: r.quotedAmount,
           collectionAmount: r.collectionAmount,
           subtotal: r.subtotal,
+          dealSubtotal: r.dealSubtotal,
           clientPo: r.clientPo,
           cfdiUuid: r.cfdiUuid,
           billingEntityId,

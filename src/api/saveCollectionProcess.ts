@@ -53,6 +53,8 @@ export default createEndpoint({
     clientEntityId: z.string().optional(),
     /** Monto de la factura sin IVA. */
     subtotal: z.number().optional(),
+    /** Factura en otra moneda que su deal: su valor sin IVA en la moneda del deal; 0 lo borra. */
+    dealSubtotal: z.number().optional(),
     /** Monto de la factura con IVA (lo que paga el cliente, antes de retenciones). */
     collectionAmount: z.number().optional(),
     /** Orden de compra del cliente; vacío la borra. */
@@ -87,6 +89,10 @@ export default createEndpoint({
     if (input.subtotal !== undefined) {
       const v = exigirMonto(input.subtotal, 'El monto sin IVA');
       if (v !== (current.subtotal ?? null)) { record.subtotal = v; cambios.push('monto sin IVA'); }
+    }
+    if (input.dealSubtotal !== undefined) {
+      const v = exigirMonto(input.dealSubtotal, 'El valor en la moneda del deal') || null;
+      if (v !== (current.dealSubtotal ?? null)) { record.dealSubtotal = v; cambios.push('valor en la moneda del deal'); }
     }
     if (input.collectionAmount !== undefined) {
       const v = exigirMonto(input.collectionAmount, 'El monto con IVA');

@@ -499,7 +499,7 @@ await prueba('resolver: elegir el deal crea la factura; si el RFC no estaba en e
   assert.equal((await una(`select estado, resuelta_por from cobranza_alegra_revisiones where alegra_id = $1`, [idDe('SP955')])).estado, 'resuelta');
 });
 await prueba('resolver: la moneda del deal tiene que ser la de la factura; en euros solo se puede marcar «No va en Cobranza»', async () => {
-  await rechaza(() => S.resolverRevisionAlegra({ alegraId: idDe('SP952'), accion: 'asignar', dealId: dUsd }, QUIEN), 'La factura es en MXN y el deal Deal Dólares en USD');
+  await rechaza(() => S.resolverRevisionAlegra({ alegraId: idDe('SP952'), accion: 'asignar', dealId: dUsd }, QUIEN), 'La factura es en MXN y el deal Deal Dólares en USD: falta su valor en USD');
   await rechaza(() => S.resolverRevisionAlegra({ alegraId: idDe('SP958'), accion: 'asignar', dealId: dBrisa }, QUIEN), 'Cobranza todavía no suma euros');
   const r = await S.resolverRevisionAlegra({ alegraId: idDe('SP958'), accion: 'ignorar' }, QUIEN);
   assert.equal(r.texto, 'SP958 no va en Cobranza; ya no volverá a salir aquí.');
@@ -653,6 +653,16 @@ await prueba('cada mañana: antes de las 7 no hace nada; sin llaves lo dice y no
     delete process.env.ALEGRA_EMAIL;
     delete process.env.ALEGRA_TOKEN;
   }
+});
+
+await prueba('resolver: a un deal en la otra moneda, con su valor confirmado; queda en la moneda de la factura y sin precio copiado', async () => {
+  const factura = A.normalizarFacturaAlegra({ id: 990001, numberTemplate: { fullNumber: 'SP990' }, date: '2026-12-10', status: 'open', subtotal: 40000, total: 46400, client: { name: 'Beta', identification: 'XEXX010101000' } });
+  await pg.query(`insert into cobranza_alegra_revisiones (alegra_id, folio, motivo, datos) values ('990001', 'SP990', 'sin_deal', $1)`, [JSON.stringify({ factura, detalle: 'x', candidatos: [] })]);
+  const r = await S.resolverRevisionAlegra({ alegraId: '990001', accion: 'asignar', dealId: dUsd, valorEnDeal: 1234.567 }, QUIEN);
+  const f = await una(`select currency, deal_id, deal_subtotal, quoted_amount from collection_processes where id = $1`, [r.collectionProcessId]);
+  assert.deepEqual([f.currency, f.deal_id, f.deal_subtotal, f.quoted_amount], ['MXN', dUsd, 1234.57, null]);
+  assert.equal(A.normalizarFacturaAlegra({ id: 1, currency: { code: 'USD', exchangeRate: '17.25' }, subtotal: 10 }).tipoDeCambio, 17.25);
+  assert.equal(A.normalizarFacturaAlegra({ id: 2, subtotal: 10 }).tipoDeCambio, null);
 });
 
 console.log(`\n${n - fallas}/${n} pruebas pasan`);

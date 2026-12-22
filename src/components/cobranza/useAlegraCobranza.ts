@@ -47,10 +47,10 @@ export function useAlegraCobranza(onCambio: () => void) {
     }
   }, [cargar, onCambio]);
 
-  const resolver = useCallback(async (alegraId: string, accion: AccionRevision, dealId?: string) => {
+  const resolver = useCallback(async (alegraId: string, accion: AccionRevision, dealId?: string, valorEnDeal?: number) => {
     setResolviendo(alegraId);
     try {
-      const r = await resolveCobranzaAlegra({ alegraId, accion, dealId });
+      const r = await resolveCobranzaAlegra({ alegraId, accion, dealId, valorEnDeal });
       toast.success(r.texto);
       onCambio();
       await cargar();

@@ -101,7 +101,10 @@ EXTRA_COLUMNS = {
                              ('clientPo', 'client_po', 'text', 'text'),
                              ('cfdiUuid', 'cfdi_uuid', 'text', 'text'),
                              ('billingEntityId', 'billing_entity_id', 'uuid', 'link', dict(target='billing_entities')),
-                             ('cancelledAt', 'cancelled_at', 'timestamptz', 'datetime')],
+                             ('cancelledAt', 'cancelled_at', 'timestamptz', 'datetime'),
+                             # Factura en otra moneda que su deal: cuánto vale (sin IVA) en la moneda del deal, para que cuente contra su precio.
+                             # ALTER real: server/scripts/add-cobranza-valor-en-deal.ts.
+                             ('dealSubtotal', 'deal_subtotal', 'numeric(14,2)', 'number')],
     # Exportar Reclutamiento (sep 2026): alias de columna solo para el encabezado
     # del Excel/CSV exportado — el nombre real de la columna (columnName, lo que
     # se ve en el grid) no cambia. Separado de optionsJson a propósito: esa

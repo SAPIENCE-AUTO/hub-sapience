@@ -50,6 +50,7 @@ export default createEndpoint({
       {
         invoiceNumber: actual.invoiceNumber ?? undefined,
         currency: actual.currency ?? undefined,
+        dealSubtotal: actual.dealSubtotal ?? undefined,
         projectCode: actual.projectCode ?? undefined,
         dealId: dealActualId ?? undefined,
         dealName: origen?.dealName ?? undefined,

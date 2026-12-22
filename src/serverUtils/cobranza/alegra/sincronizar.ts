@@ -94,7 +94,7 @@ async function bitacora(q: Q, procesoId: string, accion: string, quien: Quien, c
 
 async function leerBase() {
   const [procesos, deals, entidades, empresas, revisadas] = await Promise.all([
-    pool.query(`select id, deal_id, invoice_number, cfdi_uuid, billing_entity_id, currency, subtotal, collection_amount, phase, status,
+    pool.query(`select id, deal_id, invoice_number, cfdi_uuid, billing_entity_id, currency, subtotal, deal_subtotal, collection_amount, phase, status,
                        paid_at::text as paid_at, cancelled_at::text as cancelled_at, client_po, project_code, scheduled_payment_date::text as scheduled_payment_date,
                        invoice_created_at::text as invoice_created_at
                 from collection_processes`),
@@ -116,6 +116,7 @@ async function leerBase() {
       empresaId: r.billing_entity_id as string | null,
       currency: txt(r.currency),
       subtotal: num(r.subtotal),
+      dealSubtotal: num(r.deal_subtotal),
       collectionAmount: num(r.collection_amount),
       phase: txt(r.phase),
       status: txt(r.status),
@@ -155,6 +156,8 @@ async function crearDesdeAlegra(q: Q, op: {
   quien: Quien;
   comentario: string;
   projectCode?: string | null;
+  /** Deal en otra moneda que la factura: su valor sin IVA en la del deal (lo confirma la persona). */
+  valorEnDeal?: number;
   /** Si el RFC no está en el catálogo, agregar la razón social al cliente del deal (cuando una persona eligió el deal). */
   agregarRazonSocial?: boolean;
 }): Promise<{ id: string; yaEstaba: boolean; razonSocialNueva?: string }> {
@@ -172,7 +175,9 @@ async function crearDesdeAlegra(q: Q, op: {
   const deal = (await q(`select id, deal_name, client, client_id, currency, client_price from deals where id = $1`, [op.dealId])).rows[0] as DealParaCrear | undefined;
   if (!deal) throw new ZiteError({ code: 'NOT_FOUND', message: 'Ese deal ya no existe' });
   const monedaDeal = (deal.currency ?? 'MXN').trim().split(/\s+/)[0].toUpperCase() || 'MXN';
-  if (monedaDeal !== f.moneda) throw new ZiteError({ code: 'BAD_REQUEST', message: `La factura es en ${f.moneda} y el deal ${deal.deal_name ?? ''} en ${monedaDeal}` });
+  const otraMoneda = monedaDeal !== f.moneda;
+  const valorEnDeal = otraMoneda && op.valorEnDeal && op.valorEnDeal > 0 ? Math.round(op.valorEnDeal * 100) / 100 : null;
+  if (otraMoneda && valorEnDeal === null) throw new ZiteError({ code: 'BAD_REQUEST', message: `La factura es en ${f.moneda} y el deal ${deal.deal_name ?? ''} en ${monedaDeal}: falta su valor en ${monedaDeal}` });
 
   // La razón social sale del RFC (si es del cliente del deal); con ella, los días de crédito y los pasos de cobro de ese cliente.
   const rfc = f.rfc && !RFC_GENERICOS.includes(f.rfc) ? f.rfc : null;
@@ -206,14 +211,14 @@ async function crearDesdeAlegra(q: Q, op: {
   const id = (await q(
     `insert into collection_processes
        (deal_id, project_code, client, client_id, client_entity_id, billing_entity_id, applicable_phases, currency, quoted_amount, subtotal, collection_amount,
-        client_po, cfdi_uuid, phase, status, invoice_number, invoice_created_at, scheduled_payment_date, paid_at, credit_days)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, ($17::date)::timestamp at time zone 'UTC', $18::date, $19::date, $20)
+        client_po, cfdi_uuid, phase, status, invoice_number, invoice_created_at, scheduled_payment_date, paid_at, credit_days, deal_subtotal)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, ($17::date)::timestamp at time zone 'UTC', $18::date, $19::date, $20, $21)
      returning id`,
     [
       deal.id, op.projectCode ?? null, deal.client, deal.client_id ?? entidad?.client_id ?? null, entidad?.id ?? null, op.empresaId,
       entidad ? JSON.stringify(fasesQueAplican({ requiresProforma: entidad.requires_proforma, requiresPortal: entidad.requires_portal, requiresGr: entidad.requires_gr })) : null,
-      f.moneda, num(deal.client_price) ?? null, f.subtotal, f.total, f.oc, f.uuid,
-      cobrada ? 'Pagada' : 'Factura creada', cobrada ? 'Pagado' : 'Al día', f.folio, f.fecha, programada, op.fechaCobro, creditDays,
+      f.moneda, otraMoneda ? null : (num(deal.client_price) ?? null), f.subtotal, f.total, f.oc, f.uuid,
+      cobrada ? 'Pagada' : 'Factura creada', cobrada ? 'Pagado' : 'Al día', f.folio, f.fecha, programada, op.fechaCobro, creditDays, valorEnDeal,
     ],
   )).rows[0].id as string;
   const extra = [razonSocialNueva ? `razón social ${razonSocialNueva} agregada al catálogo` : '', cobrada ? `ya pagada en Alegra el ${fechaCorta(op.fechaCobro)}` : ''].filter(Boolean).join('; ');
@@ -441,7 +446,7 @@ export async function estadoDeAlegra(): Promise<EstadoAlegra> {
       const d: DatosRevision = typeof r.datos === 'string' ? JSON.parse(r.datos) : r.datos;
       return {
         alegraId: r.alegra_id, folio: r.folio ?? d.factura.folio, motivo: r.motivo, detalle: d.detalle, fecha: d.factura.fecha,
-        clienteNombre: d.factura.clienteNombre, subtotal: d.factura.subtotal, total: d.factura.total, moneda: d.factura.moneda,
+        clienteNombre: d.factura.clienteNombre, subtotal: d.factura.subtotal, total: d.factura.total, moneda: d.factura.moneda, tipoDeCambio: d.factura.tipoDeCambio ?? null,
         descripcion: d.factura.descripcion, oc: d.factura.oc, candidatos: d.candidatos ?? [], clienteConocido: !!d.clienteConocido,
         procesoId: r.collection_process_id ?? null, fechaCobro: d.fechaCobro ?? null,
       };
@@ -464,7 +469,7 @@ export async function estadoDeAlegra(): Promise<EstadoAlegra> {
 // ── Resolver un pendiente ───────────────────────────────────────────────────
 
 
-export async function resolverRevisionAlegra(input: { alegraId: string; accion: AccionRevision; dealId?: string }, quien: Quien): Promise<{ texto: string; collectionProcessId?: string }> {
+export async function resolverRevisionAlegra(input: { alegraId: string; accion: AccionRevision; dealId?: string; valorEnDeal?: number }, quien: Quien): Promise<{ texto: string; collectionProcessId?: string }> {
   try {
     return await enTransaccion(async (q) => {
       const fila = (await q(`select alegra_id, folio, motivo, datos, estado, collection_process_id from cobranza_alegra_revisiones where alegra_id = $1 for update`, [input.alegraId])).rows[0];
@@ -500,7 +505,7 @@ export async function resolverRevisionAlegra(input: { alegraId: string; accion: 
       // asignar
       if (!input.dealId) throw new ZiteError({ code: 'BAD_REQUEST', message: 'Falta elegir el deal' });
       const r = await crearDesdeAlegra(q, {
-        factura: f, dealId: input.dealId, empresaId: d.empresaId ?? null, fechaCobro: d.fechaCobro ?? null, quien, agregarRazonSocial: true,
+        factura: f, dealId: input.dealId, valorEnDeal: input.valorEnDeal, empresaId: d.empresaId ?? null, fechaCobro: d.fechaCobro ?? null, quien, agregarRazonSocial: true,
         comentario: `Factura ${f.folio} traída de Alegra; el deal lo eligió ${quien.nombre}`,
       });
       await cerrar('resuelta', r.id);

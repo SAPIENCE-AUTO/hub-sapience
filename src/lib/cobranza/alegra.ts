@@ -22,6 +22,7 @@
 //   3. lo que le falta por facturar es exactamente el monto de la factura (y ningún deal aparece por nombre).
 // «Le cabe» = lo que le falta por facturar (precio − facturado, sin IVA) alcanza para el monto sin IVA de la factura, con $1 de tolerancia.
 import { esFacturaVigente, montoSinIva, type FacturaSuma } from './porDeal';
+import { montoEnElDeal } from './resumen';
 
 /** Cobranza lleva el seguimiento de las facturas desde la carga del seguimiento comercial (Excel del 1 de diciembre de 2026). Lo de antes que siga abierto en Alegra se revisa a mano. */
 export const DESDE_ALEGRA = '2026-12-01';
@@ -61,6 +62,8 @@ export interface FacturaAlegra {
   /** Con IVA, lo que paga el cliente antes de retenciones. */
   total: number;
   moneda: MonedaAlegra;
+  /** Pesos por unidad, como lo trae Alegra en las facturas en otra moneda que pesos. */
+  tipoDeCambio?: number | null;
   /** Las descripciones de los conceptos, juntas (de ahí salen el nombre del deal y la OC). */
   descripcion: string;
   /** OC del cliente, si viene en la descripción («PO 4500009876», «ODC:7000001234»). */
@@ -234,6 +237,7 @@ export function normalizarFacturaAlegra(raw: Record<string, any>): FacturaAlegra
     subtotal,
     total: redondear(Number(raw.total ?? 0)),
     moneda: monedaDe(raw.currency?.code ?? 'MXN'),
+    tipoDeCambio: Number(raw.currency?.exchangeRate) > 0 ? Number(raw.currency.exchangeRate) : null,
     descripcion,
     oc: ocDeTexto([descripcion, raw.observations, raw.anotation].filter(Boolean).join(' ')),
   };
@@ -282,8 +286,9 @@ export function planearAlegra(e: EntradaPlan): PlanAlegra {
   for (const p of e.procesos) {
     if (!p.dealId || !esFacturaVigente(p, e.hoy)) continue;
     const d = dealPorId.get(p.dealId);
-    if (!d || monedaDe(p.currency) !== monedaDe(d.moneda)) continue;
-    facturado.set(p.dealId, redondear((facturado.get(p.dealId) ?? 0) + montoSinIva(p)));
+    const suma = d ? montoEnElDeal(p, d.moneda) : null;
+    if (suma === null) continue;
+    facturado.set(p.dealId, redondear((facturado.get(p.dealId) ?? 0) + suma));
   }
   const faltaDe = (d: DealParaAlegra) => (d.precio && d.precio > 0 ? redondear(d.precio - (facturado.get(d.id) ?? 0)) : 0);
   const sumar = (dealId: string, monto: number) => facturado.set(dealId, redondear((facturado.get(dealId) ?? 0) + monto));
@@ -372,7 +377,8 @@ export function planearAlegra(e: EntradaPlan): PlanAlegra {
     const reemplazo = posibles.length === 1 && p.dealId ? posibles[0] : undefined;
     plan.anuladas.push({ procesoId: p.id, factura: f, reemplazo });
     // Cancelarla le devuelve al deal lo que tenía facturado con ella.
-    if (p.dealId && esFacturaVigente(p, e.hoy) && monedaDe(p.currency) === monedaDe(dealPorId.get(p.dealId)?.moneda)) sumar(p.dealId, -montoSinIva(p));
+    const sumaba = p.dealId && esFacturaVigente(p, e.hoy) ? montoEnElDeal(p, dealPorId.get(p.dealId)?.moneda) : null;
+    if (p.dealId && sumaba !== null) sumar(p.dealId, -sumaba);
     if (reemplazo && p.dealId) {
       usadas.add(reemplazo.id);
       const d = dealPorId.get(p.dealId);
@@ -527,6 +533,8 @@ export type AccionRevision = 'asignar' | 'ignorar' | 'cancelar' | 'dejar';
 
 /** Una factura de Alegra «Para revisar», como la ve la pantalla. */
 export interface PendienteAlegra {
+  /** Pesos por dólar según Alegra (solo facturas en dólares). */
+  tipoDeCambio?: number | null;
   alegraId: string;
   folio: string;
   motivo: MotivoRevision;

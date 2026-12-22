@@ -1,6 +1,6 @@
 // Facturación por deal: cuánto se ha facturado, cobrado y falta por facturar de cada deal, a partir de sus facturas (un proceso de cobranza = una factura).
 // Pura (sin React ni servidor) para probarla con fechas fijas. Todo en montos SIN IVA (el precio del deal es sin IVA); «hoy» llega de fuera, como en resumen.ts.
-import { montoSinIva, normalizarMoneda, tramoDe, type Moneda, type ProcesoResumen } from './resumen';
+import { montoEnElDeal, montoSinIva, normalizarMoneda, tramoDe, type Moneda, type ProcesoResumen } from './resumen';
 
 // El monto sin IVA vive en resumen.ts (lo usa también la pantalla general); se sigue exportando de aquí para quien ya lo importa.
 export { montoSinIva };
@@ -62,7 +62,7 @@ export interface ResumenDeal {
   sobrefacturado: boolean;
   /** Tiene proyectos y todos ya terminaron. */
   terminado: boolean;
-  /** Alguna factura vigente está en otra moneda que el deal: no suma y se avisa. */
+  /** Alguna factura vigente está en otra moneda que el deal y no tiene anotado su valor en la del deal: no suma y se avisa. */
   mezclaMonedas: boolean;
   /** Montos de la barra de avance, en el orden en que se pintan; `base` es el 100 % (el mayor entre el precio y lo facturado). */
   barra: { cobrado: number; atrasado: number; porVencer: number; porFacturar: number; base: number };
@@ -74,8 +74,8 @@ export function resumenDeDeal(deal: DealFacturable, facturas: FacturaSuma[], hoy
   let mezclaMonedas = false;
   for (const f of facturas) {
     if (!esFacturaVigente(f, hoy)) continue;
-    if (normalizarMoneda(f.currency) !== moneda) { mezclaMonedas = true; continue; }
-    const monto = montoSinIva(f);
+    const monto = montoEnElDeal(f, deal.currency);
+    if (monto === null) { mezclaMonedas = true; continue; }
     cuenta += 1;
     facturado += monto;
     const { tramo } = tramoDe(f, hoy);
