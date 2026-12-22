@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from 'zite-auth-sdk';
 import { getCollectionProcesses, getCobranzaDeals } from 'zite-endpoints-sdk';
 import { Button } from '@/components/ui/button';
@@ -24,6 +24,8 @@ import { useAlegraCobranza } from '@/components/cobranza/useAlegraCobranza';
 import TablaProcesos, { type ProcesoFila } from '@/components/cobranza/TablaProcesos';
 import TablaPorDeal from '@/components/cobranza/TablaPorDeal';
 import GraficaMensual from '@/components/cobranza/GraficaMensual';
+import BarraFiltros from '@/components/cobranza/BarraFiltros';
+import { SIN_FILTROS, aplicarFiltros, claveCliente, esDelMes, hayFiltros, type Filtros } from '@/lib/cobranza/filtros';
 import FacturaDetalle from '@/components/cobranza/FacturaDetalle';
 import FacturasDelDeal from '@/components/cobranza/FacturasDelDeal';
 import ElegirDealDialog from '@/components/cobranza/ElegirDealDialog';
@@ -109,8 +111,23 @@ export default function CobranzaPage() {
   // Alegra (docs/cobranza.md, «Alegra»): la línea de arriba, «Traer de Alegra» y «Para revisar»; lo que cambie en Cobranza recarga la lista.
   const alegra = useAlegraCobranza(cargar);
 
+  // La barra de filtros manda en las cifras, la gráfica y la lista; `mes` es el que se tocó en la gráfica y solo aparta la lista.
+  const [filtros, setFiltros] = useState<Filtros>(SIN_FILTROS);
+  const [mes, setMes] = useState<string | null>(null);
+  const lista = useRef<HTMLElement>(null);
+  // La lista queda debajo de las tarjetas y de «Para revisar»: al tocar un mes se baja hasta ella.
+  useEffect(() => { if (mes) lista.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [mes]);
+  const vistos = useMemo(() => aplicarFiltros(procesos, filtros, monedaElegida, hoy), [procesos, filtros, monedaElegida, hoy]);
+  const ponerFiltros = (f: Filtros) => { setFiltros(f); setMes(null); };
+  const ponerMoneda = (m: Moneda | null) => { setMonedaElegida(m); setMes(null); };
+  const clientes = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const x of [...procesos.map(p => p.client), ...deals.map(d => d.client)]) if (x && !m.has(claveCliente(x))) m.set(claveCliente(x), x.trim());
+    return [...m].map(([clave, nombre]) => ({ clave, nombre })).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  }, [procesos, deals]);
+
   // Si no hay nada por cobrar en pesos pero sí en dólares, se abre en dólares.
-  const moneda: Moneda = monedaElegida ?? (resumenPorCobrar(procesos, hoy, 'MXN').total === 0 && resumenPorCobrar(procesos, hoy, 'USD').total > 0 ? 'USD' : 'MXN');
+  const moneda: Moneda = monedaElegida ?? (resumenPorCobrar(vistos, hoy, 'MXN').total === 0 && resumenPorCobrar(vistos, hoy, 'USD').total > 0 ? 'USD' : 'MXN');
 
   // — Por factura —
   const enPagadas = filtro === 'cobrado';
@@ -119,45 +136,60 @@ export default function CobranzaPage() {
 
   const cuentas = useMemo(() => {
     const c: Record<string, number> = {};
-    for (const p of procesos) { const t = tramoDe(p, hoy).tramo; c[t] = (c[t] ?? 0) + 1; }
-    c.todos = procesos.length - (c.cobrado ?? 0);
+    for (const p of vistos) { const t = tramoDe(p, hoy).tramo; c[t] = (c[t] ?? 0) + 1; }
+    c.todos = vistos.length - (c.cobrado ?? 0);
     return c;
-  }, [procesos, hoy]);
+  }, [vistos, hoy]);
+
+  // Los contadores de la lista cuentan lo que la lista puede enseñar: con un mes tocado, solo lo de ese mes (ahí «Pendientes» incluye lo cobrado).
+  const cuentasLista = useMemo(() => {
+    if (!mes) return cuentas;
+    const c: Record<string, number> = {};
+    const delMes = vistos.filter(p => esDelMes(p, mes, moneda, hoy));
+    for (const p of delMes) { const t = tramoDe(p, hoy).tramo; c[t] = (c[t] ?? 0) + 1; }
+    c.todos = delMes.length;
+    return c;
+  }, [cuentas, vistos, mes, moneda, hoy]);
 
   const filtrados = useMemo(() => {
     const q = plano(busqueda.trim());
-    const visibles = procesos.filter(p => {
+    const visibles = vistos.filter(p => {
       const tramo = tramoDe(p, hoy).tramo;
-      if (filtro === 'todos' ? tramo === 'cobrado' : tramo !== filtro) return false;
+      // Con un mes de la gráfica, «Pendientes» enseña todo lo de ese mes, también lo ya cobrado.
+      if (mes && !esDelMes(p, mes, moneda, hoy)) return false;
+      if (filtro === 'todos' ? !mes && tramo === 'cobrado' : tramo !== filtro) return false;
       if (filtro === 'atrasado' && antiguedad && antiguedadDeProceso(p, hoy) !== antiguedad) return false;
       return !q || plano(`${p.projectCode ?? ''} ${p.client ?? ''} ${p.legalName ?? ''} ${p.dealName ?? ''} ${p.invoiceNumber ?? ''}`).includes(q);
     });
     return ordenarFacturas(visibles, hoy, orden);
-  }, [procesos, busqueda, filtro, antiguedad, orden, hoy]);
+  }, [vistos, mes, moneda, busqueda, filtro, antiguedad, orden, hoy]);
 
   // Lo que tardan en pagar, de la factura al cobro: lo que más sirve para planear el flujo.
-  const cobroTipico = useMemo(() => medianaDiasDeCobro(procesos.filter(p => tramoDe(p, hoy).tramo === 'cobrado')), [procesos, hoy]);
+  const cobroTipico = useMemo(() => medianaDiasDeCobro(vistos.filter(p => tramoDe(p, hoy).tramo === 'cobrado')), [vistos, hoy]);
   // La tarjeta de arriba cuenta una moneda a la vez, pero la lista trae las dos: se dice cuántas son de la otra para que las cuentas cuadren.
   const enOtraMoneda = filtrados.filter(p => normalizarMoneda(p.currency) !== moneda).length;
 
   // — Por deal —
   const resumenes = useMemo(() => ordenarDeals(agruparPorDeal(deals, procesos, hoy)), [deals, procesos, hoy]);
-  const global = useMemo(() => resumenGlobalDeals(resumenes, moneda), [resumenes, moneda]);
-  const globalOtra = useMemo(() => resumenGlobalDeals(resumenes, moneda === 'MXN' ? 'USD' : 'MXN'), [resumenes, moneda]);
+  // En «Por deal» aplican cliente y moneda; lo facturado de cada deal siempre se calcula con todas sus facturas.
+  const delCliente = useMemo(() => (filtros.clientes.length ? resumenes.filter(r => filtros.clientes.includes(claveCliente(r.deal.client))) : resumenes), [resumenes, filtros.clientes]);
+  const resumenesVistos = useMemo(() => (monedaElegida ? delCliente.filter(r => r.moneda === monedaElegida) : delCliente), [delCliente, monedaElegida]);
+  const global = useMemo(() => resumenGlobalDeals(delCliente, moneda), [delCliente, moneda]);
+  const globalOtra = useMemo(() => resumenGlobalDeals(delCliente, moneda === 'MXN' ? 'USD' : 'MXN'), [delCliente, moneda]);
   const terminados = useMemo(
     () => (['MXN', 'USD'] as Moneda[]).map(m => ({ moneda: m, ...resumenGlobalDeals(resumenes, m).terminadosConFalta })).filter(t => t.cuenta > 0),
     [resumenes],
   );
   const cuentasDeal = useMemo(() => {
-    const c: Record<FiltroDeals, number> = { todos: resumenes.length, falta_facturar: 0, con_atraso: 0, completos: 0 };
-    for (const f of ['falta_facturar', 'con_atraso', 'completos'] as const) c[f] = resumenes.filter(r => cumpleFiltroDeal(r, f)).length;
+    const c: Record<FiltroDeals, number> = { todos: resumenesVistos.length, falta_facturar: 0, con_atraso: 0, completos: 0 };
+    for (const f of ['falta_facturar', 'con_atraso', 'completos'] as const) c[f] = resumenesVistos.filter(r => cumpleFiltroDeal(r, f)).length;
     return c;
-  }, [resumenes]);
+  }, [resumenesVistos]);
   const dealsFiltrados = useMemo(() => {
     const q = plano(busqueda.trim());
-    return resumenes.filter(r => cumpleFiltroDeal(r, filtroDeal)
+    return resumenesVistos.filter(r => cumpleFiltroDeal(r, filtroDeal)
       && (!q || plano(`${r.deal.name ?? ''} ${r.deal.client ?? ''} ${r.deal.projects.map(p => p.projectCode).join(' ')}`).includes(q)));
-  }, [resumenes, busqueda, filtroDeal]);
+  }, [resumenesVistos, busqueda, filtroDeal]);
   const sinDeal = useMemo(() => procesos.filter(p => !p.dealId && tramoDe(p, hoy).tramo !== 'por_iniciar').length, [procesos, hoy]);
 
   // Este módulo solo aparece en el menú para Owner o Finanzas (Layout.tsx), pero el candado real está en cada endpoint.
@@ -165,7 +197,7 @@ export default function CobranzaPage() {
     return <div className="p-6"><p className="text-sm text-muted-foreground">No tienes permisos para ver este módulo.</p></div>;
   }
 
-  const activos = procesos.length - (cuentas.cobrado ?? 0);
+  const activos = vistos.length - (cuentas.cobrado ?? 0);
   const atrasados = cuentas.atrasado ?? 0;
   const dealSeleccionado = dealAbierto ? resumenes.find(r => r.deal.id === dealAbierto)?.deal : undefined;
 
@@ -199,21 +231,28 @@ export default function CobranzaPage() {
         </div>
       </div>
 
+      {!cargando && (
+        <BarraFiltros
+          filtros={filtros} onFiltros={ponerFiltros} moneda={monedaElegida} onMoneda={ponerMoneda}
+          clientes={clientes} empresas={empresas} porDeal={vista === 'deal'} hoy={hoy}
+        />
+      )}
+
       {/* En pantalla ancha, la tarjeta y la gráfica van lado a lado arriba; en pantalla chica la gráfica baja después de la lista (el trabajo está en la lista). */}
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         {!cargando && vista === 'factura' && (
           <>
             <div className="min-w-0">
               <ResumenPorCobrar
-                procesos={procesos} hoy={hoy} moneda={moneda} onMoneda={setMonedaElegida}
+                procesos={vistos} hoy={hoy} moneda={moneda} onMoneda={ponerMoneda}
                 filtro={filtro} onFiltro={cambiarFiltro} antiguedad={antiguedad} onAntiguedad={setAntiguedad}
               />
             </div>
-            <div className="min-w-0 order-last xl:order-none"><GraficaMensual procesos={procesos} hoy={hoy} moneda={moneda} /></div>
+            <div className="min-w-0 order-last xl:order-none"><GraficaMensual procesos={vistos} hoy={hoy} moneda={moneda} mes={mes} filtrada={hayFiltros(filtros, monedaElegida)} onMes={m => { setMes(x => (x === m ? null : m)); cambiarFiltro('todos'); }} /></div>
           </>
         )}
         {!cargando && vista === 'deal' && (
-          <div className="min-w-0 xl:col-span-2"><ResumenPorDeal resumen={global} otra={globalOtra} moneda={moneda} onMoneda={setMonedaElegida} /></div>
+          <div className="min-w-0 xl:col-span-2"><ResumenPorDeal resumen={global} otra={globalOtra} moneda={moneda} onMoneda={ponerMoneda} /></div>
         )}
         {!cargando && alegra.estado && alegra.estado.pendientes.length > 0 && (
           <div className="min-w-0 xl:col-span-2">
@@ -231,12 +270,12 @@ export default function CobranzaPage() {
           </div>
         )}
 
-        <section className="space-y-3 min-w-0 xl:col-span-2">
+        <section ref={lista} className="space-y-3 min-w-0 xl:col-span-2 scroll-mt-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               {vista === 'factura' ? (
                 <div className="inline-flex rounded-lg border border-border p-0.5 text-xs font-medium" role="group" aria-label="Lista de facturas">
-                  {([['todos', 'Pendientes', cuentas.todos ?? 0], ['cobrado', 'Pagadas', cuentas.cobrado ?? 0]] as [FiltroLista, string, number][]).map(([f, texto, cuenta]) => {
+                  {([['todos', 'Pendientes', cuentasLista.todos ?? 0], ['cobrado', 'Pagadas', cuentasLista.cobrado ?? 0]] as [FiltroLista, string, number][]).map(([f, texto, cuenta]) => {
                     const activa = (f === 'cobrado') === enPagadas;
                     return (
                       <button
@@ -273,9 +312,14 @@ export default function CobranzaPage() {
             )
           ) : (
             <div className="flex flex-wrap gap-1.5">
+              {vista === 'factura' && mes && (
+                <button type="button" onClick={() => setMes(null)} aria-label="Quitar el filtro del mes" className="inline-flex items-center gap-1.5 rounded-md border border-transparent px-2.5 py-1 text-xs font-medium text-white" style={{ backgroundColor: TEAL }}>
+                  Pago en {new Date(`${mes}-02T12:00:00`).toLocaleDateString('es-MX', { month: 'long', year: 'numeric' })}<X className="w-3 h-3" aria-hidden />
+                </button>
+              )}
               {vista === 'factura'
-                ? FICHAS.filter(f => f.id === 'todos' || f.id === filtro || (cuentas[f.id] ?? 0) > 0).map(f => (
-                    <Ficha key={f.id} activa={filtro === f.id && !(f.id === 'atrasado' && antiguedad)} onClick={() => { cambiarFiltro(f.id); setAntiguedad(null); }} texto={f.texto} cuenta={cuentas[f.id] ?? 0} />
+                ? FICHAS.filter(f => f.id === 'todos' || f.id === filtro || (cuentasLista[f.id] ?? 0) > 0).map(f => (
+                    <Ficha key={f.id} activa={filtro === f.id && !(f.id === 'atrasado' && antiguedad)} onClick={() => { cambiarFiltro(f.id); setAntiguedad(null); }} texto={f.texto} cuenta={cuentasLista[f.id] ?? 0} />
                   ))
                 : FICHAS_DEAL.map(f => (
                     <Ficha key={f.id} activa={filtroDeal === f.id} onClick={() => setFiltroDeal(f.id)} texto={f.texto} cuenta={cuentasDeal[f.id]} />

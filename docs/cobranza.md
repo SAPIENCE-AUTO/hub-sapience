@@ -48,6 +48,10 @@ Botón **«Mover a otro deal»** en el encabezado del detalle de la factura, jun
 
 `deal_subtotal` (`dealSubtotal`) guarda el valor **sin IVA en la moneda del deal** de una factura emitida en otra (p. ej. en USD a un deal en MXN). Con él cuenta en «Por deal», en la pestaña Facturación y en lo que Alegra considera ya facturado (`montoEnElDeal` en `src/lib/cobranza/resumen.ts`); sin él no suma y se avisa. Se anota o corrige en la factura («Valor sin IVA en pesos/dólares»; vacío lo borra). Los totales de «Por factura» siguen en la moneda de cada factura. La columna la crea `server/scripts/add-cobranza-valor-en-deal.ts` (no se ejecuta solo; va antes de subir el código). Alegra no cuelga sola una factura en un deal de otra moneda; desde «Para revisar» sí se puede elegir uno, confirmando su valor en la moneda del deal (para una factura en dólares viene calculado con el tipo de cambio de Alegra).
 
+## Filtros
+
+Una barra (`components/cobranza/BarraFiltros.tsx`, lógica pura en `src/lib/cobranza/filtros.ts`) que manda en las cifras, la gráfica y la lista: periodo (presets o fechas a mano) por **fecha de pago** (la real si ya se cobró; si no, la prevista) o **de factura**, clientes, moneda y empresa operadora. Con un periodo puesto, una factura sin esa fecha no entra. Tocar un mes de la gráfica aparta en la lista lo de ese mes (de pago, pendiente y cobrado). En «Por deal» solo aplican cliente y moneda, y lo facturado de cada deal se calcula siempre con todas sus facturas. No se guardan entre visitas. Pruebas: `server/scripts/test-cobranza-filtros.ts`.
+
 ## Alegra: las facturas de AGC llegan solas (dic 2026)
 
 Cada mañana el Hub **lee** el Alegra de AGC y pone al día Cobranza. Solo consulta: nunca crea, cambia ni cancela nada en Alegra. EME no se lee (sus facturas se siguen capturando a mano) y lo que AGC le factura a una empresa del grupo (el RFC de una empresa operadora del Hub) no cuenta.
