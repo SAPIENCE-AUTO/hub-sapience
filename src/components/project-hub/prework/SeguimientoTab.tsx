@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { Bell, BellOff, Check, FileText, Mail, MessageSquare, Star } from 'lucide-react';
+import { AlertTriangle, Bell, BellOff, Check, CircleDashed, FileText, Mail, MessageSquare, Star, Users, type LucideIcon } from 'lucide-react';
 import { TEXTO_RECORDATORIOS, textoDeAvisos, type EstadoDeAvisos } from '@/lib/prework/avisos';
 import {
   createPreworkSeguimiento, getPreworkMisiones, getPreworkParticipacionStatus, getPreworkPerfilesEstudio, getPreworkRespuestas, getPreworkSeguimientos,
@@ -19,8 +19,9 @@ import {
 } from '@/lib/prework/panel';
 import { ParticipanteDetailDialog, type ParticipanteFila } from '../ParticipanteDetailDialog';
 import { BotonFichasPdf, FichaDialog } from './FichaDialog';
+import { COLOR_SITUACION } from './colores';
 
-const COLOR_SITUACION: Record<Exclude<Situacion, 'fuera'>, string> = { atrasada: '#C0392B', al_dia: '#257E55', sin_entrar: '#8b93a1' };
+// Los colores de cómo va cada persona salen de ./colores, los mismos de las tarjetas de la entrada de Prework.
 const SIN_MISION = '__ninguna__';
 
 /** Un punto por día: entregó todo (verde con palomita), una parte (media de oro), pendiente (anillo rojo), todavía no se abre (gris) o no ha entrado (guion). */
@@ -223,11 +224,13 @@ export function SeguimientoTab({ estudioId, estudioNombre }: { estudioId: string
   const opcionesFollowUp = followUp ? misionesParaFollowUp(followUp, misiones, entregasLigeras) : null;
 
   const { resumen, dias, filas } = seguimiento;
-  const tarjetas: { rotulo: string; valor: number; rojo?: boolean }[] = [
-    { rotulo: 'Personas', valor: resumen.personas },
-    { rotulo: 'Al día', valor: resumen.alDia },
-    { rotulo: 'Atrasadas', valor: resumen.atrasadas, rojo: resumen.atrasadas > 0 },
-    { rotulo: 'Sin entrar', valor: resumen.sinEntrar },
+  // Cada número con el color de su situación, el mismo de las tarjetas de la entrada y de la barra (teal para el total), y su
+  // ícono, para que no dependa solo del color. Atrasadas se pinta de rojo solo cuando hay alguien atrasado.
+  const tarjetas: { rotulo: string; valor: number; color: string; icono: LucideIcon; rojo?: boolean }[] = [
+    { rotulo: 'Personas', valor: resumen.personas, color: '#0F3D4D', icono: Users },
+    { rotulo: 'Al día', valor: resumen.alDia, color: COLOR_SITUACION.al_dia, icono: Check },
+    { rotulo: 'Atrasadas', valor: resumen.atrasadas, color: COLOR_SITUACION.atrasada, icono: AlertTriangle, rojo: resumen.atrasadas > 0 },
+    { rotulo: 'Sin entrar', valor: resumen.sinEntrar, color: COLOR_SITUACION.sin_entrar, icono: CircleDashed },
   ];
 
   return (
@@ -249,12 +252,24 @@ export function SeguimientoTab({ estudioId, estudioNombre }: { estudioId: string
       {!loading && (
         <>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {tarjetas.map((t) => (
-              <div key={t.rotulo} className="rounded-md border bg-muted/20 px-3 py-2">
-                <p className={`text-2xl font-bold tabular-nums ${t.rojo ? 'text-[#C0392B]' : 'text-[#0F3D4D]'}`}>{t.valor}</p>
-                <p className="text-xs text-muted-foreground">{t.rotulo}</p>
-              </div>
-            ))}
+            {tarjetas.map((t) => {
+              const Icono = t.icono;
+              return (
+                <div
+                  key={t.rotulo}
+                  className="flex items-center gap-3 rounded-lg border bg-white px-3 py-2.5"
+                  style={t.rojo ? { borderColor: `${t.color}55`, backgroundColor: 'hsl(0 72% 97%)' } : undefined}
+                >
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white" style={{ backgroundColor: t.color }} aria-hidden>
+                    <Icono className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className={`text-2xl font-bold leading-none tabular-nums ${t.rojo ? 'text-[#C0392B]' : 'text-[#0F3D4D]'}`}>{t.valor}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{t.rotulo}</p>
+                  </div>
+                </div>
+              );
+            })}
           </div>
           <p className="text-xs text-muted-foreground">{textoDeResumenSeguimiento(resumen)}</p>
           <p className="flex items-start gap-1 text-xs text-muted-foreground"><Bell className="mt-0.5 h-3 w-3 shrink-0" />{TEXTO_RECORDATORIOS}</p>

@@ -2049,6 +2049,118 @@ const programados = await import('../preworkAvisosProgramados');
   await pg.query(`update prework_estudios set activo = true where id = any($1::uuid[])`, [prendidosAntes]);
 }
 
+// ═══ O. La entrada de Prework en tarjetas (getPreworkEstudios + src/lib/prework/panel.ts) ═══
+// Sergio (21-dic-2026): «me aparecen en lista y es confuso». Cada estudio va en una tarjeta con su plan, su gente, cómo va y la
+// última entrega; el servidor manda los números y panel.ts los vuelve texto.
+console.log('\n— la entrada de Prework en tarjetas —');
+{
+  await prueba('tarjetas: el plan, la última entrega, cómo va la gente y el orden, en palabras', () => {
+    const plan = (misionesPublicadas: number, misionesBorrador: number, dias: number, totalMisiones = misionesPublicadas + misionesBorrador) =>
+      panel.textoDelPlan({ misionesPublicadas, misionesBorrador, dias, totalMisiones });
+    assert.equal(plan(6, 0, 3), '6 misiones en 3 días');
+    assert.equal(plan(1, 0, 1), '1 misión en 1 día');
+    assert.equal(plan(6, 2, 3), '6 misiones en 3 días · 2 borradores');
+    assert.equal(plan(0, 1, 0), 'Nada publicado todavía · 1 borrador');
+    assert.equal(plan(0, 0, 0), 'Todavía no tiene misiones');
+    assert.equal(plan(0, 0, 0, 2), 'Sin misiones publicadas', 'solo archivadas');
+    assert.equal(panel.diasDelPlan([
+      { modoProgramacion: 'relativo_inicio', diaRelativo: 1 }, { modoProgramacion: 'relativo_inicio', diaRelativo: 2 },
+      { modoProgramacion: 'relativo_inicio', diaRelativo: 2 }, { modoProgramacion: 'fecha_fija', fechaLanzamiento: '2026-12-24' },
+      { modoProgramacion: 'fecha_fija', fechaLanzamiento: '2026-12-24T00:00:00Z' }, { modoProgramacion: 'fecha_fija', fechaLanzamiento: '2026-12-26' },
+    ]), 4, 'dos días relativos y dos fechas fijas, como cuenta la guía');
+    const ahora = new Date('2026-12-21T18:00:00Z');
+    assert.equal(panel.textoDeUltimaEntrega({ entregas: 0 }, ahora), 'Sin entregas todavía');
+    assert.equal(panel.textoDeUltimaEntrega({ entregas: 3, ultimaEntregaAt: '2026-12-21T16:00:00Z' }, ahora), 'Última entrega: hace 2 h');
+    assert.equal(panel.textoDeUltimaEntrega({ entregas: 3, ultimaEntregaAt: '2026-12-10T16:00:00Z' }, ahora), 'Última entrega: 10 dic');
+    assert.equal(panel.fechaCortaDeMomento('2026-12-16T03:00:00Z'), '15 dic', 'la fecha de México, no la de Londres');
+    assert.equal(panel.fechaCortaDeMomento(undefined), '');
+    const resumen = { personas: 5, entraron: 3, alDia: 1, atrasadas: 2, sinEntrar: 2, fuera: 0 };
+    assert.deepEqual(panel.chipsDeSeguimiento(resumen).map((c) => c.texto), ['1 al día', '2 sin entrar', '2 atrasadas'], 'el gris en medio del verde y el rojo');
+    assert.deepEqual(panel.chipsDeSeguimiento({ ...resumen, alDia: 0, atrasadas: 1, sinEntrar: 0, fuera: 1 }).map((c) => c.texto), ['1 atrasada', '1 fuera']);
+    assert.deepEqual(panel.chipsDeSeguimiento({ personas: 0, entraron: 0, alDia: 0, atrasadas: 0, sinEntrar: 0, fuera: 0 }), []);
+    assert.deepEqual(panel.barraDeSeguimiento({ ...resumen, fuera: 4 }), [
+      { clave: 'al_dia', n: 1, pct: 20 }, { clave: 'sin_entrar', n: 2, pct: 40 }, { clave: 'atrasada', n: 2, pct: 40 },
+    ], 'quien está fuera no entra en la barra');
+    assert.deepEqual(panel.barraDeSeguimiento({ personas: 3, entraron: 3, alDia: 2, atrasadas: 1, sinEntrar: 0, fuera: 0 }).map((t) => [t.clave, t.pct]), [['al_dia', 66.7], ['atrasada', 33.3]]);
+    assert.deepEqual(panel.barraDeSeguimiento({ personas: 0, entraron: 0, alDia: 0, atrasadas: 0, sinEntrar: 0, fuera: 2 }), []);
+    const conPasos = (...tipos: string[]) => ({ pasos: tipos.map((tipo, i) => pasoNuevo(tipo as any, `p${i + 1}`)) });
+    assert.deepEqual(panel.tiposDeMision(conPasos('foto', 'texto', 'foto', 'voz')), ['foto', 'texto', 'voz'], 'sin repetir, en su orden');
+    assert.equal(panel.textoDeDia([]), '0 misiones');
+    assert.match(panel.textoDeDia([conPasos('foto', 'texto')]), /^1 misión · unos \d+ min por persona$/);
+    assert.match(panel.textoDeDia([conPasos('foto'), conPasos('voz')]), /^2 misiones · unos \d+ min por persona$/);
+    const orden = panel.ordenarEstudios([
+      { nombre: 'Viejo apagado', activo: false, createdAt: '2026-09-01T00:00:00Z' },
+      { nombre: 'Viejo activo', activo: true, createdAt: '2026-10-01T00:00:00Z' },
+      { nombre: 'Nuevo apagado', activo: false, createdAt: '2026-12-20T00:00:00Z' },
+      { nombre: 'Nuevo activo', activo: true, createdAt: '2026-12-01T00:00:00Z' },
+    ]).map((e) => e.nombre);
+    assert.deepEqual(orden, ['Nuevo activo', 'Viejo activo', 'Nuevo apagado', 'Viejo apagado'], 'los activos primero, el más nuevo arriba');
+  });
+
+  await prueba('tarjetas con la base: getPreworkEstudios manda el plan publicado, la gente, cómo va, las entregas y el análisis de cada estudio', async () => {
+    const proyT = await una(`insert into projects (project_code, full_name, status) values ('PRY-902', 'Tarjetas 2027', 'En curso') returning id`);
+    const uno: any = await ep.estudioCrear.run({ proyectoId: proyT.id, nombre: 'Oleada 1' }, equipo);
+    const dos: any = await ep.estudioCrear.run({ proyectoId: proyT.id, nombre: 'Oleada 2', idioma: 'en' }, equipo);
+    await ep.estudioActualizar.run({ id: dos.id, activo: false }, equipo);
+    const mision = async (titulo: string, prog: Record<string, unknown>, estado = 'publicada') =>
+      ((await ep.crear.run({ estudioId: uno.id, mision: { ...refri, titulo, ...prog, estado } }, equipo)) as { id: string }).id;
+    const m1 = await mision('Tu refri', { modoProgramacion: 'relativo_inicio', diaRelativo: 1 });
+    await mision('Tu desayuno', { modoProgramacion: 'relativo_inicio', diaRelativo: 2 });
+    await mision('Tu súper', { modoProgramacion: 'relativo_inicio', diaRelativo: 3 });
+    await mision('Navidad en casa', { modoProgramacion: 'fecha_fija', fechaLanzamiento: sumarDias(hoy, 3) });
+    await mision('Borrador', { modoProgramacion: 'relativo_inicio', diaRelativo: 1 }, 'borrador');
+    await mision('Archivada', { modoProgramacion: 'relativo_inicio', diaRelativo: 2 }, 'archivada');
+    const alta = async (nombre: string, a: { fechaInicio?: string; incluido?: boolean }) => {
+      const p = await una(`insert into prework_participantes (email, nombre) values ($1, $2) returning id`, [`${nombre.toLowerCase()}.tarjeta@ejemplo.test`, nombre]);
+      await pg.query(
+        `insert into prework_asignaciones (prework_participante_id, prework_estudio_id, invitado_at, fecha_inicio, incluido) values ($1, $2, now(), $3, $4)`,
+        [p.id, uno.id, a.fechaInicio ?? null, a.incluido ?? true],
+      );
+      return p.id as string;
+    };
+    const ana = await alta('Ana', { fechaInicio: ayer });
+    await alta('Beto', { fechaInicio: sumarDias(hoy, -3) });
+    await alta('Caro', {});
+    await alta('Dani', { fechaInicio: ayer, incluido: false });
+    await pg.query(
+      `insert into prework_respuestas (mision_id, prework_participante_id, prework_estudio_id, estado, entregada_at) values ($1, $2, $3, 'entregada', $4)`,
+      [m1, ana, uno.id, `${ayer}T20:00:00Z`],
+    );
+    await pg.query(`update prework_estudios set analisis_at = '2026-12-16T03:00:00Z' where id = $1`, [uno.id]);
+
+    const r: any = await ep.estudios.run({ proyectoId: proyT.id }, equipo);
+    assert.equal(r.estudios.length, 2);
+    const a = r.estudios.find((e: any) => e.id === uno.id);
+    assert.equal(a.activo, true);
+    assert.equal(a.idioma, 'es');
+    assert.equal(a.totalMisiones, 6, 'todas, también el borrador y la archivada');
+    assert.equal(a.misionesPublicadas, 4);
+    assert.equal(a.misionesBorrador, 1);
+    assert.equal(a.dias, 4, 'tres días relativos y una fecha fija');
+    assert.equal(a.totalParticipantes, 3, 'quien está excluida no cuenta');
+    assert.equal(a.entregas, 1);
+    assert.equal(a.ultimaEntregaAt, new Date(`${ayer}T20:00:00Z`).toISOString());
+    assert.equal(a.analisisAt, '2026-12-16T03:00:00.000Z');
+    assert.deepEqual(a.seguimiento, { personas: 3, entraron: 2, alDia: 1, atrasadas: 1, sinEntrar: 1, fuera: 1 });
+    assert.equal(panel.textoDelPlan(a), '4 misiones en 4 días · 1 borrador');
+    assert.deepEqual(panel.chipsDeSeguimiento(a.seguimiento).map((c) => c.texto), ['1 al día', '1 sin entrar', '1 atrasada', '1 fuera']);
+    const b = r.estudios.find((e: any) => e.id === dos.id);
+    assert.equal(b.activo, false);
+    assert.equal(b.idioma, 'en');
+    assert.deepEqual(
+      { misiones: b.totalMisiones, publicadas: b.misionesPublicadas, dias: b.dias, entregas: b.entregas, gente: b.totalParticipantes },
+      { misiones: 0, publicadas: 0, dias: 0, entregas: 0, gente: 0 },
+    );
+    assert.equal(b.ultimaEntregaAt, undefined);
+    assert.equal(b.analisisAt, undefined);
+    assert.deepEqual(b.seguimiento, { personas: 0, entraron: 0, alDia: 0, atrasadas: 0, sinEntrar: 0, fuera: 0 });
+    assert.equal(panel.textoDelPlan(b), 'Todavía no tiene misiones');
+    assert.deepEqual(panel.ordenarEstudios(r.estudios).map((e: any) => e.nombre), ['Oleada 1', 'Oleada 2']);
+    const vacio: any = await ep.estudios.run({ proyectoId: (await una(`insert into projects (project_code, full_name, status) values ('PRY-903', 'Sin prework', 'En curso') returning id`)).id }, equipo);
+    assert.deepEqual(vacio.estudios, [], 'un proyecto sin prework');
+  });
+}
+
 console.log(`\n${n - fallas} de ${n} pruebas pasaron${fallas ? `, ${fallas} FALLARON` : ''}`);
 await pg.close();
 process.exit(fallas ? 1 : 0);

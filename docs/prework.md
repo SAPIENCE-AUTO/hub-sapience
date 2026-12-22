@@ -23,9 +23,9 @@ El equipo arma un plan por días con misiones hechas de pasos; cada participante
 | Endpoints del participante (públicos, con su token) | `preworkPedirCodigo`, `preworkEntrarConCodigo`, `preworkGetMisiones`, `preworkSubmitRespuesta`, `preworkGetFeedSocial`, `preworkReaccionarRespuesta`, `preworkGetAblyToken` |
 | Endpoints del equipo | `getPreworkEstudios`, `createPreworkEstudio`, `updatePreworkEstudio`, `getPreworkMisiones`, `createPreworkMision`, `updatePreworkMision`, `getPreworkRespuestas`, `transcribirPreworkRespuesta`, `analizarPreworkRespuesta`, `analizarPreworkEstudio`, `preworkInvitarParticipantes`, `getPreworkParticipacionStatus`, `getPreworkParticipantesCandidatos`, `generatePreworkPlan` (streaming), `getPreworkInsumos`, `savePreworkInsumos`, tags, seguimientos… |
 | Portal del participante (sharpli.mx) | `src/pages/Prework{Login,Home,Mision}Page.tsx`, `src/components/prework/captura/*`, rutas en `src/SoloFormularios.tsx` (y las mismas en `App.tsx` para probar en el dominio del Hub) |
-| Panel del equipo (Tools → Prework), cinco secciones | `src/components/project-hub/PreworkPanel.tsx` (las pestañas), `PreworkMisionesTab.tsx` (Plan), `PreworkParticipantesTab.tsx` (Personas), `prework/SeguimientoTab.tsx`, `prework/MaterialTab.tsx`, `prework/AnalisisTab.tsx`; piezas en `prework/*` (`ArmarConIA.tsx` es el panel de insumos y propuesta, `FilaEntrega.tsx`, `AnalisisDelEstudio.tsx`, `EntregaPorPasos.tsx`); la lógica pura (plan por días, seguimiento persona por día, fotos y grabaciones con sus filtros) en `src/lib/prework/panel.ts` |
+| Panel del equipo (Tools → Prework), cinco secciones | `src/components/project-hub/PreworkPanel.tsx` (la entrada con una tarjeta por estudio, `prework/EstudioCard.tsx`, y las pestañas de un estudio), `prework/colores.ts` (el lenguaje de color de toda la sección), `PreworkMisionesTab.tsx` (Plan), `PreworkParticipantesTab.tsx` (Personas), `prework/SeguimientoTab.tsx`, `prework/MaterialTab.tsx`, `prework/AnalisisTab.tsx`; piezas en `prework/*` (`ArmarConIA.tsx` es el panel de insumos y propuesta, `FilaEntrega.tsx`, `AnalisisDelEstudio.tsx`, `EntregaPorPasos.tsx`); la lógica pura (plan por días, seguimiento persona por día, fotos y grabaciones con sus filtros) en `src/lib/prework/panel.ts` |
 | Tablas | `server/scripts/add-prework-tables.ts` (las crea) + `server/scripts/add-prework-v2.ts` (esta versión) + `server/scripts/add-prework-v3.ts` (los insumos de «Armar con IA») + `server/scripts/add-prework-v4.ts` (la estrella de inspirador) + `add-prework-v5.ts` (el análisis guardado) + `add-prework-v6.ts` (el idioma) + `add-prework-v7.ts` (los recordatorios). No salen de `generate.py`. |
-| Pruebas | `server/scripts/test-prework.ts` (102 pruebas con PGlite, correo, Storage e IA simulados, datos inventados), `test-prework-portal.ts` (la lógica pura del celular y los textos en los tres idiomas, 31), `test-prework-idioma.ts` (el idioma de punta a punta con PGlite, 15) y `test-prework-guia.ts` (la guía en Word y PDF, 11) |
+| Pruebas | `server/scripts/test-prework.ts` (104 pruebas con PGlite, correo, Storage e IA simulados, datos inventados), `test-prework-portal.ts` (la lógica pura del celular y los textos en los tres idiomas, 31), `test-prework-idioma.ts` (el idioma de punta a punta con PGlite, 15) y `test-prework-guia.ts` (la guía en Word y PDF, 11) |
 | Recordatorios por correo (salen solos cada mañana) | la regla en `src/lib/prework/avisos.ts`, el envío en `src/serverUtils/prework/avisos.ts`, la vuelta cada 10 minutos en `server/preworkAvisosProgramados.ts` (la arranca `server/index.ts`, solo en Render); a mano o en simulacro, `server/scripts/send-prework-reminders.ts` |
 
 Quién ve Prework en Tools: `TOOLS_ALLOWED_EMAILS` en `src/pages/ProjectHubPage.tsx` (hoy solo Sergio y Luis).
@@ -134,6 +134,37 @@ a quien ya se fue.
   usa.
 
 ## El panel del equipo: cinco secciones
+
+**La entrada (21-dic-2026, «me aparecen en lista y es confuso»).** Tools → Prework muestra una tarjeta por estudio
+(`prework/EstudioCard.tsx`), los activos primero y el más nuevo arriba (`ordenarEstudios`). Cada tarjeta: el encabezado de
+color con el nombre, «Activo» o «Inactivo», el idioma y la fecha; el plan con un cuadrito teal por día («6 misiones en 3 días ·
+2 borradores», `textoDelPlan`; los días son los que tienen algo publicado, igual que en la guía); personas, cuántas entraron y
+cuántas entregas; cómo va la gente en una barra con su leyenda («7 al día · 2 sin entrar · 3 atrasadas», `barraDeSeguimiento`
+y `chipsDeSeguimiento`; quien está fuera no entra en la barra); la última entrega y la fecha del último análisis. Todo sale de
+`getPreworkEstudios` en cuatro consultas por proyecto (estudios, misiones, asignaciones y entregas), con el mismo
+`armarSeguimiento` de la pestaña Seguimiento. «Nuevo prework» abre una ventanita con el nombre y el idioma y deja el estudio
+abierto en su Plan. Dentro de un estudio, arriba, el mismo color de su tarjeta, el idioma, el interruptor Activo / Inactivo
+(antes se cambiaba con un clic en la pastilla de la lista, sin aviso) y las cinco secciones como fichas de carpeta con su número
+(misiones del plan, personas invitadas, atrasadas en rojo si hay, entregas); los números se refrescan al cambiar de sección.
+
+**El color es lenguaje (21-dic-2026, «no color por color mismo sino para organizar, ordenar, separar visualmente»).** Cada color
+tiene un solo trabajo en toda la sección y siempre va con su texto o su ícono (en el equipo hay una persona daltónica); todo
+está en `prework/colores.ts`:
+
+| Color | Quiere decir | Dónde |
+| --- | --- | --- |
+| Teal | la estructura y lo que está vivo | encabezado de un estudio activo, el cuadrito de cada día del plan, la sección en la que estás |
+| Azul | fotos | pastillas de cada misión en el Plan, vista «Fotos» de Material |
+| Dorado | voz y video | pastillas del Plan, vista «Voz y video» de Material (de fondo, con letra oscura: sobre blanco no se lee) |
+| Teal claro | texto y preguntas (texto, escala, opciones, ordenar) | pastillas del Plan, vista «Texto» de Material |
+| Verde, gris, rojo | al día, sin entrar, atrasada | barra de la tarjeta, números de Seguimiento, cuadrícula |
+| Verde, gris punteado, neutro | publicada, borrador, archivada | pastillas y bordes de las misiones del Plan |
+
+Medido con la simulación de daltonismo del Hub (la de `server/scripts/test-colores-reclutadores.ts`): las tres familias de
+material se separan por 27 o más; el verde y el rojo quedan en 7.3 («apenas»), por eso en la barra el gris va en medio y cada
+color lleva su número y su nombre. En el Plan cada día va en su caja con su número, sus misiones y los minutos por persona
+(`textoDeDia`); cada misión con una pastilla por tipo de paso del color de su familia (`tiposDeMision`); el borrador con borde
+punteado y «Nadie la ve todavía»; las archivadas aparte, en gris.
 
 Tools → Prework → un estudio. Cada sección tiene un solo trabajo, en el orden en que se usa un prework (antes «Entregas»
 mezclaba filtros, vistas, segmentación, comparación y el análisis en una misma pantalla):
@@ -450,7 +481,8 @@ al final, con las misiones creadas tal cual), y lo que no se puede leer (qué tr
 grabación que el transcriptor «oye» como «Он былем.» marcada y sin reintento, el brillo de fotos negras, grises y de noche
 hechas con sharp, la copia de 1024 para la IA, el análisis de una entrega con las fotos como imagen y la referencia, el de una
 entrega sin nada legible que no llama a la IA, el del estudio en streaming con lo ilegible unido y el tope de 40 fotos), y el
-panel en cinco secciones (la cuadrícula de Seguimiento con personas al día, atrasadas, sin entrar y fuera, misiones relativas y
+panel en cinco secciones (la entrada en tarjetas: el plan, la gente, la barra de cómo va con el gris en medio, la última entrega, el
+análisis, el orden de los estudios y `getPreworkEstudios` con la base; la cuadrícula de Seguimiento con personas al día, atrasadas, sin entrar y fuera, misiones relativas y
 fijas, un diario que cuenta una vez; las fotos y grabaciones de las entregas reales con quién, misión, paso, día, línea, «oscura»
 y «sin voz»; los filtros y la búsqueda sin acentos; la estrella que se pone y se quita y vuelve en el estatus), y las etapas 2 y 3
 (el análisis que se guarda y vuelve con su fecha y cuántas entregas nuevas hay, y el aviso si falta la v5; «Texto» por pregunta,

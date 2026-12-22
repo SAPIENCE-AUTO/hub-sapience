@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { getPreworkMisiones, createPreworkMision, updatePreworkMision } from 'zite-endpoints-sdk';
-import { Archive, CalendarDays, ChevronDown, Eye, Plus, Repeat, Send, Sparkles, Wand2 } from 'lucide-react';
+import { Archive, CalendarDays, ChevronDown, Clock, Eye, Plus, Repeat, Send, Sparkles, Wand2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -11,14 +11,17 @@ import {
 } from '@/components/ui/alert-dialog';
 import { PLAN_TRES_DIAS, plantilla, plantillas } from '@/lib/prework/plantillas';
 import { NOMBRE_IDIOMA, type Idioma } from '@/lib/prework/idioma';
+import { PASOS, minutosDePasos, type TipoPaso } from '@/lib/prework/tipos';
+import { TEAL } from '@/lib/toolColors';
 import {
   editorDesdeMision, editorDesdePlantilla, editorVacio, ETIQUETA_ESTADO, etiquetaDeDia, misionConEstado, misionesDelPlanDeTresDias,
-  planDeMisiones, resumenDeTarjeta, textoDeEntregas, ultimoDia, type EditorEstado, type MisionPanel, type MisionParaGuardar,
+  planDeMisiones, textoDeDia, textoDeEntregas, tiposDeMision, ultimoDia, type EditorEstado, type MisionPanel, type MisionParaGuardar,
 } from '@/lib/prework/panel';
 import { ArmarConIA } from './prework/ArmarConIA';
 import { BajarGuia } from './prework/BajarGuia';
 import { EditorMision } from './prework/EditorMision';
 import { COLOR_ESTADO_MISION, ICONO_PASO } from './prework/iconos';
+import { FAMILIA, FAMILIA_DE_PASO, FONDO_ACTIVO, FONDO_DIA, TINTA_ACTIVO } from './prework/colores';
 
 // 'en-CA' da YYYY-MM-DD; con la hora de México para no adelantar el día desde media tarde (UTC-6).
 const hoyMexico = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
@@ -31,33 +34,55 @@ function PastillaEstado({ estado }: { estado: string }) {
   );
 }
 
-function TarjetaMision({ m, onAbrir, onPublicar, onArchivar }: { m: MisionPanel; onAbrir: () => void; onPublicar: () => void; onArchivar: () => void }) {
-  const iconos = [...new Set(m.pasos.map((p) => p.tipo))].slice(0, 4);
+/** Lo que pide un paso, del color de su familia de material (fotos azul, voz y video dorado, texto teal), con su ícono y su nombre. */
+function PastillaMaterial({ tipo }: { tipo: TipoPaso }) {
+  const f = FAMILIA[FAMILIA_DE_PASO[tipo]];
+  const Icono = ICONO_PASO[tipo];
   return (
-    <div className="flex flex-col rounded-lg border bg-white shadow-sm transition-shadow hover:shadow-md">
-      <button type="button" onClick={onAbrir} className="flex-1 space-y-2 p-3 text-left">
+    <span className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold" style={{ backgroundColor: f.fondo, color: f.tinta }}>
+      <Icono className="h-3.5 w-3.5" aria-hidden />
+      {PASOS[tipo].nombre}
+    </span>
+  );
+}
+
+const CLASE_PROPIEDAD = 'inline-flex items-center gap-1 rounded-full border bg-white px-2 py-0.5 text-[10px] font-semibold text-muted-foreground';
+
+function TarjetaMision({ m, onAbrir, onPublicar, onArchivar }: { m: MisionPanel; onAbrir: () => void; onPublicar: () => void; onArchivar: () => void }) {
+  const tipos = tiposDeMision(m);
+  const minutos = m.pasos.length ? minutosDePasos(m.pasos) : 0;
+  // Un borrador todavía no lo ve nadie: borde punteado y fondo un poco gris, además de su pastilla.
+  const borrador = m.estado === 'borrador';
+  return (
+    <div className={`flex flex-col rounded-lg border shadow-sm transition-shadow hover:shadow-md ${borrador ? 'border-dashed border-[#8b93a1] bg-white/70' : 'bg-white'}`}>
+      {/* Un botón centra su contenido a lo alto: en una fila con tarjetas más altas, el texto se quedaría a media tarjeta. */}
+      <button type="button" onClick={onAbrir} className="flex flex-1 flex-col justify-start gap-2 p-3 text-left">
         <div className="flex items-start justify-between gap-2">
           <p className="text-sm font-semibold leading-5">{m.titulo || 'Sin título'}</p>
           <PastillaEstado estado={m.estado} />
         </div>
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="flex items-center gap-0.5">
-            {iconos.map((t) => { const I = ICONO_PASO[t]; return <I key={t} className="h-3.5 w-3.5 text-[#0F3D4D]" />; })}
-          </span>
-          <span>{resumenDeTarjeta(m)}</span>
+        <div className="flex flex-wrap items-center gap-1">
+          {tipos.length ? tipos.map((t) => <PastillaMaterial key={t} tipo={t} />) : <span className="text-xs text-muted-foreground">Sin pasos</span>}
+          {minutos > 0 && (
+            <span className="ml-0.5 inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+              <Clock className="h-3 w-3" aria-hidden />{minutos} min
+            </span>
+          )}
         </div>
         {m.instruccion && <p className="line-clamp-2 text-xs text-muted-foreground">{m.instruccion}</p>}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {m.permiteVarias && <span className="inline-flex items-center gap-1 rounded-full bg-[#F4C025]/20 px-2 py-0.5 text-[10px] font-semibold text-[#0A303D]"><Repeat className="h-3 w-3" />Diario</span>}
-          {m.visibilidad === 'social' && <span className="inline-flex items-center gap-1 rounded-full bg-[#1795D3]/15 px-2 py-0.5 text-[10px] font-semibold text-[#0F3D4D]"><Eye className="h-3 w-3" />Los demás la ven</span>}
-          {m.modoProgramacion === 'fecha_fija' && <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground"><CalendarDays className="h-3 w-3" />{etiquetaDeDia(m).replace(/^Día \d+ · /, '')}</span>}
-        </div>
+        {(m.permiteVarias || m.visibilidad === 'social' || m.modoProgramacion === 'fecha_fija') && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {m.permiteVarias && <span className={CLASE_PROPIEDAD}><Repeat className="h-3 w-3" />Diario</span>}
+            {m.visibilidad === 'social' && <span className={CLASE_PROPIEDAD}><Eye className="h-3 w-3" />Los demás la ven</span>}
+            {m.modoProgramacion === 'fecha_fija' && <span className={CLASE_PROPIEDAD}><CalendarDays className="h-3 w-3" />{etiquetaDeDia(m).replace(/^Día \d+ · /, '')}</span>}
+          </div>
+        )}
       </button>
       <div className="flex items-center justify-between border-t px-3 py-1.5 text-xs text-muted-foreground">
-        <span>{textoDeEntregas(m)}</span>
+        <span>{borrador && m.entregas === 0 ? 'Nadie la ve todavía' : textoDeEntregas(m)}</span>
         <div className="flex items-center gap-1">
           {m.estado === 'borrador' && (
-            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs text-[#257E55] hover:text-[#257E55]" onClick={onPublicar}>
+            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs font-semibold text-[#257E55] hover:text-[#257E55]" onClick={onPublicar}>
               <Send className="mr-1 h-3 w-3" />Publicar
             </Button>
           )}
@@ -199,13 +224,20 @@ export function PreworkMisionesTab({ estudioId, idioma = 'es' }: { estudioId?: s
       )}
 
       {plan.dias.map((g) => (
-        <section key={g.dia} className="space-y-2">
-          <div className="flex items-baseline gap-2">
-            <h4 className="text-sm font-bold text-[#0F3D4D]">{g.titulo}</h4>
-            {g.detalle && <span className="text-xs text-muted-foreground">{g.detalle}</span>}
-            <span className="text-xs text-muted-foreground">· {g.misiones.length} {g.misiones.length === 1 ? 'misión' : 'misiones'}</span>
+        <section key={g.dia} className="overflow-hidden rounded-xl border" style={{ backgroundColor: FONDO_DIA }}>
+          <div className="flex items-center gap-3 border-b px-3 py-2.5" style={{ backgroundColor: FONDO_ACTIVO }}>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-base font-bold text-white" style={{ backgroundColor: TEAL }} aria-hidden>
+              {g.dia}
+            </span>
+            <div className="min-w-0">
+              <h4 className="text-sm font-bold text-[#0F3D4D]">
+                {g.titulo}
+                {g.detalle && <span className="font-medium" style={{ color: TINTA_ACTIVO }}> · {g.detalle}</span>}
+              </h4>
+              <p className="text-xs" style={{ color: TINTA_ACTIVO }}>{textoDeDia(g.misiones)}</p>
+            </div>
           </div>
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-3 p-3 md:grid-cols-2 xl:grid-cols-3">
             {g.misiones.map((m) => (
               <TarjetaMision
                 key={m.id}
@@ -220,9 +252,11 @@ export function PreworkMisionesTab({ estudioId, idioma = 'es' }: { estudioId?: s
       ))}
 
       {plan.archivadas.length > 0 && (
-        <section className="space-y-2">
-          <h4 className="text-sm font-bold text-muted-foreground">Archivadas ({plan.archivadas.length})</h4>
-          <div className="grid gap-3 opacity-80 md:grid-cols-2 xl:grid-cols-3">
+        <section className="overflow-hidden rounded-xl border bg-muted/30">
+          <h4 className="flex items-center gap-2 border-b bg-muted/60 px-3 py-2 text-sm font-bold text-muted-foreground">
+            <Archive className="h-4 w-4" aria-hidden />Archivadas ({plan.archivadas.length})
+          </h4>
+          <div className="grid gap-3 p-3 opacity-80 md:grid-cols-2 xl:grid-cols-3">
             {plan.archivadas.map((m) => (
               <TarjetaMision key={m.id} m={m} onAbrir={() => setEditor(editorDesdeMision(m, hoy))} onPublicar={() => cambiarEstado(m, 'publicada')} onArchivar={() => undefined} />
             ))}

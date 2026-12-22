@@ -6,7 +6,7 @@
 // del PowerPoint y el zip en exportes.ts.
 import {
   MisionBaseZ, PASOS, estaDisponible, fechaDisponible, idDePasoNuevo, minutosDePasos, pasoNuevo, resumenDePasos, revisarPasos,
-  type Estimulo, type MisionBase, type Paso, type RespuestaPaso, type TipoPaso,
+  type Estimulo, type MisionBase, type Paso, type Programacion, type RespuestaPaso, type TipoPaso,
 } from './tipos';
 import { PLAN_TRES_DIAS, plantilla, type Plantilla } from './plantillas';
 import type { Idioma } from './idioma';
@@ -930,4 +930,108 @@ export function misionesParaFollowUp(
   const conEntrega = new Set(entregas.filter((e) => e.participanteId === fila.participanteId).map((e) => e.misionId));
   const entregadas = misiones.filter((m) => conEntrega.has(m.id) && !vistas.has(m.id)).map((m) => ({ id: m.id, titulo: m.titulo }));
   return { pendientes, entregadas };
+}
+
+// ── La entrada de Prework: una tarjeta por estudio (21-dic-2026) ─────────────
+// Sergio: «me aparecen en lista y es confuso». Cada estudio va en una tarjeta que se entiende de un vistazo: si está activo, en
+// qué idioma corre, el plan («6 misiones en 3 días»), cuánta gente hay, cómo va (al día, atrasadas, sin entrar) y cuándo llegó
+// la última entrega. Los números los arma getPreworkEstudios; aquí solo se vuelven texto y orden.
+
+/** En cuántos días corre un plan: días relativos distintos más fechas fijas distintas (la misma cuenta que la guía). */
+export function diasDelPlan(misiones: Programacion[]): number {
+  const relativos = new Set(misiones.filter((m) => m.modoProgramacion === 'relativo_inicio').map((m) => m.diaRelativo ?? 1));
+  const fechas = new Set(misiones.filter((m) => m.modoProgramacion === 'fecha_fija').map((m) => (m.fechaLanzamiento ?? '').slice(0, 10)));
+  return relativos.size + fechas.size;
+}
+
+/** Lo que trae cada estudio para su tarjeta (lo manda getPreworkEstudios). */
+export interface ResumenDeEstudio {
+  id: string;
+  nombre: string;
+  activo: boolean;
+  idioma: Idioma;
+  totalParticipantes: number;
+  totalMisiones: number;
+  misionesPublicadas: number;
+  misionesBorrador: number;
+  /** En cuántos días corre lo publicado (ver diasDelPlan). */
+  dias: number;
+  entregas: number;
+  ultimaEntregaAt?: string;
+  analisisAt?: string;
+  createdAt: string;
+  seguimiento: Seguimiento['resumen'];
+}
+
+const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
+
+/** «6 misiones en 3 días · 2 borradores»; si no hay nada publicado, lo dice. */
+export function textoDelPlan(e: Pick<ResumenDeEstudio, 'totalMisiones' | 'misionesPublicadas' | 'misionesBorrador' | 'dias'>): string {
+  const borradores = e.misionesBorrador ? plural(e.misionesBorrador, 'borrador', 'borradores') : '';
+  if (!e.misionesPublicadas) {
+    if (borradores) return `Nada publicado todavía · ${borradores}`;
+    return e.totalMisiones ? 'Sin misiones publicadas' : 'Todavía no tiene misiones';
+  }
+  const plan = `${plural(e.misionesPublicadas, 'misión', 'misiones')} en ${plural(e.dias, 'día', 'días')}`;
+  return borradores ? `${plan} · ${borradores}` : plan;
+}
+
+/** «Última entrega: hace 2 h» / «ayer» / «15 dic»; o «Sin entregas todavía». */
+export function textoDeUltimaEntrega(e: Pick<ResumenDeEstudio, 'entregas' | 'ultimaEntregaAt'>, ahora: Date = new Date()): string {
+  if (!e.entregas || !e.ultimaEntregaAt) return 'Sin entregas todavía';
+  return `Última entrega: ${textoDeHace(e.ultimaEntregaAt, ahora)}`;
+}
+
+/** «15 dic», la fecha de México de un momento (para «creado el…» y «análisis del…»). */
+export function fechaCortaDeMomento(iso: string | undefined): string {
+  if (!iso) return '';
+  const t = new Date(iso);
+  if (Number.isNaN(t.getTime())) return '';
+  return fechaCorta(t.toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }));
+}
+
+export type ClaveDeSituacion = 'al_dia' | 'atrasada' | 'sin_entrar' | 'fuera';
+
+/**
+ * Cómo va la gente, solo lo que tiene a alguien: «1 al día», «2 sin entrar», «3 atrasadas», «1 fuera». En el orden de la barra de
+ * la tarjeta, con el gris de «sin entrar» en medio para que el verde y el rojo no queden pegados (en el equipo hay una persona
+ * daltónica y esos dos se distinguen apenas).
+ */
+export function chipsDeSeguimiento(r: Seguimiento['resumen']): { clave: ClaveDeSituacion; texto: string }[] {
+  const chips: { clave: ClaveDeSituacion; texto: string }[] = [];
+  if (r.alDia) chips.push({ clave: 'al_dia', texto: `${r.alDia} al día` });
+  if (r.sinEntrar) chips.push({ clave: 'sin_entrar', texto: `${r.sinEntrar} sin entrar` });
+  if (r.atrasadas) chips.push({ clave: 'atrasada', texto: plural(r.atrasadas, 'atrasada', 'atrasadas') });
+  if (r.fuera) chips.push({ clave: 'fuera', texto: `${r.fuera} fuera` });
+  return chips;
+}
+
+/**
+ * La barra de «cómo va» de la tarjeta: un tramo por situación de quien está dentro (al día, sin entrar, atrasadas; quien está
+ * fuera no entra), con su ancho en porcentaje. Vacía si no hay nadie dentro.
+ */
+export function barraDeSeguimiento(r: Seguimiento['resumen']): { clave: Exclude<ClaveDeSituacion, 'fuera'>; n: number; pct: number }[] {
+  const total = r.alDia + r.sinEntrar + r.atrasadas;
+  if (!total) return [];
+  const tramos: [Exclude<ClaveDeSituacion, 'fuera'>, number][] = [['al_dia', r.alDia], ['sin_entrar', r.sinEntrar], ['atrasada', r.atrasadas]];
+  return tramos.filter(([, n]) => n > 0).map(([clave, n]) => ({ clave, n, pct: Math.round((n / total) * 1000) / 10 }));
+}
+
+/** Los tipos de paso de una misión sin repetir, en el orden en que aparecen: las pastillas de material de su tarjeta en el Plan. */
+export function tiposDeMision(m: Pick<MisionBase, 'pasos'>): TipoPaso[] {
+  return [...new Set(m.pasos.map((p) => p.tipo))];
+}
+
+/** El encabezado de un día del plan: «2 misiones · unos 7 min por persona». */
+export function textoDeDia(misiones: Pick<MisionBase, 'pasos'>[]): string {
+  const n = misiones.length;
+  const minutos = misiones.reduce((t, m) => t + (m.pasos.length ? minutosDePasos(m.pasos) : 0), 0);
+  return `${n} ${n === 1 ? 'misión' : 'misiones'}${minutos ? ` · unos ${minutos} min por persona` : ''}`;
+}
+
+/** Los activos primero; dentro de cada grupo, el más nuevo primero. */
+export function ordenarEstudios<T extends { activo: boolean; createdAt: string; nombre: string }>(estudios: T[]): T[] {
+  return [...estudios].sort((a, b) =>
+    Number(b.activo) - Number(a.activo) || Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.nombre.localeCompare(b.nombre, 'es'),
+  );
 }

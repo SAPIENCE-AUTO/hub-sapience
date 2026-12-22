@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import {
   getPreworkRespuestas, getPreworkMisiones, getPreworkParticipacionStatus, getPreworkPerfilesEstudio, updatePreworkAsignacion, transcribirPreworkRespuesta,
 } from 'zite-endpoints-sdk';
-import { ChevronLeft, ChevronRight, ExternalLink, MessageSquareText, Mic, RefreshCw, Search, Star, Video } from 'lucide-react';
+import { AlignLeft, Camera, ChevronLeft, ChevronRight, ExternalLink, LayoutGrid, MessageSquareText, Mic, RefreshCw, Search, Star, Video, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -16,8 +16,11 @@ import {
 import { RespuestaDetailDialog } from '../RespuestaDetailDialog';
 import { Exportar } from './Exportar';
 import { FilaEntrega } from './FilaEntrega';
+import { FAMILIA } from './colores';
+import { NEUTRAL } from '@/lib/toolColors';
 
 type Vista = 'fotos' | 'grabaciones' | 'textos' | 'todo';
+const ICONO_VISTA: Record<Vista, LucideIcon> = { fotos: Camera, grabaciones: Mic, textos: AlignLeft, todo: LayoutGrid };
 const VISTAS: { id: Vista; label: string }[] = [
   { id: 'fotos', label: 'Fotos' }, { id: 'grabaciones', label: 'Voz y video' }, { id: 'textos', label: 'Texto' }, { id: 'todo', label: 'Todo' },
 ];
@@ -197,14 +200,24 @@ export function MaterialTab({ estudioId, estudioNombre }: { estudioId: string; e
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1 rounded-md border p-0.5">
-            {VISTAS.map((v) => (
-              <button
-                type="button" key={v.id} onClick={() => setVista(v.id)}
-                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${vista === v.id ? 'bg-[#0F3D4D] text-white' : 'text-muted-foreground hover:bg-muted'}`}
-              >
-                {v.label} · {conteo[v.id]}
-              </button>
-            ))}
+            {/* Cada vista con el color de su familia de material, el mismo de las pastillas del Plan: fotos azul, voz y video
+                dorado, texto teal; «Todo» neutro. */}
+            {VISTAS.map((v) => {
+              const f = v.id === 'todo' ? null : FAMILIA[v.id];
+              const elegida = vista === v.id;
+              const Icono = ICONO_VISTA[v.id];
+              return (
+                <button
+                  type="button" key={v.id} onClick={() => setVista(v.id)}
+                  aria-pressed={elegida}
+                  className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs transition-colors ${elegida ? 'font-semibold' : 'font-medium text-muted-foreground hover:bg-muted'}`}
+                  style={elegida ? { backgroundColor: f?.color ?? NEUTRAL, color: f?.sobreColor ?? '#fff' } : undefined}
+                >
+                  <Icono className="h-3.5 w-3.5" style={!elegida && f ? { color: f.tinta } : undefined} aria-hidden />
+                  {v.label} · {conteo[v.id]}
+                </button>
+              );
+            })}
           </div>
           {hayFiltro && (
             <Button type="button" variant="link" size="sm" className="h-auto px-0 text-xs" onClick={quitarFiltros}>Quitar filtros</Button>
