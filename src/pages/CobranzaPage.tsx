@@ -18,6 +18,9 @@ import {
 import ResumenPorCobrar from '@/components/cobranza/ResumenPorCobrar';
 import ResumenPorDeal from '@/components/cobranza/ResumenPorDeal';
 import BandaFaltaFacturar from '@/components/cobranza/BandaFaltaFacturar';
+import BandaAlegra from '@/components/cobranza/BandaAlegra';
+import { BotonTraerDeAlegra, LineaAlegra } from '@/components/cobranza/LineaAlegra';
+import { useAlegraCobranza } from '@/components/cobranza/useAlegraCobranza';
 import TablaProcesos, { type ProcesoFila } from '@/components/cobranza/TablaProcesos';
 import TablaPorDeal from '@/components/cobranza/TablaPorDeal';
 import GraficaMensual from '@/components/cobranza/GraficaMensual';
@@ -103,6 +106,8 @@ export default function CobranzaPage() {
   }, []);
 
   useEffect(() => { cargar(); }, [cargar]);
+  // Alegra (docs/cobranza.md, «Alegra»): la línea de arriba, «Traer de Alegra» y «Para revisar»; lo que cambie en Cobranza recarga la lista.
+  const alegra = useAlegraCobranza(cargar);
 
   // Si no hay nada por cobrar en pesos pero sí en dólares, se abre en dólares.
   const moneda: Moneda = monedaElegida ?? (resumenPorCobrar(procesos, hoy, 'MXN').total === 0 && resumenPorCobrar(procesos, hoy, 'USD').total > 0 ? 'USD' : 'MXN');
@@ -172,8 +177,9 @@ export default function CobranzaPage() {
           <p className="text-sm text-muted-foreground">
             {activos} {activos === 1 ? 'factura activa' : 'facturas activas'}, {atrasados} {atrasados === 1 ? 'atrasada' : 'atrasadas'}
           </p>
+          <LineaAlegra estado={alegra.estado} />
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="inline-flex rounded-lg border border-border p-0.5 text-xs font-medium" role="group" aria-label="Vista">
             {([['factura', 'Por factura'], ['deal', 'Por deal']] as [Vista, string][]).map(([v, texto]) => (
               <button
@@ -186,6 +192,7 @@ export default function CobranzaPage() {
               >{texto}</button>
             ))}
           </div>
+          <BotonTraerDeAlegra estado={alegra.estado} trayendo={alegra.trayendo} onTraer={alegra.traer} />
           <Button className="gap-1.5 text-white hover:opacity-90" style={{ backgroundColor: TEAL }} onClick={() => setEligiendoDeal(true)}>
             <Plus className="w-4 h-4" />Registrar factura
           </Button>
@@ -207,6 +214,11 @@ export default function CobranzaPage() {
         )}
         {!cargando && vista === 'deal' && (
           <div className="min-w-0 xl:col-span-2"><ResumenPorDeal resumen={global} otra={globalOtra} moneda={moneda} onMoneda={setMonedaElegida} /></div>
+        )}
+        {!cargando && alegra.estado && alegra.estado.pendientes.length > 0 && (
+          <div className="min-w-0 xl:col-span-2">
+            <BandaAlegra pendientes={alegra.estado.pendientes} resolviendo={alegra.resolviendo} onResolver={alegra.resolver} procesos={procesos} hoy={hoy} />
+          </div>
         )}
         {!cargando && (terminados.length > 0 || (cuentas.por_iniciar ?? 0) > 0) && (
           <div className="min-w-0 xl:col-span-2">

@@ -16,6 +16,7 @@ import { recallWebhookApp } from './webhooks/recall';
 import { checkRateLimit, clientIp } from './rateLimit';
 import { origenPermitido } from './corsFormularios';
 import { programarAvisosDePrework } from './preworkAvisosProgramados';
+import { programarLecturaDeAlegra } from './cobranzaAlegraProgramada';
 import type { CompiledEndpoint } from './compat/endpoint';
 
 /**
@@ -239,3 +240,5 @@ serve({ fetch: app.fetch, port }, (info) => {
 
 // Los recordatorios del Prework salen solos cada mañana (server/preworkAvisosProgramados.ts; solo en Render).
 programarAvisosDePrework();
+// Cobranza lee el Alegra de AGC cada mañana (server/cobranzaAlegraProgramada.ts; solo en Render y con las llaves de Alegra).
+programarLecturaDeAlegra();

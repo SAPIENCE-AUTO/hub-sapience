@@ -14,6 +14,9 @@
 // Uso: npx tsx --env-file=../../.env add-cobranza-tables.ts
 
 import { Pool } from 'pg';
+// La lista de movimientos de la bitácora vive en src/lib/cobranza/bitacora.ts (hasta el 21-dic-2026 aquí faltaban «Cancelada», «Reactivada» y
+// «Movida de deal»; en una base ya creada la amplía server/scripts/add-cobranza-alegra.ts).
+import { reglaDeAccionesSql } from '../../src/lib/cobranza/bitacora';
 
 if (!process.env.DATABASE_URL) {
   console.error('Falta DATABASE_URL.');
@@ -47,9 +50,7 @@ async function main() {
       collection_process_id uuid references collection_processes(id) on delete set null,
       action                 text not null
         constraint collection_audit_log_action_chk
-        check (action in ('Creado', 'Fase actualizada', 'Estatus actualizado',
-                           'Fecha programada', 'Marcado como pagado', 'Editado',
-                           'Adjunto agregado', 'Adjunto eliminado')),
+        ${reglaDeAccionesSql()},
       user_email              text,
       user_name               text,
       comments                text,
@@ -58,11 +59,11 @@ async function main() {
     create index if not exists collection_audit_log_collection_process_id_idx
       on collection_audit_log (collection_process_id);
 
-    -- `clients` ya no se crea aquí: desde el 2026-09-23 es el catálogo homologado con Sharpli
+    -- «clients» ya no se crea aquí: desde el 2026-09-23 es el catálogo homologado con Sharpli
     -- (server/scripts/add-clients-table.ts, EXTRA_TABLES de generate.py), sin días de crédito.
     -- Los días de crédito por defecto viven en las razones sociales de cada cliente
     -- (server/scripts/add-clientes-ficha-tables.ts). Correr este script antes de esos dejaría
-    -- una `clients` con otra forma y rompería el catálogo.
+    -- una «clients» con otra forma y rompería el catálogo.
   `);
   console.log('✅ Tablas del módulo Cobranza creadas (o ya existían).');
   await pool.end();

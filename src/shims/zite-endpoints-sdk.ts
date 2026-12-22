@@ -331,6 +331,7 @@ export const setClientEntityActive = (input?: any): Promise<any> => call('setCli
 export const saveClientContact = (input?: any): Promise<any> => call('saveClientContact', input);
 export const deleteClientContact = (input?: any): Promise<any> => call('deleteClientContact', input);
 export const getClientCollectionTerms = (input?: any): Promise<any> => call('getClientCollectionTerms', input);
+export const getCobranzaAlegra = (input?: any): Promise<any> => call('getCobranzaAlegra', input);
 export const getCobranzaDeals = (input?: any): Promise<any> => call('getCobranzaDeals', input);
 export const getCollectionAuditLog = (input?: any): Promise<any> => call('getCollectionAuditLog', input);
 export const getCollectionProcessDetail = (input?: any): Promise<any> => call('getCollectionProcessDetail', input);
@@ -544,6 +545,7 @@ export const reorderMisPendientes = (input?: any): Promise<any> => call('reorder
 export const reorderCalendarEvents = (input?: any): Promise<any> => call('reorderCalendarEvents', input);
 export const reorderRecruitmentRows = (input?: any): Promise<any> => call('reorderRecruitmentRows', input);
 export const reorderTasks = (input?: any): Promise<any> => call('reorderTasks', input);
+export const resolveCobranzaAlegra = (input?: any): Promise<any> => call('resolveCobranzaAlegra', input);
 export const restoreFromTrash = (input?: any): Promise<any> => call('restoreFromTrash', input);
 export const reviewSupplierInvoice = (input?: any): Promise<any> => call('reviewSupplierInvoice', input);
 export const revokeArchivedFileShare = (input?: any): Promise<any> => call('revokeArchivedFileShare', input);
@@ -606,6 +608,7 @@ export const submitFormularioRespuesta = (input?: any): Promise<any> => call('su
 export const submitSwipeEleccion = (input?: any): Promise<any> => call('submitSwipeEleccion', input);
 export const submitSwipeVotos = (input?: any): Promise<any> => call('submitSwipeVotos', input);
 export const syncCalendarCellValues = (input?: any): Promise<any> => call('syncCalendarCellValues', input);
+export const syncCobranzaAlegra = (input?: any): Promise<any> => call('syncCobranzaAlegra', input);
 export const syncExternalView = (input?: any): Promise<any> => call('syncExternalView', input);
 export const syncFilloutResponses = (input?: any): Promise<any> => call('syncFilloutResponses', input);
 export const syncOutlookInvite = (input?: any): Promise<any> => call('syncOutlookInvite', input);

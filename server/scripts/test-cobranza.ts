@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { pool } from '../compat';
 import { DATE_OID, NUMERIC_OID, TIMESTAMPTZ_OID, parseDate, parseNumeric, parseTimestamptz } from '../compat/datetimeParsers';
+// La bitácora con la misma regla que la base real: un movimiento que la base no acepta debe fallar aquí también.
+import { reglaDeAccionesSql } from '../../src/lib/cobranza/bitacora';
 
 process.env.STRICT_OUTPUT = 'true';
 
@@ -268,7 +270,7 @@ await pg.exec(`
     id uuid primary key default gen_random_uuid(),
     "timestamp" timestamptz not null default now(),
     collection_process_id uuid references collection_processes(id) on delete set null,
-    action text not null, user_email text, user_name text, comments text, project_code text
+    action text not null ${reglaDeAccionesSql()}, user_email text, user_name text, comments text, project_code text
   );
 `);
 const dueno = { user: { id: 'u-dueno', email: 'dueno@ejemplo.test', role: 'Owner', firstName: 'Dueño', lastName: 'Prueba' } } as any;

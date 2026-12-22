@@ -12,13 +12,21 @@ interface Props {
   open: boolean;
   onClose: () => void;
   onElegir: (r: ResumenDeal) => void;
+  /** Título (por omisión, «¿De qué deal es la factura?»). */
+  titulo?: string;
+  /** Una línea debajo del título: de qué factura se habla. */
+  subtitulo?: string;
+  /** La nota de abajo (por omisión, qué deals salen en la lista). */
+  nota?: string;
+  /** Mientras llega la lista de deals. */
+  cargando?: boolean;
 }
 
 // Sin acentos ni mayúsculas, para que «Alfa», «alfa» y «Álfa» busquen lo mismo.
 const plano = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 // Primer paso de «Registrar factura» desde la pantalla general: elegir a qué deal pertenece.
-export default function ElegirDealDialog({ deals, open, onClose, onElegir }: Props) {
+export default function ElegirDealDialog({ deals, open, onClose, onElegir, titulo, subtitulo, nota, cargando }: Props) {
   const [busqueda, setBusqueda] = useState('');
   useEffect(() => { if (open) setBusqueda(''); }, [open]);
 
@@ -31,14 +39,17 @@ export default function ElegirDealDialog({ deals, open, onClose, onElegir }: Pro
     <Dialog open={open} onOpenChange={v => { if (!v) onClose(); }}>
       <DialogContent className="sm:max-w-lg max-h-[85vh] flex flex-col gap-3" aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>¿De qué deal es la factura?</DialogTitle>
+          <DialogTitle>{titulo ?? '¿De qué deal es la factura?'}</DialogTitle>
         </DialogHeader>
+        {subtitulo && <p className="text-sm text-muted-foreground -mt-1">{subtitulo}</p>}
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
           <Input className="pl-9 h-9" placeholder="Buscar deal, cliente o proyecto..." value={busqueda} onChange={e => setBusqueda(e.target.value)} autoFocus />
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 space-y-1">
-          {visibles.length === 0 ? (
+          {cargando ? (
+            <p className="text-sm text-muted-foreground text-center py-8">Cargando los deals…</p>
+          ) : visibles.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-8">Ningún deal coincide.</p>
           ) : visibles.map(r => {
             const moneda = r.moneda === 'OTRA' ? 'MXN' : r.moneda;
@@ -63,7 +74,7 @@ export default function ElegirDealDialog({ deals, open, onClose, onElegir }: Pro
             );
           })}
         </div>
-        <p className="text-[11px] text-muted-foreground">Salen los deals ganados desde 2026 y los que ya tienen facturas. Para otro deal, ábrelo en Comercial y registra la factura en su pestaña Facturación.</p>
+        <p className="text-[11px] text-muted-foreground">{nota ?? 'Salen los deals ganados desde 2026 y los que ya tienen facturas. Para otro deal, ábrelo en Comercial y registra la factura en su pestaña Facturación.'}</p>
       </DialogContent>
     </Dialog>
   );
