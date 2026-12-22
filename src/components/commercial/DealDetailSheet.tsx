@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
@@ -24,6 +24,8 @@ import { useAuth } from 'zite-auth-sdk';
 type Deal = GetDealsOutputType['deals'][0];
 
 const PHASE_KEYS = PHASES.map(p => p.key);
+// Pestaña de la ventana: su ancho es el de su nombre más una parte igual de lo que sobra, y nunca se encoge debajo de su nombre.
+const PESTANA = 'grow shrink-0 data-[state=active]:text-[#027495]';
 
 interface Props {
   deal: Deal;
@@ -53,6 +55,17 @@ export default function DealDetailSheet({ deal, isOpen, onClose, onDealUpdated, 
   // Facturación del deal: mismo criterio de acceso que Cobranza (Owner o nivel de compra Finanzas; el candado real está en los endpoints).
   const canFacturacion = user?.role === 'Owner' || user?.purchaseLevel === 'Finanzas';
   const [tab, setTab] = useState('general');
+  // En una pantalla angosta (celular) la fila de pestañas se desplaza de lado: al cambiar de pestaña, la elegida se trae a la vista.
+  const filaDePestanas = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const fila = filaDePestanas.current;
+    const activa = fila?.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
+    if (!fila || !activa) return;
+    const izquierda = activa.offsetLeft - 4;
+    const derecha = activa.offsetLeft + activa.offsetWidth + 4;
+    if (izquierda < fila.scrollLeft) fila.scrollTo({ left: izquierda, behavior: 'smooth' });
+    else if (derecha > fila.scrollLeft + fila.clientWidth) fila.scrollTo({ left: derecha - fila.clientWidth, behavior: 'smooth' });
+  }, [tab]);
   // Al pasar a "Ganado" por aquí (dropdown del header, ej. arrastrando en el
   // kanban o eligiéndolo directo) — a diferencia del botón "Aprobar Deal" de
   // arriba, que ya crea el proyecto — se ofrece aprobar de una vez las
@@ -221,9 +234,11 @@ export default function DealDetailSheet({ deal, isOpen, onClose, onDealUpdated, 
               la X de cerrar (viene hardcodeada dentro de DialogContent en
               ui/dialog.tsx, sin prop para su className) — es el único <button>
               hijo directo, ya que DialogHeader y el contenido de abajo no lo son. */}
-          <DialogHeader className="px-6 py-5 flex-shrink-0 bg-[#0F3D4C]">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
+          <DialogHeader className="px-6 py-5 flex-shrink-0 bg-[#0F3D4C] text-left">
+            {/* En el celular el nombre va arriba, a todo lo ancho (con lugar para la X de cerrar), y los botones y la fase debajo;
+                lado a lado apretaban el nombre a una palabra por renglón y la fase quedaba debajo de la X. */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 pr-6 sm:pr-0">
                 <DialogTitle className="text-xl leading-tight text-white font-bold">
                   {isNew ? 'Nuevo Deal' : (localDeal.dealName || 'Deal sin nombre')}
                 </DialogTitle>
@@ -232,7 +247,7 @@ export default function DealDetailSheet({ deal, isOpen, onClose, onDealUpdated, 
                 )}
               </div>
 
-              <div className="flex items-center gap-2 flex-shrink-0">
+              <div className="flex flex-wrap items-center gap-2 empty:hidden sm:flex-nowrap sm:flex-shrink-0">
                 {/* Estado del vínculo con un proyecto — visible siempre que
                     se abra el deal, sin importar la pestaña, para que se
                     sepa de entrada si ya está vinculado o si hay que
@@ -372,15 +387,17 @@ export default function DealDetailSheet({ deal, isOpen, onClose, onDealUpdated, 
             </div>
           ) : (
             <Tabs value={tab} onValueChange={setTab} className="flex-1 min-h-0 flex flex-col overflow-hidden">
-              <TabsList className={`mx-6 mt-3 mb-0 flex-shrink-0 grid ${[canPropuestas, canFacturacion].filter(Boolean).length === 2 ? 'grid-cols-8' : [canPropuestas, canFacturacion].some(Boolean) ? 'grid-cols-7' : 'grid-cols-6'}`}>
-                <TabsTrigger value="general" className="data-[state=active]:text-[#027495]">General</TabsTrigger>
-                <TabsTrigger value="cotizaciones" className="data-[state=active]:text-[#027495]">Cotizaciones</TabsTrigger>
-                <TabsTrigger value="documentos" className="data-[state=active]:text-[#027495]">Documentos</TabsTrigger>
-                <TabsTrigger value="brief" className="data-[state=active]:text-[#027495]">Brief</TabsTrigger>
-                <TabsTrigger value="minutas" className="data-[state=active]:text-[#027495]">Minutas</TabsTrigger>
-                <TabsTrigger value="resumen" className="data-[state=active]:text-[#027495]">Resumen</TabsTrigger>
-                {canFacturacion && <TabsTrigger value="facturacion" className="data-[state=active]:text-[#027495]">Facturación</TabsTrigger>}
-                {canPropuestas && <TabsTrigger value="propuesta" className="data-[state=active]:text-[#027495]">Propuesta</TabsTrigger>}
+              {/* Cada pestaña mide lo que su nombre (y se reparte lo que sobra): antes eran columnas iguales y en el celular los nombres se
+                  encimaban. Si no caben, la fila se desplaza de lado y la pestaña elegida siempre queda a la vista (efecto de `tab`). */}
+              <TabsList ref={filaDePestanas} className="mx-6 mt-3 mb-0 flex-shrink-0 relative flex justify-start overflow-x-auto no-scrollbar">
+                <TabsTrigger value="general" className={PESTANA}>General</TabsTrigger>
+                <TabsTrigger value="cotizaciones" className={PESTANA}>Cotizaciones</TabsTrigger>
+                <TabsTrigger value="documentos" className={PESTANA}>Documentos</TabsTrigger>
+                <TabsTrigger value="brief" className={PESTANA}>Brief</TabsTrigger>
+                <TabsTrigger value="minutas" className={PESTANA}>Minutas</TabsTrigger>
+                <TabsTrigger value="resumen" className={PESTANA}>Resumen</TabsTrigger>
+                {canFacturacion && <TabsTrigger value="facturacion" className={PESTANA}>Facturación</TabsTrigger>}
+                {canPropuestas && <TabsTrigger value="propuesta" className={PESTANA}>Propuesta</TabsTrigger>}
               </TabsList>
               <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
                 <TabsContent value="general" className="mt-0 data-[state=inactive]:hidden" forceMount>
