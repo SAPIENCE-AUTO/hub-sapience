@@ -4,7 +4,7 @@
 // uso: node server/node_modules/.bin/tsx server/scripts/test-pagos-filtros.ts
 import assert from 'node:assert/strict';
 import {
-  SIN_CLIENTE, SIN_FECHA, TODOS, aniosDe, claveDeCliente, claveDePersona, clientesDe, conPersona, deCliente, descripcionDelAlcance, enAlcance, enAnio, haySinCliente, mensajeSinResultados, personasDe,
+  SIN_CLIENTE, SIN_FECHA, TODOS, aniosDe, claveDeCliente, claveDePersona, clientesDe, conPersona, deCliente, descripcionDelAlcance, enAlcance, enAnio, haySinCliente, mensajeSinResultados, personasDe, textoDeLoQueSuman,
 } from '../../src/lib/pagosManagement/filtros';
 import { acumuladoPorPersona, type PersonaReparto, type ProyectoManagement } from '../../src/lib/pagosManagement/reparto';
 
@@ -218,6 +218,17 @@ prueba('cuando no hay nada, el mensaje dice qué no hay y qué probar (ampliar e
   assert.equal(mensajeSinResultados({ vista: 'proyectos', anio: '2024', cliente: 'x' }), 'No hay proyectos de ese cliente en 2024. Prueba con otro año o con otro cliente.');
   assert.equal(mensajeSinResultados({ vista: 'deals', anio: '2023', cliente: SIN_CLIENTE }), 'No hay deals con management cotizado sin cliente en 2023. Prueba con otro año o con otro cliente.');
   assert.equal(mensajeSinResultados({ vista: 'personas', anio: SIN_FECHA, cliente: TODOS }), 'No hay nadie con reparto sin fecha. Prueba con otro año.');
+});
+
+prueba('la línea de debajo de las cifras dice que suman solo lo que se ve, en la palabra de cada vista, y nada si se ve todo', () => {
+  assert.equal(textoDeLoQueSuman({ vista: 'proyectos', quedan: 45, total: 45 }), undefined);
+  assert.equal(textoDeLoQueSuman({ vista: 'proyectos', quedan: 8, total: 45 }), 'Las cifras suman solo los 8 proyectos que se ven, de 45.');
+  assert.equal(textoDeLoQueSuman({ vista: 'proyectos', quedan: 1, total: 45 }), 'Las cifras suman solo el proyecto que se ve, de 45.');
+  assert.equal(textoDeLoQueSuman({ vista: 'deals', quedan: 3, total: 12 }), 'Las cifras suman solo los 3 deals que se ven, de 12.');
+  assert.equal(textoDeLoQueSuman({ vista: 'personas', quedan: 1, total: 9 }), 'Las cifras suman solo la persona que se ve, de 9.');
+  assert.equal(textoDeLoQueSuman({ vista: 'personas', quedan: 4, total: 9 }), 'Las cifras suman solo las 4 personas que se ven, de 9.');
+  assert.equal(textoDeLoQueSuman({ vista: 'deals', quedan: 0, total: 12 }), 'Ningún deal coincide con los filtros: las cifras quedan en cero.');
+  assert.equal(textoDeLoQueSuman({ vista: 'personas', quedan: 0, total: 9 }), 'Ninguna persona coincide con los filtros: las cifras quedan en cero.');
 });
 
 console.log(fallas ? `\n${fallas} de ${n} pruebas fallaron` : `\nlas ${n} pruebas pasaron`);

@@ -2,23 +2,25 @@ import { useCallback, useEffect, useMemo, useState, type ElementType, type React
 import { useAuth } from 'zite-auth-sdk';
 import { getPagosManagement } from 'zite-endpoints-sdk';
 import { toast } from 'sonner';
-import { FolderKanban, FolderOpen, HandCoins, Handshake, Info, Search, SearchX, Users } from 'lucide-react';
+import { FileSpreadsheet, FolderKanban, FolderOpen, HandCoins, Handshake, Info, Loader2, Search, SearchX, Users } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { CLASE_BOTON_SUAVE } from '@/components/payments/estilos';
 import { AgregarProyectoDialog, type OpcionProyecto } from '@/components/pagosManagement/AgregarProyectoDialog';
 import { BuscadorSelect } from '@/components/pagosManagement/BuscadorSelect';
+import { descargarExcelPagos } from '@/components/pagosManagement/excel';
 import { RepartoDialog } from '@/components/pagosManagement/RepartoDialog';
 import { TablaDeals } from '@/components/pagosManagement/TablaDeals';
 import { TablaPersonas } from '@/components/pagosManagement/TablaPersonas';
 import { TablaRepartos } from '@/components/pagosManagement/TablaRepartos';
-import { AvisoBanner, FONDO_BANNER, PestanasBanner, SegmentadoBanner, SelectBanner, TileBanner, tinte } from '@/components/pagosManagement/estilo';
+import { AvisoBanner, FONDO_BANNER, PestanasBanner, SegmentadoBanner, SelectBanner, TileBanner, colorDePersona, tinte } from '@/components/pagosManagement/estilo';
 import { ETIQUETA_ESTADO, ETIQUETA_ESTADO_DEAL, fmtMontos } from '@/components/pagosManagement/formato';
 import { PERIODOS, type Periodo } from '@/lib/indicadores/reclutamiento';
 import { motivoDelError } from '@/lib/payments/errores';
-import { SIN_CLIENTE, SIN_FECHA, TODOS, aniosDe, clientesDe, conPersona, descripcionDelAlcance, enAlcance, haySinCliente, mensajeSinResultados, personasDe } from '@/lib/pagosManagement/filtros';
+import { textoDeFiltros } from '@/lib/pagosManagement/exportar';
+import { SIN_CLIENTE, SIN_FECHA, TODOS, aniosDe, clientesDe, conPersona, descripcionDelAlcance, enAlcance, haySinCliente, mensajeSinResultados, personasDe, textoDeLoQueSuman } from '@/lib/pagosManagement/filtros';
 import {
-  MONEDAS, acumuladoPorPersona, estadoDeDeal, estadoReparto, normalizarNombre, resumenDeDeal, rubrosPorOmision, totalesDeDeals, totalesPorMoneda,
-  type EstadoDeal, type EstadoReparto, type PagosManagement, type ProyectoDisponible, type ProyectoManagement,
+  MONEDAS, acumuladoPorPersona, estadoDeDeal, estadoReparto, normalizarNombre, resumenDeDeal, rubrosPorOmision, totalesDeDeals, totalesDePersonas, totalesPorMoneda,
+  type EstadoDeal, type EstadoReparto, type PagosManagement, type ProyectoDisponible, type ProyectoManagement, type TotalesManagement,
 } from '@/lib/pagosManagement/reparto';
 import { cn } from '@/lib/utils';
 import { EXITO, GOLD, INFO, TEAL } from '@/lib/toolColors';
@@ -47,6 +49,10 @@ const CLASE_FILTRO_PUESTO = 'border-[#0F3D4D] bg-[#0F3D4D]/10 text-[#0F3D4D]';
 const TODOS_EN_LISTA = '__todos__';
 const aLista = (v: string): string => (v === TODOS ? TODOS_EN_LISTA : v);
 const deLista = (v: string): string => (v === TODOS_EN_LISTA ? TODOS : v);
+
+/** «2 proyectos se pasan de 100 %: $3,000 de más»; nada si ninguno se pasa. Un proyecto que se pasó no le resta a lo que falta en otro: se avisa aparte. */
+const textoDeExcedidos = (t: TotalesManagement): string | undefined => (t.proyectosExcedidos === 0 ? undefined
+  : `${t.proyectosExcedidos} ${t.proyectosExcedidos === 1 ? 'proyecto se pasa' : 'proyectos se pasan'} de 100 %${MONEDAS.some((m) => t.excedido[m] > 0.004) ? `: ${fmtMontos(t.excedido)} de más` : ''}`);
 
 /** Lo que se ve cuando una lista no tiene nada que mostrar. */
 function Vacio({ icono: Icono, children }: { icono: ElementType<{ className?: string }>; children: ReactNode }) {
@@ -81,6 +87,8 @@ export default function PagosManagementPage() {
   const [dealAlAbrir, setDealAlAbrir] = useState<string | null>(null);
   /** Agregando un proyecto a un deal: elegir cuál. */
   const [agregando, setAgregando] = useState<{ dealId: string } | null>(null);
+  /** Armando el Excel de lo que se ve. */
+  const [exportando, setExportando] = useState(false);
 
   const cargar = useCallback(async () => {
     try {
@@ -105,14 +113,9 @@ export default function PagosManagementPage() {
   // Lo que cuenta en pantalla: lo del año elegido (o, si no hay, lo del periodo) y del cliente elegido. Las cifras, los conteos y los acumulados salen de aquí.
   const alcance = useMemo(() => ({ periodo, anio, cliente, hoy }), [periodo, anio, cliente, hoy]);
   const proyectosEnAlcance = useMemo(() => enAlcance(todos, alcance), [todos, alcance]);
-  const totales = useMemo(() => totalesPorMoneda(proyectosEnAlcance), [proyectosEnAlcance]);
-  // Un proyecto que se pasó no le resta a lo que falta en otro: se avisa aparte.
-  const avisoExcedido = totales.proyectosExcedidos === 0 ? undefined
-    : `${totales.proyectosExcedidos} ${totales.proyectosExcedidos === 1 ? 'proyecto se pasa' : 'proyectos se pasan'} de 100 %${MONEDAS.some((m) => totales.excedido[m] > 0.004) ? `: ${fmtMontos(totales.excedido)} de más` : ''}`;
   const acumulados = useMemo(() => acumuladoPorPersona(proyectosEnAlcance), [proyectosEnAlcance]);
   // Los deals del alcance (por su fecha de aprobación y su cliente).
   const dealsEnAlcance = useMemo(() => enAlcance(resumenes.map((r) => ({ r, inicio: r.deal.inicio, cliente: r.deal.cliente })), alcance).map((x) => x.r), [resumenes, alcance]);
-  const totalesDeals = useMemo(() => totalesDeDeals(dealsEnAlcance), [dealsEnAlcance]);
 
   // Lo que se puede elegir en los filtros: todos los clientes, años y personas que hay (no solo los del alcance), para cambiar de uno a otro sin quitar antes lo elegido.
   const fuentes = useMemo(() => [...todos, ...(datos?.deals ?? [])], [todos, datos]);
@@ -134,8 +137,6 @@ export default function PagosManagementPage() {
   );
   const nombreCliente = cliente === SIN_CLIENTE ? 'Sin cliente' : clientes.find((c) => c.clave === cliente)?.nombre;
   const nombrePersona = personasConReparto.find((p) => p.clave === persona)?.nombre;
-  const avisoDealsExcedidos = totalesDeals.dealsExcedidos === 0 ? undefined
-    : `${totalesDeals.dealsExcedidos} ${totalesDeals.dealsExcedidos === 1 ? 'deal se pasa' : 'deals se pasan'} de lo cotizado${MONEDAS.some((m) => totalesDeals.excedido[m] > 0.004) ? `: ${fmtMontos(totalesDeals.excedido)} de más` : ''}`;
 
   const textoBusqueda = normalizarNombre(busqueda);
   const proyectosVisibles = useMemo(
@@ -149,6 +150,22 @@ export default function PagosManagementPage() {
     [dealsEnAlcance, estadoDeal, textoBusqueda],
   );
   const personasVisibles = useMemo(() => acumulados.filter((a) => !textoBusqueda || normalizarNombre(a.nombre).includes(textoBusqueda)), [acumulados, textoBusqueda]);
+
+  // Las cifras de arriba suman solo lo que queda en la lista, con los filtros y la búsqueda puestos (Sergio, 2026-12-21: «la suma de lo que está filtrado…
+  // para no ver todo»). Los conteos de las pestañas y lo que acumula cada persona siguen siendo los del alcance.
+  const totales = useMemo(() => totalesPorMoneda(proyectosVisibles), [proyectosVisibles]);
+  const totalesDeals = useMemo(() => totalesDeDeals(dealsVisibles), [dealsVisibles]);
+  const totalesPersonas = useMemo(() => totalesDePersonas(personasVisibles), [personasVisibles]);
+  // Con una persona elegida, una cifra más: lo que le toca a ella en los proyectos que se ven.
+  const deLaPersona = useMemo(
+    () => (persona === TODOS ? undefined : acumuladoPorPersona(proyectosVisibles).find((a) => a.clave === persona)?.porMoneda ?? { MXN: 0, USD: 0, EUR: 0 }),
+    [persona, proyectosVisibles],
+  );
+  // En la vista Personas la lista es de personas: ahí el aviso sigue hablando de los proyectos del periodo.
+  const totalesAlcance = useMemo(() => totalesPorMoneda(proyectosEnAlcance), [proyectosEnAlcance]);
+  const avisoExcedido = textoDeExcedidos(vista === 'personas' ? totalesAlcance : totales);
+  const avisoDealsExcedidos = totalesDeals.dealsExcedidos === 0 ? undefined
+    : `${totalesDeals.dealsExcedidos} ${totalesDeals.dealsExcedidos === 1 ? 'deal se pasa' : 'deals se pasan'} de lo cotizado${MONEDAS.some((m) => totalesDeals.excedido[m] > 0.004) ? `: ${fmtMontos(totalesDeals.excedido)} de más` : ''}`;
 
   if (!permitido) return <div className="p-6 text-sm text-muted-foreground">Esta sección no está habilitada para tu usuario.</div>;
 
@@ -181,6 +198,37 @@ export default function PagosManagementPage() {
   const enLaVista = vista === 'deals' ? dealsEnAlcance.length : vista === 'personas' ? acumulados.length : proyectosEnAlcance.length;
   const queQuedan = vista === 'deals' ? dealsVisibles.length : vista === 'personas' ? personasVisibles.length : proyectosVisibles.length;
   const textoCuenta = queQuedan === enLaVista ? `${enLaVista} ${enLaVista === 1 ? singular : plural}` : `Mostrando ${queQuedan} de ${enLaVista}`;
+  const lineaDeSuma = textoDeLoQueSuman({ vista, quedan: queQuedan, total: enLaVista });
+  const cuatroCifras = vista === 'proyectos' && !!deLaPersona;
+
+  // El Excel de lo que se ve, con los filtros puestos (Sergio, 2026-12-21: «poder exportar también en excel (lindo) los datos que están filtrados»).
+  const exportar = async () => {
+    setExportando(true);
+    try {
+      const filtros = textoDeFiltros({
+        periodo, anio,
+        cliente: cliente === TODOS ? undefined : cliente === SIN_CLIENTE ? 'sin cliente' : nombreCliente,
+        persona: vista === 'proyectos' && persona !== TODOS ? nombrePersona : undefined,
+        estado: vista === 'proyectos' && estado !== 'todos' ? ETIQUETA_ESTADO[estado] : undefined,
+        soloSinDeal: vista === 'proyectos' && filtroDeal === 'sin',
+        estadoDeal: vista === 'deals' && estadoDeal !== 'todos' ? ETIQUETA_ESTADO_DEAL[estadoDeal] : undefined,
+        busqueda,
+      });
+      await descargarExcelPagos({
+        vista, filtros, total: enLaVista,
+        // En la vista Personas, de dónde sale lo de cada una se busca en todos los proyectos del alcance.
+        proyectos: vista === 'personas' ? proyectosEnAlcance : proyectosVisibles,
+        deals: dealsVisibles,
+        personas: personasVisibles,
+        persona: vista === 'proyectos' && persona !== TODOS && nombrePersona ? { clave: persona, nombre: nombrePersona } : undefined,
+      }, hoy);
+      toast.success(`Listo: se bajó el Excel con ${queQuedan} ${queQuedan === 1 ? singular : plural}.`);
+    } catch (e) {
+      console.error('No se pudo armar el Excel de pagos de management', e);
+      toast.error('No se pudo armar el Excel. Intenta de nuevo.');
+    }
+    setExportando(false);
+  };
 
   return (
     <div className="mx-auto max-w-[1200px] p-6 pb-24">
@@ -212,21 +260,31 @@ export default function PagosManagementPage() {
 
           {datos && (
             <>
-              <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className={cn('mt-5 grid grid-cols-1 gap-3', cuatroCifras ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3')}>
                 {vista === 'deals' ? (
                   <>
                     <TileBanner etiqueta="Cotizado" valor={fmtMontos(totalesDeals.cotizado)} color={GOLD} claseValor="text-xl" />
                     <TileBanner etiqueta="Repartido en proyectos" valor={fmtMontos(totalesDeals.asignado)} color={EXITO} claseValor="text-xl" />
                     <TileBanner etiqueta="Por asignar" valor={fmtMontos(totalesDeals.porAsignar)} color={INFO} claseValor="text-xl" />
                   </>
+                ) : vista === 'personas' ? (
+                  <>
+                    <TileBanner etiqueta="Acumulado" valor={fmtMontos(totalesPersonas.acumulado)} color={EXITO} claseValor="text-xl" />
+                    <TileBanner etiqueta="Personas del equipo" valor={fmtMontos(totalesPersonas.equipo)} claseValor="text-xl" />
+                    <TileBanner etiqueta="Externas" valor={fmtMontos(totalesPersonas.externas)} claseValor="text-xl" />
+                  </>
                 ) : (
                   <>
                     <TileBanner etiqueta="Presupuestado" valor={fmtMontos(totales.presupuestado)} color={GOLD} claseValor="text-xl" />
                     <TileBanner etiqueta="Repartido" valor={fmtMontos(totales.repartido)} color={EXITO} claseValor="text-xl" />
                     <TileBanner etiqueta="Por repartir" valor={fmtMontos(totales.porRepartir)} color={INFO} claseValor="text-xl" />
+                    {cuatroCifras && deLaPersona && (
+                      <TileBanner etiqueta={`Le toca a ${nombrePersona ?? 'esta persona'}`} valor={fmtMontos(deLaPersona)} color={colorDePersona(nombrePersona ?? '')} claseValor="text-xl" />
+                    )}
                   </>
                 )}
               </div>
+              {lineaDeSuma && <p className="mt-2 text-xs font-medium text-white/80">{lineaDeSuma}</p>}
               {aviso && <div className="mt-3"><AvisoBanner>{aviso}</AvisoBanner></div>}
             </>
           )}
@@ -322,9 +380,19 @@ export default function PagosManagementPage() {
                 {(Object.keys(ETIQUETA_ESTADO_DEAL) as EstadoDeal[]).map((e) => <option key={e} value={e}>{ETIQUETA_ESTADO_DEAL[e]}</option>)}
               </select>
             )}
-            <div className="ml-auto flex items-center gap-3 text-xs text-muted-foreground">
-              {hayFiltros && <button type="button" onClick={quitarFiltros} className="font-semibold text-foreground underline-offset-2 hover:underline">Quitar filtros</button>}
-              <span className="font-semibold tabular-nums">{textoCuenta}</span>
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2 text-xs text-muted-foreground">
+              {hayFiltros && <button type="button" onClick={quitarFiltros} className="whitespace-nowrap font-semibold text-foreground underline-offset-2 hover:underline">Quitar filtros</button>}
+              <span className="whitespace-nowrap font-semibold tabular-nums">{textoCuenta}</span>
+              <button
+                type="button"
+                onClick={() => void exportar()}
+                disabled={exportando || queQuedan === 0}
+                className={CLASE_BOTON_SUAVE}
+                title={queQuedan === 0 ? 'No hay nada que exportar con estos filtros' : `Baja a Excel ${queQuedan === enLaVista ? 'lo que se ve' : `los ${queQuedan} que se ven`}, con los filtros puestos`}
+              >
+                {exportando ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden />}
+                {exportando ? 'Armando el Excel…' : 'Exportar a Excel'}
+              </button>
             </div>
           </div>
 
@@ -361,7 +429,7 @@ export default function PagosManagementPage() {
           <div className="mt-4 flex gap-3 rounded-xl border px-4 py-3" style={{ backgroundColor: tinte(INFO, 0.06), borderColor: tinte(INFO, 0.25) }}>
             <Info className="mt-0.5 h-4 w-4 shrink-0" style={{ color: INFO }} />
             <p className="text-xs leading-relaxed text-muted-foreground">
-              El presupuesto de un proyecto empieza con el Management de su deal (costo, sin markup); se le pueden sumar otros rubros de la cotización y todos los montos se pueden cambiar proyecto por proyecto. Cada persona lleva un porcentaje de ese presupuesto y su monto se calcula con el presupuesto de hoy. Un deal puede repartirse entre varios proyectos: a cada uno se le asigna su deal y se escribe cuánto se lleva; en Deals se ve qué porcentaje de lo cotizado ya está repartido. El periodo cuenta por la fecha de inicio del proyecto (en Deals, por la de aprobación del deal). Si eliges un año, manda sobre el periodo; el año y el cliente cambian las cifras de arriba, los conteos y lo que acumula cada persona, y la persona solo recorta la lista de proyectos.
+              El presupuesto de un proyecto empieza con el Management de su deal (costo, sin markup); se le pueden sumar otros rubros de la cotización y todos los montos se pueden cambiar proyecto por proyecto. Cada persona lleva un porcentaje de ese presupuesto y su monto se calcula con el presupuesto de hoy. Un deal puede repartirse entre varios proyectos: a cada uno se le asigna su deal y se escribe cuánto se lleva; en Deals se ve qué porcentaje de lo cotizado ya está repartido. El periodo cuenta por la fecha de inicio del proyecto (en Deals, por la de aprobación del deal). Si eliges un año, manda sobre el periodo. Las cifras de arriba suman solo lo que se ve en la lista, así que cualquier filtro o búsqueda las cambia; el año y el cliente cambian además los conteos de las pestañas y lo que acumula cada persona. Si eliges una persona, una cuarta cifra dice cuánto le toca en lo que se ve. «Exportar a Excel» baja lo que se ve, con los filtros puestos y los totales arriba.
             </p>
           </div>
         </>

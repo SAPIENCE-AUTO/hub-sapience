@@ -379,6 +379,29 @@ export function totalesPorMoneda(proyectos: ProyectoManagement[]): TotalesManage
   return { presupuestado, repartido, porRepartir, excedido, proyectosExcedidos };
 }
 
+export interface TotalesPersonas {
+  /** Lo que llevan todas, por moneda: sin filtros es lo mismo que lo repartido. */
+  acumulado: Record<Moneda, number>;
+  /** Lo que llevan las del equipo y lo que llevan las externas: entre las dos suman el acumulado. */
+  equipo: Record<Moneda, number>;
+  externas: Record<Moneda, number>;
+}
+
+/** Las cifras de arriba en la vista Personas: lo que llevan las personas que se ven en la lista, separado entre equipo y externas. */
+export function totalesDePersonas(acumulados: AcumuladoPersona[]): TotalesPersonas {
+  const acumulado = sinMonedas();
+  const equipo = sinMonedas();
+  const externas = sinMonedas();
+  for (const a of acumulados) {
+    const parte = a.externo ? externas : equipo;
+    for (const m of MONEDAS) {
+      acumulado[m] = redondear(acumulado[m] + a.porMoneda[m]);
+      parte[m] = redondear(parte[m] + a.porMoneda[m]);
+    }
+  }
+  return { acumulado, equipo, externas };
+}
+
 // ── Deals: cuánto de lo cotizado ya está repartido en proyectos ──────────────
 /**
  * Lo que un proyecto se lleva del Management de su deal: el monto de su rubro Management (el puesto a mano o, si no, el de su deal). Los demás

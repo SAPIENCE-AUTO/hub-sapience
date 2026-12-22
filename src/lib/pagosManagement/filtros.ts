@@ -1,7 +1,8 @@
 // Pagos de management: recortar lo que se ve por año, por cliente y por persona (Sergio, 2026-12-02: «me das chance de filtrar de otras formas? clientes, años, etc?»).
-// El año y el cliente cambian TODO lo de la pantalla (las tres cifras de arriba, el conteo de las pestañas y lo que acumula cada persona): son un recorte del alcance,
-// igual que el periodo, y por eso se calculan aquí, antes de sumar nada. La persona solo recorta la lista de proyectos. Lógica pura, sin pantalla: la usan la página y
-// sus pruebas.
+// El año y el cliente cambian TODO lo de la pantalla (las cifras de arriba, el conteo de las pestañas y lo que acumula cada persona): son un recorte del alcance,
+// igual que el periodo, y por eso se calculan aquí, antes de sumar nada. La persona, los estados y la búsqueda recortan la lista; desde el 2026-12-21 las cifras
+// de arriba suman solo lo que queda en la lista (Sergio: «ver la suma de lo que está filtrado… para no ver todo»), pero los conteos de las pestañas y los
+// acumulados siguen siendo los del alcance. Lógica pura, sin pantalla: la usan la página y sus pruebas.
 import type { Periodo } from '../indicadores/reclutamiento';
 import { enPeriodo, normalizarNombre, type PersonaReparto, type ProyectoManagement } from './reparto';
 
@@ -124,6 +125,20 @@ export function mensajeSinResultados(o: { vista: 'proyectos' | 'deals' | 'person
     : o.anio !== TODOS && o.cliente !== TODOS ? 'Prueba con otro año o con otro cliente.'
     : o.anio !== TODOS ? 'Prueba con otro año.' : 'Prueba con otro cliente.';
   return `No hay ${sujeto}${de}${cuando}. ${prueba}`;
+}
+
+/**
+ * La línea de debajo de las cifras cuando un filtro o la búsqueda deja fuera algo de la lista: qué están sumando. Si no queda nada fuera no hace falta
+ * (undefined): las cifras ya son las de todo lo que hay.
+ */
+export function textoDeLoQueSuman(o: { vista: 'proyectos' | 'deals' | 'personas'; quedan: number; total: number }): string | undefined {
+  if (o.quedan >= o.total) return undefined;
+  const [uno, varios, el, los, ninguno] = o.vista === 'deals' ? ['deal', 'deals', 'el', 'los', 'Ningún deal coincide']
+    : o.vista === 'personas' ? ['persona', 'personas', 'la', 'las', 'Ninguna persona coincide']
+    : ['proyecto', 'proyectos', 'el', 'los', 'Ningún proyecto coincide'];
+  if (o.quedan === 0) return `${ninguno} con los filtros: las cifras quedan en cero.`;
+  const que = o.quedan === 1 ? `${el} ${uno} que se ve` : `${los} ${o.quedan} ${varios} que se ven`;
+  return `Las cifras suman solo ${que}, de ${o.total}.`;
 }
 
 /**
