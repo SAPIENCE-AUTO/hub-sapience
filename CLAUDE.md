@@ -62,7 +62,7 @@ export default createEndpoint({
 
 - React + **react-router-dom** (`BrowserRouter` / `Routes`), con `ErrorBoundary` propio en `App.tsx`.
 - **Tailwind** (`tailwind.config.ts`) + **shadcn/ui** (`@/components/ui/*`) + **lucide-react**.
-- **PWA habilitada** (`pwaSettings`), título "Hub Sapience".
+- **Se instala como app** (en Zite era `pwaSettings`; se rehízo el 2026-12-23): `public/manifest.webmanifest`, íconos en `public/app/`, `public/sw.js` (no guarda nada en el teléfono) y `src/lib/appInstalable.ts`, con aviso de «versión nueva». Ver `docs/app-instalable.md`.
 - Providers globales: `ProjectProvider` (`src/context/ProjectContext.tsx`) y
   `TeamMembersProvider` (exportado desde `components/DynamicColumns.tsx`).
 
@@ -70,7 +70,9 @@ export default createEndpoint({
 
 `accessMode: external`, **signup deshabilitado**. Conectado a **Supabase Auth** real
 (`server/auth.ts` + `src/shims/zite-auth-sdk.ts` + `src/pages/LoginPage.tsx`), reemplazando el
-`MOCK_USER` fijo que inyectaba `server/index.ts`. Único método activo hoy: **magic link**. El
+`MOCK_USER` fijo que inyectaba `server/index.ts`. Único método activo hoy: **código de 6 dígitos por correo**
+(desde el 2026-12-23; antes era magic link; plantilla del correo en `docs/correo-de-acceso.html`, ver
+`docs/app-instalable.md`). El
 `Google sign-in` que Zite ofrecía se quitó de `LoginPage.tsx` — era una opción heredada que el
 equipo nunca usó, todas las cuentas son de Microsoft/Azure, no de Google.
 
@@ -418,6 +420,7 @@ y no sirve para este volumen.
 - `ARBOL-REAL.md` — los 370 archivos, agrupados por carpeta.
 - `ESQUEMA-BD.md` — las 41 tablas con todos sus campos, tipos y opciones de select.
 - `proyecto/` — el código fuente completo extraído del export.
+- `docs/app-instalable.md` — guía viva del **Hub como app instalable** (ícono en el celular y la computadora, sin tiendas; aviso de «versión nueva»; todos entran con el código de 6 dígitos del correo, plantilla en `docs/correo-de-acceso.html` que se pega en Supabase; base para los avisos que vendrán después).
 - `docs/tablero-comercial.md` — guía viva del **Tablero comercial** (`/comercial/tablero`, el reemplazo del dashboard comercial: motor de bloques en `src/lib/tablero/`, vistas `t2_`, reglas que pidió Sergio).
 - `docs/guias-topicos.md` — guía viva de las **guías de tópicos** (pestañita «Guías» dentro de Tools de cada proyecto: roadmap, guía escrita por la IA con la voz de Sapience y Word; skill en `src/serverUtils/guias/skill/`, paquete original en `paquetes/guias-topicos/`).
 - `docs/clientes.md` — guía viva del **catálogo de clientes** (`/comercial/clientes`: razones sociales con datos para facturar, condiciones y proceso de cobranza por cliente, contactos; Cobranza lee de ahí y la facturación futura saldrá de ahí; tablas `client_entities` / `client_contacts` en `generate.py`, creadas con `server/scripts/add-clientes-ficha-tables.ts`).

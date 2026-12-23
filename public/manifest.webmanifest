@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "Hub Sapience",
+  "short_name": "Hub",
+  "description": "La operación de Sapience en un solo lugar.",
+  "lang": "es-MX",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0B3041",
+  "theme_color": "#0B3041",
+  "icons": [
+    { "src": "/app/hub-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/app/hub-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/app/hub-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
