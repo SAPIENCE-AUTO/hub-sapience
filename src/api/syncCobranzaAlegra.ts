@@ -21,9 +21,9 @@ export default createEndpoint({
     fallas: z.array(z.object({ folio: z.string(), error: z.string() })),
   }),
   execute: async ({ context }) => {
-    exigirAccesoCobranza(context, 'No tienes permisos para traer facturas de Alegra');
+    exigirAccesoCobranza(context, 'No tienes permisos para sincronizar las facturas de AGC');
     const nombre = [context.user!.firstName, context.user!.lastName].filter(Boolean).join(' ') || context.user!.email;
-    const r = await sincronizarConAlegra({ origen: 'boton', quien: { email: context.user!.email, nombre: `${nombre} (Traer de Alegra)` } });
+    const r = await sincronizarConAlegra({ origen: 'boton', quien: { email: context.user!.email, nombre: `${nombre} (Sincronizar facturas de AGC)` } });
     return { texto: r.texto, ocupado: !!r.ocupado, resumen: r.resumen, fallas: r.fallas };
   },
 });

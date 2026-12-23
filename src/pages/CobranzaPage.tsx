@@ -502,7 +502,7 @@ export default function CobranzaPage() {
 
       <Dialog open={alegraAbierta} onOpenChange={setAlegraAbierta}>
         <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto p-4 sm:p-6" aria-describedby={undefined}>
-          <DialogHeader><DialogTitle className="sr-only">De Alegra, para revisar</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle className="sr-only">Facturas de AGC por revisar</DialogTitle></DialogHeader>
           {alegra.estado && pendientesAlegra > 0 && (
             <BandaAlegra pendientes={alegra.estado.pendientes} resolviendo={alegra.resolviendo} onResolver={alegra.resolver} procesos={procesos} hoy={hoy} />
           )}

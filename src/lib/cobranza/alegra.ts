@@ -311,7 +311,7 @@ export function planearAlegra(e: EntradaPlan): PlanAlegra {
         if (yaRevisadas.has(f.id)) continue;
         plan.revisar.push({
           factura: f, motivo: 'anulada_cobrada', procesoId: p.id, candidatos: [],
-          detalle: `Se anuló en Alegra y aquí está como cobrada${p.paidAt ? ` (el ${fechaCorta(p.paidAt)})` : ''}.`,
+          detalle: `Se anuló en la facturación de AGC y aquí está como cobrada${p.paidAt ? ` (el ${fechaCorta(p.paidAt)})` : ''}.`,
         });
       } else {
         pendientesAnuladas.push({ p, f });
@@ -334,7 +334,7 @@ export function planearAlegra(e: EntradaPlan): PlanAlegra {
     // Sin folio fiscal todavía no es una factura válida: se avisa (si es reciente y sigue abierta) y entra sola cuando se timbre.
     if (!f.uuid) {
       if (f.estado === 'abierta' && f.fecha >= desde) {
-        plan.revisar.push({ factura: f, motivo: 'sin_timbrar', candidatos: candidatosDe(f), detalle: 'En Alegra todavía no está timbrada (no tiene folio fiscal). Entra sola a Cobranza cuando se timbre.' });
+        plan.revisar.push({ factura: f, motivo: 'sin_timbrar', candidatos: candidatosDe(f), detalle: 'En la facturación de AGC todavía no está timbrada (no tiene folio fiscal). Entra sola a Cobranza cuando se timbre.' });
       }
       continue;
     }
@@ -360,7 +360,7 @@ export function planearAlegra(e: EntradaPlan): PlanAlegra {
       if (f.estado === 'abierta') {
         plan.revisar.push({
           factura: f, motivo: 'anterior', candidatos: candidatosDe(f),
-          detalle: `Es del ${fechaCorta(f.fecha)}, no venía en la carga inicial de Cobranza y en Alegra sigue sin pagarse.`,
+          detalle: `Es del ${fechaCorta(f.fecha)}, no venía en la carga inicial de Cobranza y en la facturación de AGC sigue sin pagarse.`,
         });
       }
       continue;
@@ -514,7 +514,7 @@ export interface ResumenSincronizacion {
   errores: number;
 }
 
-/** «2 facturas nuevas, 1 cobrada y 3 para revisar», o «Nada nuevo en Alegra». */
+/** «2 facturas nuevas, 1 cobrada y 3 para revisar», o «Nada nuevo». */
 export function textoDelResumen(r: ResumenSincronizacion): string {
   const partes: string[] = [];
   if (r.nuevas) partes.push(r.nuevas === 1 ? '1 factura nueva' : `${r.nuevas} facturas nuevas`);
@@ -523,7 +523,7 @@ export function textoDelResumen(r: ResumenSincronizacion): string {
   if (r.completadas) partes.push(r.completadas === 1 ? '1 con datos completados' : `${r.completadas} con datos completados`);
   if (r.revisar) partes.push(`${r.revisar} para revisar`);
   if (r.errores) partes.push(r.errores === 1 ? '1 que no se pudo guardar' : `${r.errores} que no se pudieron guardar`);
-  if (partes.length === 0) return 'Nada nuevo en Alegra';
+  if (partes.length === 0) return 'Nada nuevo';
   return partes.length === 1 ? partes[0] : `${partes.slice(0, -1).join(', ')} y ${partes.at(-1)}`;
 }
 
@@ -609,17 +609,17 @@ export function cuandoFue(iso: string, ahora = new Date()): string {
 
 /** La línea de Alegra arriba de Cobranza. `aviso` = algo no está bien (se ve en otro color, con su ícono). */
 export function lineaDeAlegra(e: EstadoAlegra, ahora = new Date()): { texto: string; aviso: boolean } {
-  if (e.faltaTabla) return { texto: 'Alegra: falta preparar la base para leerlo.', aviso: true };
-  if (!e.conectado) return { texto: 'Alegra no está conectado: faltan sus llaves en el servidor (Render).', aviso: true };
-  if (e.corriendo) return { texto: 'Leyendo Alegra…', aviso: false };
-  if (!e.ultima) return { texto: 'Alegra: todavía no se ha leído.', aviso: false };
+  if (e.faltaTabla) return { texto: 'Facturas de AGC: falta preparar la base para sincronizarlas.', aviso: true };
+  if (!e.conectado) return { texto: 'Facturas de AGC: la sincronización no está conectada; faltan sus llaves en el servidor (Render).', aviso: true };
+  if (e.corriendo) return { texto: 'Sincronizando facturas de AGC…', aviso: false };
+  if (!e.ultima) return { texto: 'Facturas de AGC: todavía no se han sincronizado.', aviso: false };
   if (e.ultima.error) {
-    const buena = e.ultimaBuena ? ` La última lectura buena fue ${cuandoFue(e.ultimaBuena, ahora)}.` : '';
-    return { texto: `Alegra: la lectura de ${cuandoFue(e.ultima.fin, ahora)} falló. ${e.ultima.error}${buena}`, aviso: true };
+    const buena = e.ultimaBuena ? ` La última sincronización buena fue ${cuandoFue(e.ultimaBuena, ahora)}.` : '';
+    return { texto: `Facturas de AGC: la sincronización de ${cuandoFue(e.ultima.fin, ahora)} falló. ${e.ultima.error}${buena}`, aviso: true };
   }
   // «Para revisar» cuenta lo que sigue pendiente ahora (lo mismo que la banda), no lo que encontró la lectura: lo ya resuelto deja de contarse.
   const texto = e.ultima.resumen ? textoDelResumen({ ...e.ultima.resumen, revisar: e.pendientes.length }) : e.ultima.texto;
-  return { texto: `Alegra: leído ${cuandoFue(e.ultima.fin, ahora)} · ${texto ?? 'Nada nuevo en Alegra'}`, aviso: false };
+  return { texto: `Facturas de AGC: sincronizadas ${cuandoFue(e.ultima.fin, ahora)} · ${texto ?? 'Nada nuevo'}`, aviso: false };
 }
 
 /** Por qué un deal sale como candidato, en palabras: «el nombre viene en la descripción · le faltan $245,000». */

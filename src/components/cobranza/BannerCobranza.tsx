@@ -127,7 +127,7 @@ export default function BannerCobranza({
         )}
         {hayAvisos && (
           <div className="flex items-center gap-2 lg:ml-auto">
-            {avisos.alegra > 0 && <Aviso icono={Inbox} texto={`${avisos.alegra} de Alegra por revisar`} onClick={onAlegra} />}
+            {avisos.alegra > 0 && <Aviso icono={Inbox} texto={avisos.alegra === 1 ? '1 factura de AGC por revisar' : `${avisos.alegra} facturas de AGC por revisar`} onClick={onAlegra} />}
             {avisos.dealsPorFacturar > 0 && (
               <Aviso icono={FilePlus2} texto={`${avisos.dealsPorFacturar} ${avisos.dealsPorFacturar === 1 ? 'deal terminado' : 'deals terminados'} por facturar`} onClick={onDealsPorFacturar} />
             )}

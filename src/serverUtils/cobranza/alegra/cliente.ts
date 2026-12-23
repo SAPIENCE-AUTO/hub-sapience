@@ -34,7 +34,7 @@ export function hayLlavesDeAlegra(env: Record<string, string | undefined> = proc
   return !!env.ALEGRA_EMAIL?.trim() && !!env.ALEGRA_TOKEN?.trim();
 }
 
-export const TEXTO_SIN_LLAVES = 'Falta conectar Alegra: las llaves ALEGRA_EMAIL y ALEGRA_TOKEN van en las variables del servidor en Render.';
+export const TEXTO_SIN_LLAVES = 'Falta conectar la facturación de AGC: las llaves ALEGRA_EMAIL y ALEGRA_TOKEN van en las variables del servidor en Render.';
 
 export function crearClienteAlegra(op: {
   email?: string;
@@ -66,27 +66,27 @@ export function crearClienteAlegra(op: {
       } catch {
         clearTimeout(reloj);
         if (intento < 3) { await esperar(2000 * intento); continue; }
-        throw new AlegraError('Alegra no respondió. Vuelve a intentarlo en un rato.', 'red');
+        throw new AlegraError('El sistema de facturación de AGC no respondió. Vuelve a intentarlo en un rato.', 'red');
       }
       clearTimeout(reloj);
       if (r.status === 429) {
-        if (intento >= 5) throw new AlegraError('Alegra pidió esperar (demasiadas consultas seguidas). Vuelve a intentarlo en un minuto.', 'limite');
+        if (intento >= 5) throw new AlegraError('El sistema de facturación de AGC pidió esperar (demasiadas consultas seguidas). Vuelve a intentarlo en un minuto.', 'limite');
         const seg = Number(r.headers.get('x-rate-limit-reset'));
         await esperar((Number.isFinite(seg) && seg > 0 ? Math.min(seg, 60) : 10) * 1000);
         continue;
       }
       if (r.status === 401 || r.status === 403) {
-        throw new AlegraError('Alegra no aceptó las llaves: revisa ALEGRA_EMAIL y ALEGRA_TOKEN en Render.', 'llaves');
+        throw new AlegraError('El sistema de facturación de AGC no aceptó las llaves: revisa ALEGRA_EMAIL y ALEGRA_TOKEN en Render.', 'llaves');
       }
       if (r.status >= 500) {
         if (intento < 3) { await esperar(2000 * intento); continue; }
-        throw new AlegraError(`Alegra no está respondiendo bien (error ${r.status}). Vuelve a intentarlo en un rato.`, 'red');
+        throw new AlegraError(`El sistema de facturación de AGC no está respondiendo bien (error ${r.status}). Vuelve a intentarlo en un rato.`, 'red');
       }
-      if (!r.ok) throw new AlegraError(`Alegra contestó con un error (${r.status}).`, 'respuesta');
+      if (!r.ok) throw new AlegraError(`El sistema de facturación de AGC contestó con un error (${r.status}).`, 'respuesta');
       try {
         return await r.json();
       } catch {
-        throw new AlegraError('Alegra mandó una respuesta que no se pudo leer.', 'respuesta');
+        throw new AlegraError('El sistema de facturación de AGC mandó una respuesta que no se pudo leer.', 'respuesta');
       }
     }
   }
@@ -101,7 +101,7 @@ export function crearClienteAlegra(op: {
         const total = Number(r?.metadata?.total);
         if (datos.length < POR_PAGINA || (Number.isFinite(total) && todas.length >= total)) return todas;
       }
-      throw new AlegraError('Alegra tiene más facturas de las que se pueden leer de una vez.', 'respuesta');
+      throw new AlegraError('El sistema de facturación de AGC tiene más facturas de las que se pueden leer de una vez.', 'respuesta');
     },
     async factura(id: string) {
       return get(`/invoices/${encodeURIComponent(id)}`);

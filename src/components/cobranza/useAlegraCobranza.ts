@@ -40,7 +40,7 @@ export function useAlegraCobranza(onCambio: () => void) {
       else toast.success(r.texto);
       onCambio();
     } catch (e) {
-      toast.error((e as Error).message || 'No se pudo leer Alegra');
+      toast.error((e as Error).message || 'No se pudieron sincronizar las facturas de AGC');
     } finally {
       setTrayendo(false);
       void cargar();

@@ -22,8 +22,8 @@ export interface Quien {
   nombre: string;
 }
 
-export const QUIEN_AUTOMATICA: Quien = { email: null, nombre: 'Alegra (lectura de cada mañana)' };
-export const QUIEN_SCRIPT: Quien = { email: null, nombre: 'Alegra (script)' };
+export const QUIEN_AUTOMATICA: Quien = { email: null, nombre: 'Sincronización de facturas de AGC (cada mañana)' };
+export const QUIEN_SCRIPT: Quien = { email: null, nombre: 'Sincronización de facturas de AGC (script)' };
 
 export type Origen = 'boton' | 'automatica' | 'script';
 
@@ -60,7 +60,7 @@ export function faltaTablaDeAlegra(e: unknown): boolean {
   return (e as { code?: string })?.code === '42P01' && /cobranza_alegra_/.test(m) || /relation "cobranza_alegra_\w+" does not exist/.test(m);
 }
 
-export const TEXTO_FALTA_TABLA = 'Falta preparar la base para leer Alegra (server/scripts/add-cobranza-alegra.ts).';
+export const TEXTO_FALTA_TABLA = 'Falta preparar la base para sincronizar las facturas de AGC (server/scripts/add-cobranza-alegra.ts).';
 
 /** La fecha de hoy en México (YYYY-MM-DD). */
 export const hoyEnMexico = (ahora = new Date()) => ahora.toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
@@ -221,7 +221,7 @@ async function crearDesdeAlegra(q: Q, op: {
       cobrada ? 'Pagada' : 'Factura creada', cobrada ? 'Pagado' : 'Al día', f.folio, f.fecha, programada, op.fechaCobro, creditDays, valorEnDeal,
     ],
   )).rows[0].id as string;
-  const extra = [razonSocialNueva ? `razón social ${razonSocialNueva} agregada al catálogo` : '', cobrada ? `ya pagada en Alegra el ${fechaCorta(op.fechaCobro)}` : ''].filter(Boolean).join('; ');
+  const extra = [razonSocialNueva ? `razón social ${razonSocialNueva} agregada al catálogo` : '', cobrada ? `ya pagada en la facturación de AGC el ${fechaCorta(op.fechaCobro)}` : ''].filter(Boolean).join('; ');
   await bitacora(q, id, 'Creado', op.quien, `${op.comentario}${extra ? ` (${extra})` : ''}`, op.projectCode);
   return { id, yaEstaba: false, razonSocialNueva };
 }
@@ -243,7 +243,7 @@ async function marcarCobrada(procesoId: string, fecha: string, quien: Quien): Pr
     const antes = (await q(`select phase, project_code from collection_processes where id = $1 and cancelled_at is null and paid_at is null and status is distinct from 'Pagado' for update`, [procesoId])).rows[0];
     if (!antes) return false;
     await q(`update collection_processes set phase = 'Pagada', status = 'Pagado', paid_at = $2::date, updated_at = now() where id = $1`, [procesoId, fecha]);
-    await bitacora(q, procesoId, 'Marcado como pagado', quien, `${antes.phase ?? '(sin fase)'} → Pagada · según Alegra, pagada el ${fechaCorta(fecha)}`, antes.project_code);
+    await bitacora(q, procesoId, 'Marcado como pagado', quien, `${antes.phase ?? '(sin fase)'} → Pagada · según la facturación de AGC, pagada el ${fechaCorta(fecha)}`, antes.project_code);
     return true;
   });
 }
@@ -268,7 +268,7 @@ export async function sincronizarConAlegra(op: { origen: Origen; quien?: Quien; 
   let corridaId: string | null = null;
   try {
     const ok = (await candado.query(`select pg_try_advisory_lock($1::bigint) as ok`, [CANDADO])).rows[0]?.ok;
-    if (!ok) return { resumen, texto: 'Ya se está leyendo Alegra; espera un momento.', ocupado: true, fallas };
+    if (!ok) return { resumen, texto: 'Ya se están sincronizando las facturas de AGC; espera un momento.', ocupado: true, fallas };
     try {
       if (!op.simular) {
         try {
@@ -305,13 +305,13 @@ export async function sincronizarConAlegra(op: { origen: Origen; quien?: Quien; 
       plan.cobradas = plan.cobradas.filter((c) => {
         if (fechas.get(c.factura.id)) return true;
         if (!revisadas.has(c.factura.id)) {
-          plan.revisar.push({ factura: c.factura, motivo: 'cerrada_sin_pago', procesoId: c.procesoId, candidatos: [], detalle: 'Alegra la da por pagada, pero no trae el pago (puede ser una nota de crédito).' });
+          plan.revisar.push({ factura: c.factura, motivo: 'cerrada_sin_pago', procesoId: c.procesoId, candidatos: [], detalle: 'La facturación de AGC la da por pagada, pero no trae el pago (puede ser una nota de crédito).' });
         }
         return false;
       });
       plan.nuevas = plan.nuevas.filter((n) => {
         if (n.factura.estado !== 'cobrada' || fechas.get(n.factura.id)) return true;
-        plan.revisar.push({ factura: n.factura, motivo: 'cerrada_sin_pago', candidatos: [], detalle: 'Alegra la da por pagada, pero no trae el pago (puede ser una nota de crédito).' });
+        plan.revisar.push({ factura: n.factura, motivo: 'cerrada_sin_pago', candidatos: [], detalle: 'La facturación de AGC la da por pagada, pero no trae el pago (puede ser una nota de crédito).' });
         return false;
       });
 
@@ -335,11 +335,11 @@ export async function sincronizarConAlegra(op: { origen: Origen; quien?: Quien; 
         try {
           const nueva = a.reemplazo ? plan.nuevas.find((n) => n.factura.id === a.reemplazo!.id) : undefined;
           await enTransaccion(async (q) => {
-            if (await cancelar(q, a.procesoId, quien, `Anulada en Alegra${a.reemplazo ? `; la reemplaza ${a.reemplazo.folio}` : ''}`)) resumen.anuladas++;
+            if (await cancelar(q, a.procesoId, quien, `Anulada en la facturación de AGC${a.reemplazo ? `; la reemplaza ${a.reemplazo.folio}` : ''}`)) resumen.anuladas++;
             if (nueva) {
               const r = await crearDesdeAlegra(q, {
                 factura: nueva.factura, dealId: nueva.dealId, empresaId, fechaCobro: fechas.get(nueva.factura.id) ?? null, quien, projectCode: nueva.projectCode,
-                comentario: `Factura ${nueva.factura.folio} traída de Alegra — ${nueva.dealNombre}; reemplaza a ${a.factura.folio}, anulada en Alegra`,
+                comentario: `Factura ${nueva.factura.folio} traída de la facturación de AGC — ${nueva.dealNombre}; reemplaza a ${a.factura.folio}, anulada en la facturación de AGC`,
               });
               if (!r.yaEstaba) resumen.nuevas++;
             }
@@ -352,7 +352,7 @@ export async function sincronizarConAlegra(op: { origen: Origen; quien?: Quien; 
           await enTransaccion(async (q) => {
             const r = await crearDesdeAlegra(q, {
               factura: n.factura, dealId: n.dealId, empresaId, fechaCobro: fechas.get(n.factura.id) ?? null, quien,
-              comentario: `Factura ${n.factura.folio} traída de Alegra — ${n.dealNombre} (${porQue[n.por] ?? ''})`,
+              comentario: `Factura ${n.factura.folio} traída de la facturación de AGC — ${n.dealNombre} (${porQue[n.por] ?? ''})`,
             });
             if (!r.yaEstaba) resumen.nuevas++;
           });
@@ -378,7 +378,7 @@ export async function sincronizarConAlegra(op: { origen: Origen; quien?: Quien; 
               puestos.push(`OC ${c.campos.clientPo}`);
             }
             if (puestos.length) {
-              await bitacora(q, c.procesoId, 'Editado', quien, `Completado desde Alegra: ${puestos.join(' y ')}`, p.project_code);
+              await bitacora(q, c.procesoId, 'Editado', quien, `Completado desde la facturación de AGC: ${puestos.join(' y ')}`, p.project_code);
               resumen.completadas++;
             }
           });
@@ -416,7 +416,7 @@ export async function sincronizarConAlegra(op: { origen: Origen; quien?: Quien; 
       return { resumen, texto, fallas };
     } catch (e) {
       if (corridaId) {
-        const error = e instanceof AlegraError || e instanceof ZiteError ? e.message : 'Error interno al leer Alegra';
+        const error = e instanceof AlegraError || e instanceof ZiteError ? e.message : 'Error interno al sincronizar las facturas de AGC';
         await pool.query(`update cobranza_alegra_corridas set fin = now(), error = $2 where id = $1`, [corridaId, error]).catch(() => {});
       }
       if (e instanceof AlegraError) throw new ZiteError({ code: 'BAD_REQUEST', message: e.message });
@@ -498,7 +498,7 @@ export async function resolverRevisionAlegra(input: { alegraId: string; accion: 
       }
       if (input.accion === 'cancelar') {
         if (!fila.collection_process_id) throw new ZiteError({ code: 'BAD_REQUEST', message: 'No encontré la factura de Cobranza' });
-        await cancelar(q, fila.collection_process_id, quien, 'Anulada en Alegra (revisada en «Para revisar»)');
+        await cancelar(q, fila.collection_process_id, quien, 'Anulada en la facturación de AGC (revisada en «Por revisar»)');
         await cerrar('resuelta');
         return { texto: `${f.folio} quedó cancelada en Cobranza.` };
       }
@@ -506,7 +506,7 @@ export async function resolverRevisionAlegra(input: { alegraId: string; accion: 
       if (!input.dealId) throw new ZiteError({ code: 'BAD_REQUEST', message: 'Falta elegir el deal' });
       const r = await crearDesdeAlegra(q, {
         factura: f, dealId: input.dealId, valorEnDeal: input.valorEnDeal, empresaId: d.empresaId ?? null, fechaCobro: d.fechaCobro ?? null, quien, agregarRazonSocial: true,
-        comentario: `Factura ${f.folio} traída de Alegra; el deal lo eligió ${quien.nombre}`,
+        comentario: `Factura ${f.folio} traída de la facturación de AGC; el deal lo eligió ${quien.nombre}`,
       });
       await cerrar('resuelta', r.id);
       const deal = (await q(`select deal_name from deals where id = $1`, [input.dealId])).rows[0];

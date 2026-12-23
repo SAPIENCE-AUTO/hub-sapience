@@ -180,7 +180,7 @@ await prueba('plan: si la OC es la de otra factura de un deal que ya no tiene sa
   const por = Object.fromEntries(p.revisar.map(r => [r.factura.folio, r]));
   assert.equal(por.SP470.motivo, 'no_cabe');
   assert.equal(por.SP470.detalle, 'Su OC es la de otra factura del deal Deal Dos, pero ese deal ya está facturado completo.');
-  assert.equal(por.SP471.detalle, 'Es del 24 oct 2026, no venía en la carga inicial de Cobranza y en Alegra sigue sin pagarse.');
+  assert.equal(por.SP471.detalle, 'Es del 24 oct 2026, no venía en la carga inicial de Cobranza y en la facturación de AGC sigue sin pagarse.');
 });
 await prueba('plan: si dos nombres coinciden («DUNA» y «DUNA 2»), manda el más largo', () => {
   const p = A.planearAlegra({
@@ -197,7 +197,7 @@ await prueba('plan: si dos nombres coinciden («DUNA» y «DUNA 2»), manda el m
 
 await prueba('textos: resumen de la lectura, «cuándo fue», la línea de Alegra, las pistas de un deal y qué se puede hacer con cada pendiente', () => {
   assert.equal(A.textoDelResumen({ nuevas: 2, cobradas: 1, anuladas: 0, completadas: 0, revisar: 3, delGrupo: 4, errores: 0 }), '2 facturas nuevas, 1 cobrada y 3 para revisar');
-  assert.equal(A.textoDelResumen({ nuevas: 0, cobradas: 0, anuladas: 0, completadas: 0, revisar: 0, delGrupo: 4, errores: 0 }), 'Nada nuevo en Alegra');
+  assert.equal(A.textoDelResumen({ nuevas: 0, cobradas: 0, anuladas: 0, completadas: 0, revisar: 0, delGrupo: 4, errores: 0 }), 'Nada nuevo');
   assert.equal(A.textoDelResumen({ nuevas: 1, cobradas: 0, anuladas: 1, completadas: 0, revisar: 0, delGrupo: 0, errores: 1 }), '1 factura nueva, 1 anulada y 1 que no se pudo guardar');
   const ahora = new Date('2026-12-21T18:00:00Z'); // 12:00 en México
   assert.equal(A.cuandoFue('2026-12-21T13:05:00Z', ahora), 'hoy a las 7:05');
@@ -206,15 +206,15 @@ await prueba('textos: resumen de la lectura, «cuándo fue», la línea de Alegr
   assert.equal(A.cuandoFue('2025-12-18T23:30:00Z', ahora), 'el 18 dic 2025 a las 17:30');
   const base = { conectado: true, faltaTabla: false, corriendo: false, ultimaBuena: null, pendientes: [] };
   const ultima = { inicio: '2026-12-21T13:04:00Z', fin: '2026-12-21T13:05:00Z', origen: 'automatica', quien: null, resumen: null, texto: '2 facturas nuevas', error: null };
-  assert.deepEqual(A.lineaDeAlegra({ ...base, ultima }, ahora), { texto: 'Alegra: leído hoy a las 7:05 · 2 facturas nuevas', aviso: false });
+  assert.deepEqual(A.lineaDeAlegra({ ...base, ultima }, ahora), { texto: 'Facturas de AGC: sincronizadas hoy a las 7:05 · 2 facturas nuevas', aviso: false });
   const conResumen = { ...ultima, resumen: { nuevas: 3, cobradas: 2, anuladas: 1, completadas: 0, revisar: 13, delGrupo: 8, errores: 0 } };
   const pendiente = { alegraId: '1' } as any;
-  assert.equal(A.lineaDeAlegra({ ...base, ultima: conResumen, pendientes: [pendiente, pendiente] }, ahora).texto, 'Alegra: leído hoy a las 7:05 · 3 facturas nuevas, 2 cobradas, 1 anulada y 2 para revisar', 'cuenta lo que sigue pendiente');
-  assert.equal(A.lineaDeAlegra({ ...base, ultima: conResumen }, ahora).texto, 'Alegra: leído hoy a las 7:05 · 3 facturas nuevas, 2 cobradas y 1 anulada', 'ya se revisó todo');
+  assert.equal(A.lineaDeAlegra({ ...base, ultima: conResumen, pendientes: [pendiente, pendiente] }, ahora).texto, 'Facturas de AGC: sincronizadas hoy a las 7:05 · 3 facturas nuevas, 2 cobradas, 1 anulada y 2 para revisar', 'cuenta lo que sigue pendiente');
+  assert.equal(A.lineaDeAlegra({ ...base, ultima: conResumen }, ahora).texto, 'Facturas de AGC: sincronizadas hoy a las 7:05 · 3 facturas nuevas, 2 cobradas y 1 anulada', 'ya se revisó todo');
   assert.equal(A.lineaDeAlegra({ ...base, conectado: false, ultima: null }, ahora).aviso, true);
   assert.match(A.lineaDeAlegra({ ...base, conectado: false, ultima: null }, ahora).texto, /faltan sus llaves/);
-  assert.match(A.lineaDeAlegra({ ...base, ultima: { ...ultima, error: 'Alegra no respondió.' }, ultimaBuena: '2026-12-20T13:05:00Z' }, ahora).texto, /falló\. Alegra no respondió\. La última lectura buena fue ayer a las 7:05\./);
-  assert.equal(A.lineaDeAlegra({ ...base, faltaTabla: true, ultima: null }, ahora).texto, 'Alegra: falta preparar la base para leerlo.');
+  assert.match(A.lineaDeAlegra({ ...base, ultima: { ...ultima, error: 'Alegra no respondió.' }, ultimaBuena: '2026-12-20T13:05:00Z' }, ahora).texto, /falló\. Alegra no respondió\. La última sincronización buena fue ayer a las 7:05\./);
+  assert.equal(A.lineaDeAlegra({ ...base, faltaTabla: true, ultima: null }, ahora).texto, 'Facturas de AGC: falta preparar la base para sincronizarlas.');
   assert.equal(A.textoDePistas({ dealId: 'd', nombre: 'AURORA', cliente: null, fase: null, falta: 245000, sinPrecio: false, pistas: ['nombre', 'monto', 'cabe'] }, 'MXN'), 'el nombre viene en la descripción · le falta justo eso por facturar');
   assert.equal(A.textoDePistas({ dealId: 'd', nombre: 'X', cliente: null, fase: null, falta: 1500, sinPrecio: false, pistas: ['oc', 'cabe'] }, 'USD'), 'misma OC que otra de sus facturas · le faltan USD 1,500');
   assert.deepEqual(A.accionesDe('anulada_cobrada', true), ['cancelar', 'dejar']);
@@ -364,7 +364,7 @@ function alegraFalso(lista = ALEGRA) {
     async empresa() { llamadas.push('empresa'); return { nombre: 'Empresa Uno', rfc: AGC_RFC }; },
   };
 }
-const QUIEN = { email: 'dueno@ejemplo.test', nombre: 'Dueño Prueba (Traer de Alegra)' };
+const QUIEN = { email: 'dueno@ejemplo.test', nombre: 'Dueño Prueba (Sincronizar facturas de AGC)' };
 const sincronizar = (extra: Partial<Parameters<typeof S.sincronizarConAlegra>[0]> = {}) => S.sincronizarConAlegra({ origen: 'boton', quien: QUIEN, cliente: alegraFalso(), hoy: HOY, ...extra });
 const fila = (pid: string) => una(`select deal_id, project_code, client, client_id, client_entity_id, billing_entity_id, applicable_phases, currency, quoted_amount, subtotal,
   collection_amount, client_po, cfdi_uuid, phase, status, invoice_number, invoice_created_at, scheduled_payment_date::text as programada, paid_at::text as pagada, credit_days, cancelled_at
@@ -431,23 +431,23 @@ await prueba('lectura: la nueva por nombre entra con el cliente y la razón soci
   assert.deepEqual([f.invoice_number, f.cfdi_uuid, f.phase, f.status, f.credit_days, f.programada], ['SP965', 'UUID-SP965', 'Factura creada', 'Al día', 45, '2027-02-01']);
   assert.equal(f.invoice_created_at.slice(0, 10), '2026-12-18');
   const b = await bitacora((await porFolio('SP965')).id);
-  assert.deepEqual(b.map((x: any) => [x.action, x.user_name]), [['Creado', 'Dueño Prueba (Traer de Alegra)']]);
-  assert.match(b[0].comments, /SP965 traída de Alegra — AURORA \(el nombre del deal viene en la descripción\)/);
+  assert.deepEqual(b.map((x: any) => [x.action, x.user_name]), [['Creado', 'Dueño Prueba (Sincronizar facturas de AGC)']]);
+  assert.match(b[0].comments, /SP965 traída de la facturación de AGC — AURORA \(el nombre del deal viene en la descripción\)/);
   const m = await fila((await porFolio('SP954')).id);
   assert.deepEqual([m.deal_id, m.client_entity_id, m.credit_days, m.programada, m.client_po], [dMonto, entBeta, 30, '2027-01-04', null], 'por monto exacto; la SP954 de la otra empresa no estorba');
 });
 await prueba('lectura: la anulada se cancela y su reemplazo entra en el mismo deal con la misma etiqueta de proyecto; la cobrada en Alegra queda pagada con la fecha del pago', async () => {
   const a = await fila(p901);
   assert.ok(a.cancelled_at, 'SP901 cancelada');
-  assert.deepEqual((await bitacora(p901)).map((x: any) => [x.action, x.comments]), [['Cancelada', 'Anulada en Alegra; la reemplaza SP951']]);
+  assert.deepEqual((await bitacora(p901)).map((x: any) => [x.action, x.comments]), [['Cancelada', 'Anulada en la facturación de AGC; la reemplaza SP951']]);
   const r = await fila((await porFolio('SP951')).id);
   assert.deepEqual([r.deal_id, r.project_code, r.client_po], [dBrisa, 'P-BRISA', '4500001111']);
   const c = await fila(p911);
   assert.deepEqual([c.phase, c.status, c.pagada], ['Pagada', 'Pagado', '2026-12-07'], 'la del pago anulado no cuenta');
-  assert.deepEqual((await bitacora(p911)).map((x: any) => [x.action, x.comments]), [['Marcado como pagado', 'Factura enviada → Pagada · según Alegra, pagada el 7 dic 2026']]);
+  assert.deepEqual((await bitacora(p911)).map((x: any) => [x.action, x.comments]), [['Marcado como pagado', 'Factura enviada → Pagada · según la facturación de AGC, pagada el 7 dic 2026']]);
   const s = await fila(p914);
   assert.deepEqual([s.cfdi_uuid, s.client_po], ['UUID-SP914', '7000001234']);
-  assert.deepEqual((await bitacora(p914)).map((x: any) => x.comments), ['Completado desde Alegra: folio fiscal y OC 7000001234']);
+  assert.deepEqual((await bitacora(p914)).map((x: any) => x.comments), ['Completado desde la facturación de AGC: folio fiscal y OC 7000001234']);
   assert.equal((await fila(p913)).cancelled_at, null, 'la anulada que aquí ya estaba cobrada no se toca: va a revisar');
 });
 await prueba('lectura: «Para revisar» guarda cada factura con su motivo y sus candidatos, y la lectura queda registrada', async () => {
@@ -461,7 +461,7 @@ await prueba('lectura: «Para revisar» guarda cada factura con su motivo y sus 
   assert.deepEqual(por.SP801.datos.candidatos.map((c: any) => c.nombre), ['BRISA'], 'la de antes de diciembre trae su candidato');
   assert.equal(por.SP801.datos.empresaId, agc);
   const corrida = await una(`select origen, quien, fin, error, resumen from cobranza_alegra_corridas`);
-  assert.deepEqual([corrida.origen, corrida.quien, corrida.error, corrida.resumen.nuevas, corrida.resumen.errores], ['boton', 'Dueño Prueba (Traer de Alegra)', null, 3, 1]);
+  assert.deepEqual([corrida.origen, corrida.quien, corrida.error, corrida.resumen.nuevas, corrida.resumen.errores], ['boton', 'Dueño Prueba (Sincronizar facturas de AGC)', null, 3, 1]);
   assert.ok(corrida.fin);
 });
 await prueba('segunda lectura: entra la que había fallado y nada se duplica; la tercera ya no trae nada nuevo', async () => {
@@ -482,7 +482,7 @@ await prueba('candado: si ya hay una lectura en curso, la segunda no hace nada y
   try {
     const r = await sincronizar();
     assert.equal(r.ocupado, true);
-    assert.equal(r.texto, 'Ya se está leyendo Alegra; espera un momento.');
+    assert.equal(r.texto, 'Ya se están sincronizando las facturas de AGC; espera un momento.');
   } finally { interceptar = null; }
   assert.equal(await cuenta('cobranza_alegra_corridas'), 3, 'no se registra otra lectura');
 });
@@ -550,7 +550,7 @@ await prueba('servicios: solo Owner o Finanzas; el estado sale con lo pendiente 
   assert.deepEqual(e.pendientes.map((p: any) => p.folio), ['SP915', 'SP964', 'SP956', 'SP952', 'SP801'], 'lo más reciente arriba');
   assert.deepEqual(e.pendientes.find((p: any) => p.folio === 'SP915').acciones, ['dejar']);
   assert.deepEqual(e.pendientes.find((p: any) => p.folio === 'SP964').acciones, ['asignar', 'ignorar']);
-  await rechaza(() => ep.traer.run({}, dueno), 'Falta conectar Alegra');
+  await rechaza(() => ep.traer.run({}, dueno), 'Falta conectar la facturación de AGC');
 });
 await prueba('servicios: «Traer de Alegra» con llaves lee Alegra de verdad (de mentira): solo GET a api.alegra.com, con las llaves en Basic', async () => {
   const fetchOriginal = globalThis.fetch;
@@ -580,7 +580,7 @@ await prueba('servicios: «Traer de Alegra» con llaves lee Alegra de verdad (de
     assert.ok(vistas.includes('/company') && vistas.includes('/invoices'));
     const e = (await ep.estado.run({}, dueno)) as any;
     assert.equal(e.conectado, true);
-    assert.equal(e.ultima.quien, 'Dueño Prueba (Traer de Alegra)');
+    assert.equal(e.ultima.quien, 'Dueño Prueba (Sincronizar facturas de AGC)');
     const rr = (await ep.resolver.run({ alegraId: idDe('SP801'), accion: 'asignar', dealId: dBrisa }, dueno)) as any;
     assert.equal(rr.texto, 'SP801 quedó en el deal BRISA.');
   } finally {
@@ -644,7 +644,7 @@ await prueba('cada mañana: antes de las 7 no hace nada; sin llaves lo dice y no
     dia = await P.vueltaDeAlegra(a710, dia);
     assert.deepEqual([dia.intentos, dia.listo], [3, true]);
     const fallida = await una(`select error from cobranza_alegra_corridas where origen = 'automatica' order by inicio desc limit 1`);
-    assert.match(fallida.error, /Alegra no está respondiendo bien/);
+    assert.match(fallida.error, /El sistema de facturación de AGC no está respondiendo bien/);
     assert.ok(!registro.join('\n').includes('token-de-prueba'), 'la llave nunca sale en el registro');
   } finally {
     globalThis.fetch = fetchOriginal;

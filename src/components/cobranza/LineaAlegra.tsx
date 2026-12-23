@@ -32,7 +32,7 @@ export function BotonTraerDeAlegra({ estado, trayendo, onTraer }: { estado: Esta
       onClick={onTraer}
     >
       {leyendo ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <RefreshCw className="w-4 h-4" aria-hidden />}
-      {leyendo ? 'Leyendo Alegra…' : 'Traer de Alegra'}
+      {leyendo ? 'Sincronizando…' : 'Sincronizar facturas de AGC'}
     </Button>
   );
 }

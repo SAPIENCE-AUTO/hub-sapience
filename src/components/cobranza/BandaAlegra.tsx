@@ -72,10 +72,10 @@ export default function BandaAlegra({ pendientes, resolviendo, onResolver, proce
     <div className="rounded-xl border px-4 py-3 space-y-3" style={{ backgroundColor: '#FDF4D8', borderColor: BORDE }}>
       <div>
         <p className="text-sm font-semibold" style={{ color: TEAL_2 }}>
-          De Alegra, para revisar <span className="tabular-nums">· {pendientes.length}</span>
+          Facturas de AGC por revisar <span className="tabular-nums">· {pendientes.length}</span>
         </p>
         <p className="text-[13px]" style={{ color: TEXTO_DORADO }}>
-          {pendientes.length === 1 ? 'Una factura de Alegra no se pudo acomodar sola.' : 'Facturas de Alegra que no se pudieron acomodar solas.'} Lo que decidas aquí solo cambia Cobranza, no Alegra.
+          {pendientes.length === 1 ? 'Una factura de AGC no se pudo acomodar sola.' : 'Facturas de AGC que no se pudieron acomodar solas.'} Lo que decidas aquí solo cambia Cobranza, no la facturación de AGC.
         </p>
       </div>
 
@@ -128,7 +128,7 @@ export default function BandaAlegra({ pendientes, resolviendo, onResolver, proce
                 {cambio.p.folio} es de {monto(cambio.p.subtotal, cambio.p.moneda)} sin IVA y {cambio.dealNombre} está en {cambio.moneda === 'USD' ? 'dólares' : 'pesos'}. Con este valor cuenta contra el precio del deal.
               </p>
               <Input type="number" min={0} step="0.01" autoFocus aria-label="Valor sin IVA en la moneda del deal" value={valor} onChange={e => setValor(e.target.value)} />
-              {cambio.p.moneda === 'USD' && cambio.p.tipoDeCambio ? <p className="text-xs text-muted-foreground">Calculado con el tipo de cambio de Alegra ({cambio.p.tipoDeCambio}); corrígelo si usaron otro.</p> : null}
+              {cambio.p.moneda === 'USD' && cambio.p.tipoDeCambio ? <p className="text-xs text-muted-foreground">Calculado con el tipo de cambio de la factura ({cambio.p.tipoDeCambio}); corrígelo si usaron otro.</p> : null}
               <div className="flex justify-end gap-2">
                 <Button type="button" variant="ghost" onClick={() => setCambio(null)}>Cancelar</Button>
                 <Button type="submit" className="text-white hover:opacity-90" style={{ backgroundColor: TEAL }} disabled={!(Number(valor) > 0)}>Poner en {cambio.dealNombre}</Button>
@@ -168,7 +168,7 @@ function FilaPendiente({ p, ocupado, bloqueado, onResolver, onElegir }: {
       {p.descripcion && <p className="text-xs text-muted-foreground line-clamp-2" title={p.descripcion}>{p.descripcion}</p>}
       <p className="text-[13px]">
         {p.detalle}
-        {p.fechaCobro && p.motivo !== 'anulada_cobrada' ? ` En Alegra ya está pagada desde el ${fechaCorta(p.fechaCobro)}.` : ''}
+        {p.fechaCobro && p.motivo !== 'anulada_cobrada' ? ` En la facturación de AGC ya está pagada desde el ${fechaCorta(p.fechaCobro)}.` : ''}
       </p>
 
       {p.acciones.length > 0 && <div className="flex flex-wrap items-center gap-2">
