@@ -91,13 +91,13 @@ const sesionHub = (id: string, nombre: string, inicio: string, extra: Partial<Se
 await prueba('la invitación de Outlook de una sesión del Hub sale una sola vez, con la marca del proyecto', () => {
   const citas = unirAgenda(
     [junta('cal-1', 'Sesión 3 CDMX', '2026-12-24T00:02:00Z', { joinUrl: 'https://teams.ejemplo.test/x', graphEventId: 'g1' })],
-    [sesionHub('e1', 'sesión 3  cdmx', '2026-12-24T00:00:00Z', { lugar: 'Sala Gesell 2' })],
+    [sesionHub('e1', 'sesión 3  cdmx', '2026-12-24T00:00:00Z', { lugar: 'Sala Gesell 2', perfil: 'Mamás de 25 a 35' })],
     SEMANA.desde, SEMANA.hasta,
   );
   assert.equal(citas.length, 1);
   assert.equal(citas[0].tipo, 'outlook');
   assert.equal(citas[0].joinUrl, 'https://teams.ejemplo.test/x', 'conserva la liga y con ella el Notetaker');
-  assert.deepEqual(citas[0].hub, { eventoId: 'e1', projectCode: 'PRY-1', proyecto: 'Estudio uno' });
+  assert.deepEqual(citas[0].hub, { eventoId: 'e1', projectCode: 'PRY-1', proyecto: 'Estudio uno', perfil: 'Mamás de 25 a 35' });
   assert.equal(citas[0].lugar, 'Sala Gesell 2', 'si Outlook no trae lugar, se toma el del Hub');
 });
 
@@ -139,6 +139,17 @@ await prueba('solo queda lo de la semana; las de todo el día se cruzan por día
   assert.equal(mapa.get('2026-12-21')!.length, 1, 'las vacaciones salen el lunes');
   assert.equal(mapa.get('2026-12-22')!.length, 2, 'y el martes (el 23 ya no: Outlook guarda el día siguiente al último)');
   assert.equal(mapa.get('2026-12-23')!.length, 0);
+});
+
+await prueba('una sesión de tu proyecto que no te asignaron se marca; si te llegó por Outlook, ya es tuya', () => {
+  const citas = unirAgenda(
+    [junta('cal-1', 'Sesión 3', '2026-12-24T00:00:00Z')],
+    [sesionHub('e1', 'Sesión 3', '2026-12-24T00:00:00Z', { delEquipo: true }), sesionHub('e2', 'Sesión 4', '2026-12-24T03:00:00Z', { delEquipo: true, perfil: 'Papás' })],
+    SEMANA.desde, SEMANA.hasta,
+  );
+  assert.equal(citas.find((c) => c.key === 'cal-1')!.hub!.delEquipo, undefined);
+  assert.equal(citas.find((c) => c.key === 'hub-e2')!.hub!.delEquipo, true);
+  assert.equal(citas.find((c) => c.key === 'hub-e2')!.hub!.perfil, 'Papás');
 });
 
 await prueba('las grabaciones sueltas se marcan como tales', () => {
@@ -193,19 +204,22 @@ await pg.exec(
 const ANA = 'ana@ejemplo.test';
 const anaId = (await pg.query<{ id: string }>(`insert into users (email, first_name) values ($1, 'Ana') returning id`, [ANA])).rows[0].id;
 const betoId = (await pg.query<{ id: string }>(`insert into users (email, first_name) values ('beto@ejemplo.test', 'Beto') returning id`)).rows[0].id;
-await pg.query(`insert into projects (project_code, full_name, status) values ('PRY-1', 'Estudio uno', 'En curso')`);
+const pry1 = (await pg.query<{ id: string }>(`insert into projects (project_code, full_name, status) values ('PRY-1', 'Estudio uno', 'En curso') returning id`)).rows[0].id;
+await pg.query(`insert into projects (project_code, full_name, status, lider_id) values ('PRY-2', 'Estudio dos', 'En curso', $1)`, [betoId]);
+await pg.query(`insert into projects_analistas (project_id, user_id) values ($1, $2)`, [pry1, anaId]); // Ana está en el equipo de PRY-1, no en el de PRY-2
 const tablero = (await pg.query<{ id: string }>(`insert into boards (project_code, board_name) values ('PRY-1', 'Calendario') returning id`)).rows[0].id;
 const tableroBorrado = (await pg.query<{ id: string }>(`insert into boards (project_code, board_name, deleted_at) values ('PRY-1', 'Viejo', now()) returning id`)).rows[0].id;
 const responsable = (await pg.query<{ id: string }>(`insert into board_columns (board_id, column_name, column_type) values ($1, 'Responsable', 'Persona') returning id`, [tablero])).rows[0].id;
 const notas = (await pg.query<{ id: string }>(`insert into board_columns (board_id, column_name, column_type) values ($1, 'Notas', 'Texto') returning id`, [tablero])).rows[0].id;
+const perfil = (await pg.query<{ id: string }>(`insert into board_columns (board_id, column_name, column_type) values ($1, 'Perfil', 'Texto') returning id`, [tablero])).rows[0].id;
 
 // La semana que sigue a la de hoy, para que todo caiga a futuro (la regla del rango no acepta fechas absurdas).
 const SEM = moverSemana(semanaDe(Date.now()), 1);
 const enLaSemana = (diaIdx: number, horaMx: number) => new Date(`${SEM.dias[diaIdx]}T${String(horaMx).padStart(2, '0')}:00:00-06:00`);
-const evento = async (nombre: string, cuando: Date, o: { invitados?: string; board?: string; horas?: number; lugar?: string } = {}) =>
+const evento = async (nombre: string, cuando: Date, o: { invitados?: string; board?: string; horas?: number; lugar?: string; proyecto?: string } = {}) =>
   (await pg.query<{ id: string }>(
-    `insert into calendar_events (event_name, project_code, event_date, duration_hours, location, invite_emails, board_id) values ($1, 'PRY-1', $2, $3, $4, $5, $6) returning id`,
-    [nombre, cuando, o.horas ?? null, o.lugar ?? null, o.invitados ?? null, o.board ?? tablero],
+    `insert into calendar_events (event_name, project_code, event_date, duration_hours, location, invite_emails, board_id) values ($1, $7, $2, $3, $4, $5, $6) returning id`,
+    [nombre, cuando, o.horas ?? null, o.lugar ?? null, o.invitados ?? null, o.board ?? tablero, o.proyecto ?? 'PRY-1'],
   )).rows[0].id;
 const celda = (row: string, col: string, valor: string, borrada = false) => pg.query(
   `insert into cell_values (board_id, row_id, column_id, text_value, deleted_at) values ($1, $2, $3, $4, $5)`,
@@ -216,6 +230,8 @@ const eInvitada = await evento('Sesión 1', enLaSemana(0, 18), { invitados: 'bet
 const eParecida = await evento('Sesión 2', enLaSemana(0, 20), { invitados: 'mariana@ejemplo.test;anaa@ejemplo.test' });
 const eResponsable = await evento('Sesión 3', enLaSemana(1, 18));
 await celda(eResponsable, responsable, anaId);
+await celda(eInvitada, perfil, '  Mamás de 25 a 35, NSE C  ');
+await celda(eResponsable, perfil, 'Perfil borrado', true);
 const eTexto = await evento('Sesión 4', enLaSemana(1, 19));
 await celda(eTexto, notas, anaId); // su id en una columna que no es de persona no cuenta
 const eCeldaBorrada = await evento('Sesión 5', enLaSemana(2, 18));
@@ -224,15 +240,20 @@ await evento('Sesión 6 (tablero borrado)', enLaSemana(2, 19), { invitados: ANA,
 await evento('Sesión 7 (otra semana)', new Date(SEM.hasta.getTime() + 3600_000), { invitados: ANA });
 const eDeBeto = await evento('Sesión 8', enLaSemana(3, 18));
 await celda(eDeBeto, responsable, betoId);
+const eConNombre = await evento('Sesión 9', enLaSemana(3, 20), { invitados: 'Beto Ruiz <beto@ejemplo.test>;\n"Ana Pérez" <Ana@Ejemplo.test>' });
+const eOtroProyecto = await evento('Sesión 10', enLaSemana(4, 18), { proyecto: 'PRY-2' });
 
 await prueba('sesiones del Hub: le salen las suyas (invitada con su correo exacto, sin importar mayúsculas, o «Responsable»)', async () => {
   const s = await sesionesDelHub(ANA, anaId, SEM.desde, SEM.hasta);
-  assert.deepEqual(s.map((x) => x.id), [eInvitada, eResponsable]);
+  assert.deepEqual(s.map((x) => x.id), [eInvitada, eResponsable, eConNombre]);
+  assert.ok(s.every((x) => !x.delEquipo));
   const [primera] = s;
   assert.equal(primera.nombre, 'Sesión 1');
   assert.equal(primera.projectCode, 'PRY-1');
   assert.equal(primera.proyecto, 'Estudio uno');
   assert.equal(primera.lugar, 'Sala Gesell 2');
+  assert.equal(primera.perfil, 'Mamás de 25 a 35, NSE C');
+  assert.equal(s[1].perfil, undefined, 'una celda de perfil borrada no cuenta');
   assert.equal(Date.parse(primera.fin) - Date.parse(primera.inicio), 2 * 3600_000);
   assert.equal(Date.parse(s[1].fin) - Date.parse(s[1].inicio), 3600_000, 'sin duración: una hora');
   assert.ok(!s.some((x) => x.id === eParecida), 'mariana@ y anaa@ no son ana@');
@@ -241,7 +262,19 @@ await prueba('sesiones del Hub: le salen las suyas (invitada con su correo exact
 
 await prueba('sesiones del Hub: a otra persona no le salen las de Ana', async () => {
   const s = await sesionesDelHub('beto@ejemplo.test', betoId, SEM.desde, SEM.hasta);
-  assert.deepEqual(s.map((x) => x.id), [eInvitada, eDeBeto]);
+  assert.deepEqual(s.map((x) => x.id), [eInvitada, eDeBeto, eConNombre]);
+});
+
+await prueba('«Ver las de mis proyectos»: salen las demás de sus proyectos marcadas, nunca las de proyectos donde no está', async () => {
+  const s = await sesionesDelHub(ANA, anaId, SEM.desde, SEM.hasta, { equipo: true });
+  const marca = Object.fromEntries(s.map((x) => [x.id, x.delEquipo === true]));
+  assert.deepEqual(marca, {
+    [eInvitada]: false, [eParecida]: true, [eResponsable]: false, [eTexto]: true, [eCeldaBorrada]: true, [eDeBeto]: true, [eConNombre]: false,
+  });
+  assert.ok(!(eOtroProyecto in marca), 'PRY-2 no es de Ana');
+  // Beto es líder de PRY-2 y no está en el equipo de PRY-1.
+  const b = await sesionesDelHub('beto@ejemplo.test', betoId, SEM.desde, SEM.hasta, { equipo: true });
+  assert.deepEqual(b.map((x) => [x.id, x.delEquipo === true]), [[eInvitada, false], [eDeBeto, false], [eConNombre, false], [eOtroProyecto, true]]);
 });
 
 process.env.MS_TENANT_ID = 'tenant-de-mentira';
@@ -305,13 +338,26 @@ await prueba('getMiAgenda: junta Outlook y Hub sin repetir la sesión, y deja fu
   assert.equal(sesion1[0].tipo, 'outlook');
   assert.equal(sesion1[0].hub?.projectCode, 'PRY-1');
   assert.equal(sesion1[0].joinUrl, 'https://teams.ejemplo.test/l/meetup-join/abc');
+  assert.equal(sesion1[0].hub?.proyecto, 'Estudio uno');
+  assert.equal(sesion1[0].hub?.perfil, 'Mamás de 25 a 35, NSE C');
   const sesion3 = r.citas.find((c) => c.subject === 'Sesión 3')!;
   assert.equal(sesion3.tipo, 'hub');
   assert.deepEqual(
     r.citas.map((c) => c.subject).sort(),
-    ['Comida con el equipo', 'Dentista', 'Día inhábil', 'Sesión 1', 'Sesión 3'],
+    ['Comida con el equipo', 'Dentista', 'Día inhábil', 'Sesión 1', 'Sesión 3', 'Sesión 9'],
   );
   assert.equal(r.citas[0].subject, 'Día inhábil', 'las de todo el día primero');
+  assert.ok(r.citas.every((c) => !c.hub?.delEquipo));
+});
+
+await prueba('getMiAgenda con «Ver las de mis proyectos»: suma las de su equipo marcadas, sin repetir la que ya llegó por Outlook', async () => {
+  const r = await consultar({ desde: SEM.desde.toISOString(), hasta: SEM.hasta.toISOString(), equipo: true });
+  const del = (asunto: string) => r.citas.filter((c) => c.subject === asunto);
+  assert.equal(del('Sesión 1').length, 1);
+  assert.equal(del('Sesión 1')[0].hub?.delEquipo, undefined);
+  assert.equal(del('Sesión 2')[0].hub?.delEquipo, true);
+  assert.equal(del('Sesión 8')[0].hub?.delEquipo, true);
+  assert.equal(del('Sesión 10').length, 0);
 });
 
 await prueba('getMiAgenda: si Microsoft falla se avisa y las sesiones del Hub siguen saliendo', async () => {
@@ -321,7 +367,7 @@ await prueba('getMiAgenda: si Microsoft falla se avisa y las sesiones del Hub si
   try {
     const r = await consultar({ desde: SEM.desde.toISOString(), hasta: SEM.hasta.toISOString() });
     assert.equal(r.calendarioDisponible, false);
-    assert.deepEqual(r.citas.map((c) => c.subject).sort(), ['Sesión 1', 'Sesión 3']);
+    assert.deepEqual(r.citas.map((c) => c.subject).sort(), ['Sesión 1', 'Sesión 3', 'Sesión 9']);
     assert.ok(r.citas.every((c) => c.tipo === 'hub'));
   } finally { console.error = consola; graphCaido = false; }
 });

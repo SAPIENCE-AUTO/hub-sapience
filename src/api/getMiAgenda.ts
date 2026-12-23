@@ -30,7 +30,15 @@ const cita = z.object({
   todoElDia: z.boolean().optional(),
   dia: z.string().optional(),
   diaFin: z.string().optional(),
-  hub: z.object({ eventoId: z.string(), projectCode: z.string().optional(), proyecto: z.string().optional() }).optional(),
+  hub: z.object({
+    eventoId: z.string(),
+    projectCode: z.string().optional(),
+    proyecto: z.string().optional(),
+    /** El «Perfil» del evento en el calendario del proyecto. */
+    perfil: z.string().optional(),
+    /** Sesión de un proyecto suyo a la que no la asignaron (solo con `equipo`). */
+    delEquipo: z.boolean().optional(),
+  }).optional(),
 });
 
 // «Mi agenda» del Inicio (docs/inicio.md, 23-dic-2026). Sergio: «una pestaña con un calendario personal donde vengan los meetings de Outlook y los
@@ -39,7 +47,8 @@ const cita = z.object({
 //
 // Una semana a la vez: todas las citas de Outlook de la persona (con lo del Notetaker: grabación propia o de un compañero de la misma junta, rescate
 // de transcripciones; misma lógica que getMinutasOverview, en src/serverUtils/minutas/juntas.ts) más las sesiones del Hub donde está invitada o es
-// «Responsable». El correo y la persona salen de la sesión, nunca de la petición.
+// «Responsable» y, si lo pide (`equipo`), las demás de los proyectos donde está en el equipo. El correo y la persona salen de la sesión, nunca de
+// la petición.
 export default createEndpoint({
   authenticated: true,
   description: 'Agenda personal de una semana: citas de Outlook (con su grabación del Notetaker) y sesiones del Hub asignadas',
@@ -48,6 +57,8 @@ export default createEndpoint({
     desde: z.string(),
     /** Fin de la semana (fecha ISO con zona). */
     hasta: z.string(),
+    /** «Ver las de mis proyectos»: también las sesiones de los proyectos donde está en el equipo, aunque no la hayan asignado. */
+    equipo: z.boolean().optional(),
   }),
   outputSchema: z.object({
     citas: z.array(cita),
@@ -63,7 +74,7 @@ export default createEndpoint({
 
     const [juntas, sesiones] = await Promise.all([
       juntasConGrabaciones(email, rango.desde, rango.hasta, { todas: true }),
-      sesionesDelHub(email, userId, rango.desde, rango.hasta).catch((err) => {
+      sesionesDelHub(email, userId, rango.desde, rango.hasta, { equipo: input.equipo === true }).catch((err) => {
         console.error('[getMiAgenda] no se pudieron leer las sesiones del Hub:', String((err as Error)?.message ?? err).slice(0, 80));
         return [] as SesionDelHub[];
       }),

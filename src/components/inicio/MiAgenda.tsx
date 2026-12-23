@@ -5,6 +5,7 @@ import { getMiAgenda, getMeetingRecordings } from 'zite-endpoints-sdk';
 import { AlertTriangle, CalendarDays, CalendarRange, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FileText, List, Loader2, Lock, MapPin } from 'lucide-react';
 import { toast } from 'sonner';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
 import { useProject } from '../../context/ProjectContext';
 import AddNotetakerButton from '../minutas/AddNotetakerButton';
 import LinkMeetingRecordingPopover, { DEAL_LINK_ALLOWED_EMAILS } from '../minutas/LinkMeetingRecordingPopover';
@@ -31,6 +32,12 @@ function formaInicial(): Forma {
   return typeof window !== 'undefined' && window.innerWidth >= 768 ? 'semana' : 'lista';
 }
 
+// «Ver las de mis proyectos» (Sergio, 23 dic 2026: «A con opción de ver las del equipo»): de entrada solo las sesiones donde te asignaron; con el
+// interruptor, también las demás de los proyectos donde estás en el equipo. Se recuerda en este aparato.
+function equipoInicial(): boolean {
+  try { return localStorage.getItem('agenda-equipo') === '1'; } catch { return false; }
+}
+
 function EstadoGrabacion({ cita }: { cita: CitaDeAgenda }) {
   const pasos = getMeetingPipeline(cita.recording!);
   const [texto, clase] = pasos.some((p) => p.state === 'error')
@@ -52,6 +59,7 @@ function FilaCita({ cita, ahora, allowDeals, alCambiar, alAbrirMinuta, alAbrirPr
   const momento = cita.todoElDia ? 'antes' : momentoDe(cita, ahora);
   const pasada = momento === 'despues';
   const esHub = !!cita.hub;
+  const delEquipo = !!cita.hub?.delEquipo;
   const puedeUnirse = !!cita.joinUrl && !pasada;
   const puedeNotetaker = !!cita.joinUrl && !cita.recording && !pasada;
 
@@ -67,7 +75,7 @@ function FilaCita({ cita, ahora, allowDeals, alCambiar, alAbrirMinuta, alAbrirPr
           </>
         )}
       </div>
-      <div className={`w-1 shrink-0 rounded-full ${esHub ? 'bg-amber-400' : cita.tipo === 'grabacion' ? 'bg-muted-foreground/30' : 'bg-primary'}`} />
+      <div className={`w-1 shrink-0 rounded-full ${delEquipo ? 'bg-amber-200 dark:bg-amber-500/40' : esHub ? 'bg-amber-400' : cita.tipo === 'grabacion' ? 'bg-muted-foreground/30' : 'bg-primary'}`} />
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {momento === 'en-curso' && (
@@ -76,23 +84,30 @@ function FilaCita({ cita, ahora, allowDeals, alCambiar, alAbrirMinuta, alAbrirPr
             </span>
           )}
           {esHub && (
-            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:bg-amber-500/15 dark:text-amber-200">
+            <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${delEquipo ? 'border border-dashed border-amber-400 text-amber-900 dark:text-amber-200' : 'bg-amber-100 text-amber-900 dark:bg-amber-500/15 dark:text-amber-200'}`}>
               Sesión{cita.hub?.projectCode ? ` ${cita.hub.projectCode}` : ' del Hub'}
             </span>
           )}
+          {delEquipo && <span className="text-[11px] text-muted-foreground">No te asignaron</span>}
           {cita.provider && <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold capitalize text-muted-foreground">{cita.provider}</span>}
           {cita.tipo === 'grabacion' && <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">Grabación de tu proyecto</span>}
           {cita.recording && <EstadoGrabacion cita={cita} />}
           {pasada && cita.joinUrl && !cita.recording && <span className="text-[11px] text-muted-foreground">Sin grabar</span>}
         </div>
-        <p className="flex items-start gap-1.5 text-sm font-semibold leading-snug text-foreground">
-          {cita.privada && <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Privada" />}
-          <span className="min-w-0 break-words">{cita.subject}</span>
-        </p>
-        {(cita.lugar || cita.hub?.proyecto) && (
-          <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-            {cita.hub?.proyecto && <span className="min-w-0 truncate">{cita.hub.proyecto}</span>}
-            {cita.lugar && <span className="flex min-w-0 items-center gap-1"><MapPin className="h-3 w-3 shrink-0" /><span className="truncate">{cita.lugar}</span></span>}
+        {/* Sesión del Hub: proyecto, evento y perfil (Sergio, 23 dic 2026). */}
+        <div className="space-y-0.5">
+          {cita.hub?.proyecto && <p className="text-xs font-semibold leading-snug text-muted-foreground">{cita.hub.proyecto}</p>}
+          <p className="flex items-start gap-1.5 text-sm font-semibold leading-snug text-foreground">
+            {cita.privada && <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Privada" />}
+            <span className="min-w-0 break-words">{cita.subject}</span>
+          </p>
+          {cita.hub?.perfil && (
+            <p className="text-xs leading-snug text-foreground/80"><span className="font-semibold">Perfil:</span> {cita.hub.perfil}</p>
+          )}
+        </div>
+        {cita.lugar && (
+          <p className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+            <MapPin className="h-3 w-3 shrink-0" /><span className="truncate">{cita.lugar}</span>
           </p>
         )}
         {(puedeUnirse || puedeNotetaker || cita.recording || cita.hub?.projectCode) && (
@@ -157,10 +172,15 @@ export default function MiAgenda() {
   const [abriendoMinuta, setAbriendoMinuta] = useState(false);
   const [verAnteriores, setVerAnteriores] = useState(false);
   const [forma, setForma] = useState<Forma>(formaInicial);
+  const [conEquipo, setConEquipo] = useState<boolean>(equipoInicial);
   const ultimoPedido = useRef(0);
   const cambiarForma = (f: Forma) => {
     setForma(f);
     try { localStorage.setItem('agenda-forma', f); } catch { /* sin almacenamiento */ }
+  };
+  const cambiarEquipo = (v: boolean) => {
+    setConEquipo(v);
+    try { localStorage.setItem('agenda-equipo', v ? '1' : '0'); } catch { /* sin almacenamiento */ }
   };
 
   useEffect(() => { setVerAnteriores(false); }, [semana]);
@@ -168,16 +188,16 @@ export default function MiAgenda() {
   const cargar = useCallback((conIndicador: boolean) => {
     const pedido = ++ultimoPedido.current;
     if (conIndicador) setCargando(true);
-    getMiAgenda({ desde: semana.desde.toISOString(), hasta: semana.hasta.toISOString() })
+    getMiAgenda({ desde: semana.desde.toISOString(), hasta: semana.hasta.toISOString(), equipo: conEquipo })
       .then((r: { citas: CitaDeAgenda[]; calendarioDisponible: boolean }) => {
-        if (pedido !== ultimoPedido.current) return; // llegó tarde: mientras tanto se pidió otra semana
+        if (pedido !== ultimoPedido.current) return; // llegó tarde: mientras tanto se pidió otra semana o se movió el interruptor
         setCitas(r.citas);
         setCalendarioDisponible(r.calendarioDisponible !== false);
         setError(false);
       })
       .catch(() => { if (pedido === ultimoPedido.current) { setError(true); setCitas((prev) => prev ?? []); } })
       .finally(() => { if (pedido === ultimoPedido.current) setCargando(false); });
-  }, [semana]);
+  }, [semana, conEquipo]);
 
   // Como el Notetaker: se refresca cada minuto mientras está abierta (así se ve avanzar la grabación y se rescatan transcripciones atoradas).
   useEffect(() => {
@@ -240,18 +260,25 @@ export default function MiAgenda() {
         </div>
         <span className="text-sm font-semibold tabular-nums text-foreground">{textoDeLaSemana(semana.dias)}</span>
         {cargando && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
-        <div className="ml-auto flex items-center overflow-hidden rounded-md border border-border bg-card" role="group" aria-label="Cómo ver la agenda">
-          {([['lista', 'Lista', List], ['semana', 'Semana', CalendarRange]] as const).map(([id, texto, Icono], i) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => cambiarForma(id)}
-              aria-pressed={forma === id}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold ${i ? 'border-l border-border' : ''} ${forma === id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}
-            >
-              <Icono className="h-3.5 w-3.5" /> {texto}
-            </button>
-          ))}
+        {/* El interruptor y «Lista | Semana» van juntos: en el celular, en su propio renglón; en la computadora, a la derecha. */}
+        <div className="flex w-full items-center justify-between gap-3 sm:ml-auto sm:w-auto">
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground">
+            <Switch checked={conEquipo} onCheckedChange={cambiarEquipo} aria-label="Ver también las sesiones de mis proyectos" />
+            Ver las de mis proyectos
+          </label>
+          <div className="flex items-center overflow-hidden rounded-md border border-border bg-card" role="group" aria-label="Cómo ver la agenda">
+            {([['lista', 'Lista', List], ['semana', 'Semana', CalendarRange]] as const).map(([id, texto, Icono], i) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => cambiarForma(id)}
+                aria-pressed={forma === id}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold ${i ? 'border-l border-border' : ''} ${forma === id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}
+              >
+                <Icono className="h-3.5 w-3.5" /> {texto}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

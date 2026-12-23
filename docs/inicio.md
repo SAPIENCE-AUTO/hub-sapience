@@ -50,9 +50,20 @@ en Notetaker». Después: «quisiera también la vista de calendario, de la sema
   - **Semana:** como Outlook, los 7 días lado a lado, cada cita del alto de su duración, las que se enciman en columnas y la raya de la hora actual.
     Al tocar una cita se abre la misma tarjeta de la lista.
 - **Qué sale:** todas las citas de Outlook de la persona (también presenciales, de todo el día y privadas, estas con candado; sin canceladas ni rechazadas)
-  y las sesiones del calendario de cualquier proyecto donde está invitada (su correo exacto en la lista de invitados que manda el Hub) o es «Responsable»
-  (columna de persona). Si la sesión del Hub también le llegó como invitación de Outlook (misma hora ±5 min y su nombre como asunto), sale una sola vez,
-  la de Outlook con la marca «Sesión PRY-…». Colores: azul Outlook, amarillo sesión del Hub, gris grabación suelta de un proyecto suyo.
+  y las sesiones del calendario de cualquier proyecto donde está invitada (su correo exacto en la lista de invitados que manda el Hub, también si se
+  escribió «Nombre <correo>») o es «Responsable» (columna de persona). Si la sesión del Hub también le llegó como invitación de Outlook (misma hora
+  ±5 min y su nombre como asunto), sale una sola vez, la de Outlook con la marca «Sesión PRY-…». Colores: azul Outlook, amarillo sesión del Hub, gris
+  grabación suelta de un proyecto suyo; en la vista de semana, una clave arriba dice qué es cada color.
+- **Cada sesión del Hub dice proyecto, evento y perfil** (Sergio, 23 dic 2026: «debe decir nombre del proyecto, nombre del evento y perfil... incluso en
+  vista de semana»). El perfil es la columna «Perfil» del calendario del proyecto (texto; la tienen 264 de 276 eventos de los últimos 90 días). En la
+  semana se ve hasta donde alcanza el alto de la cita (una sesión de 2 horas lo muestra; una corta, solo hora y evento); la tarjeta lo trae completo.
+- **Cómo se asignan las sesiones** (Sergio, 23 dic 2026: «A con opción de ver las del equipo»): quien arma el calendario del proyecto pone a cada quien
+  como invitado (si además debe recibir la invitación de Outlook) o como «Responsable». La columna «Moderador» es texto libre y no cuenta.
+- **«Ver las de mis proyectos»** (interruptor junto a «Lista | Semana», apagado de entrada y recordado por aparato): suma las demás sesiones de los
+  proyectos donde la persona está en el equipo (líder, analista, moderador o asistente, la misma regla de las tarjetas), marcadas como «No te asignaron»,
+  claras y con borde punteado. Nunca salen las de proyectos donde no está. Si una de esas también le llegó por Outlook, ya cuenta como suya.
+  En producción (solo lectura, 23 personas por 5 semanas): sin el interruptor, mediana de 6 sesiones por semana y máximo 19; con él, mediana de 7 y
+  máximo 25; la consulta tarda lo mismo (~95 ms).
 - **Lo del Notetaker en cada junta con liga de Teams o Zoom:** «Unirse» y «Agregar notetaker» antes; «En curso»; cómo va la grabación («Procesando»,
   «Minuta lista», «Error al transcribir»), «Ver minuta» (la misma ventana de siempre) y «Vincular a proyecto/deal». Las grabaciones de compañeros de la
   misma junta y el rescate de transcripciones atoradas funcionan igual, porque es la misma lógica: se sacó de `getMinutasOverview` a
@@ -71,9 +82,10 @@ en Notetaker». Después: «quisiera también la vista de calendario, de la sema
 en stand by; las visitas de otros no cuentan), el orden, tu papel, la próxima sesión, la lista vacía, que el prefijo del
 registro de uso coincida, y los textos de fecha y del buscador.
 
-`server/scripts/test-mi-agenda.ts` (20): la semana y los días en hora de México (también al cruzar de año y de noche), que una sesión del Hub que llegó
-por Outlook salga una sola vez, las de todo el día, el acomodo lado a lado, quién ve qué sesión (correo exacto, «Responsable», celdas o tableros
-borrados), lo que se lee de Outlook, que el Notetaker siga igual, y el servicio completo con Microsoft caído. Las del Notetaker
+`server/scripts/test-mi-agenda.ts` (23): la semana y los días en hora de México (también al cruzar de año y de noche), que una sesión del Hub que llegó
+por Outlook salga una sola vez, las de todo el día, el acomodo lado a lado, quién ve qué sesión (correo exacto, «Nombre <correo>», «Responsable», celdas
+o tableros borrados), su perfil, «Ver las de mis proyectos» (las de su equipo marcadas, nunca las de otros proyectos), lo que se lee de Outlook, que el Notetaker
+siga igual, y el servicio completo con Microsoft caído. Las del Notetaker
 (`test-minutas-rango.ts`, `test-minutas-compartidas.ts`) siguen pasando con la lógica ya compartida.
 
 ## Pendiente

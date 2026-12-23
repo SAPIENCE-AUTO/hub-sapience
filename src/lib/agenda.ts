@@ -44,6 +44,10 @@ export interface SesionDelHub {
   projectCode?: string;
   proyecto?: string;
   lugar?: string;
+  /** El «Perfil» del evento en el calendario del proyecto (columna de texto). */
+  perfil?: string;
+  /** No está asignada a la persona: sale porque es de un proyecto donde está en el equipo (solo con «Ver las de mis proyectos»). */
+  delEquipo?: boolean;
 }
 
 export type TipoDeCita = 'outlook' | 'hub' | 'grabacion';
@@ -51,7 +55,7 @@ export type TipoDeCita = 'outlook' | 'hub' | 'grabacion';
 export interface CitaDeAgenda extends JuntaDeAgenda {
   tipo: TipoDeCita;
   /** Si la cita es (o también es) una sesión del Hub: de qué proyecto. */
-  hub?: { eventoId: string; projectCode?: string; proyecto?: string };
+  hub?: { eventoId: string; projectCode?: string; proyecto?: string; perfil?: string; delEquipo?: boolean };
 }
 
 /** «Hola Mundo» y «hola  mundo » son el mismo asunto; sin acentos ni mayúsculas. */
@@ -90,7 +94,8 @@ export function unirAgenda(juntas: JuntaDeAgenda[], sesiones: SesionDelHub[], de
       const s = sesiones.find((x) => !usadas.has(x.id) && esLaMismaSesion(j, x));
       if (s) {
         usadas.add(s.id);
-        cita.hub = { eventoId: s.id, projectCode: s.projectCode, proyecto: s.proyecto };
+        // Ya está en su Outlook: es suya aunque en el Hub no la hayan asignado.
+        cita.hub = { eventoId: s.id, projectCode: s.projectCode, proyecto: s.proyecto, ...(s.perfil ? { perfil: s.perfil } : {}) };
         if (!cita.lugar && s.lugar) cita.lugar = s.lugar;
       }
     }
@@ -105,7 +110,11 @@ export function unirAgenda(juntas: JuntaDeAgenda[], sesiones: SesionDelHub[], de
       start: s.inicio,
       end: s.fin,
       ...(s.lugar ? { lugar: s.lugar } : {}),
-      hub: { eventoId: s.id, projectCode: s.projectCode, proyecto: s.proyecto },
+      hub: {
+        eventoId: s.id, projectCode: s.projectCode, proyecto: s.proyecto,
+        ...(s.perfil ? { perfil: s.perfil } : {}),
+        ...(s.delEquipo ? { delEquipo: true } : {}),
+      },
     });
   }
 
