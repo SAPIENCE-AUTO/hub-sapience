@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 
 import { Pencil, Trash2, ChevronDown, ChevronRight, GripVertical, MoreHorizontal, Copy, BarChart2, Loader2, ExternalLink, Eye, RefreshCw, CalendarDays, Unlink, Plus, FileText } from 'lucide-react';
 import { LinkEventDialog } from './LinkEventDialog';
@@ -58,6 +58,8 @@ interface Props {
   timelineUrl?: string;
   timelineLoading?: boolean;
   showPublicName?: boolean;
+  /** Algo más que mostrar junto al conteo, por ejemplo cómo va el prework del grupo en Reclutamiento. */
+  extra?: ReactNode;
 }
 
 export function GroupSectionHeader({
@@ -66,7 +68,7 @@ export function GroupSectionHeader({
   onDragStart, onDragOver, onDragEnd, onDrop, isDragOver, insertSide, onDuplicateGroup, onGroupStructureChanged,
   linkedEventInfo, projectCode, onLinkEvent, onUnlinkEvent, onCreateEventForGroup, onSendNda,
   onSendTimeline, onPreviewTimeline, timelineStatus, timelineUrl, timelineLoading,
-  showPublicName = false, tableType,
+  showPublicName = false, tableType, extra,
 }: Props) {
   const [renaming, setRenaming] = useState(false);
   const [editVal, setEditVal] = useState('');
@@ -300,6 +302,8 @@ export function GroupSectionHeader({
           {eventScheduleLine}
         </span>
       )}
+
+      {!renaming && extra}
 
 
 

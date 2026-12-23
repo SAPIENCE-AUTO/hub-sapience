@@ -32,7 +32,7 @@ import { InlineInput } from '../components/table/InlineInput';
 import { GroupPicker } from '../components/table/GroupPicker';
 import { GroupSectionHeader } from '../components/table/GroupSectionHeader';
 import { ExportRecruitmentGroupsDialog, NO_GROUP_KEY, type ExportGroupOption } from '../components/ExportRecruitmentGroupsDialog';
-import { Plus, Pencil, Trash2, ChevronDown, ChevronUp, FileText, X, AlertTriangle, CalendarClock, SearchCheck, FolderPlus, GripVertical, Link2, CheckCircle2, Copy, Clock, RefreshCw, Mail, User, Phone, Layers, ExternalLink, Share2, Eye, EyeOff, Save, Upload, ArrowUpDown, ClipboardCopy, ChevronsDownUp, ChevronsUpDown, BarChart3, Search, Download, ClipboardList, MoreHorizontal, FileSpreadsheet, ListChecks, Hash, Users } from 'lucide-react';
+import { Plus, Pencil, Trash2, ChevronDown, ChevronUp, FileText, X, AlertTriangle, CalendarClock, SearchCheck, FolderPlus, GripVertical, Link2, CheckCircle2, Copy, Clock, RefreshCw, Mail, User, Phone, Layers, ExternalLink, Share2, Eye, EyeOff, Save, Upload, ArrowUpDown, ClipboardCopy, ChevronsDownUp, ChevronsUpDown, BarChart3, Search, Download, ClipboardList, MoreHorizontal, FileSpreadsheet, ListChecks, Hash, Users, CircleHelp } from 'lucide-react';
 import RecruitmentStatusPanel from '../components/RecruitmentStatusPanel';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Progress } from '@/components/ui/progress';
@@ -41,6 +41,12 @@ import { NdaPill } from '@/components/nda/NdaPill';
 import { NdaDetailDialog } from '@/components/nda/NdaDetailDialog';
 import { NdaLoteDialog, type PersonaDeLote } from '@/components/nda/NdaLoteDialog';
 import { ayudaDe, estadoVisible, fechaDelEstado, fechaMx, sesionInicial, type NdaDeFila } from '@/lib/nda';
+import { getPreworkReclutamiento } from 'zite-endpoints-sdk';
+import { BotonPrework, LeyendaPrework } from '@/components/prework/reclutamiento/PreworkPastilla';
+import { PreworkFilaDialog } from '@/components/prework/reclutamiento/PreworkFilaDialog';
+import { resumenDeGrupo, tituloDeColumna, type PreworkDeFila, type PreworkDeReclutamiento } from '@/lib/prework/reclutamiento';
+import { hoyMexico } from '@/lib/prework/panel';
+import { tieneTodoTools } from '@/lib/toolsAcceso';
 import { OPCIONES_ELEGIBILIDAD, iconosElegibilidad, migrarFiltroElegibilidad, valoresElegibilidad } from '@/lib/elegibilidad';
 import { puedeVerFormularios } from '../lib/formularios/acceso';
 import { SharedViewDialog } from '../components/SharedViewDialog';
@@ -428,7 +434,7 @@ async function exportRecruitmentExcel(
 }
 
 // ── Recruitment Table ─────────────────────────────────────────────────────────
-const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSaveField, onEdit, onDelete, onBulkDelete, onUpdateStatus, onSendNDA, ndaMap, onNdaOpen, onQuickCreate, onCreateGroup, dynCols, groupDynCols, columnFilters, setColFilter, colUniqueValues, onDuplicateClick, badgeMap, hiddenColumns, onRowsChange, sortColumn, sortDirection, toggleSort, onDuplicateGroup, onGroupStructureChanged, onRefresh, linkedEventsMap, projectCode, recruitmentBoardId, onLinkedEventsRefresh, onCreateEventForGroup, onSendNdaToGroup, onSendNdaToSelected, expandedGroups, setExpandedGroups, activeGroupFilter, pendingRowGroup }: {
+const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSaveField, onEdit, onDelete, onBulkDelete, onUpdateStatus, onSendNDA, ndaMap, onNdaOpen, prework, onPreworkOpen, onQuickCreate, onCreateGroup, dynCols, groupDynCols, columnFilters, setColFilter, colUniqueValues, onDuplicateClick, badgeMap, hiddenColumns, onRowsChange, sortColumn, sortDirection, toggleSort, onDuplicateGroup, onGroupStructureChanged, onRefresh, linkedEventsMap, projectCode, recruitmentBoardId, onLinkedEventsRefresh, onCreateEventForGroup, onSendNdaToGroup, onSendNdaToSelected, expandedGroups, setExpandedGroups, activeGroupFilter, pendingRowGroup }: {
   rows: Row[];
   pendingRowGroup: Record<string, string>;
   onSaveName: (id: string, name: string) => void;
@@ -441,6 +447,9 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
   // último envío del NDA de cada fila (getNDAStatuses) y abrir su detalle
   ndaMap: Record<string, NdaDeFila>;
   onNdaOpen: (id: string) => void;
+  // cómo va el prework de cada fila (getPreworkReclutamiento): una columna por cada prework lanzado y abrir el detalle de una persona
+  prework?: { estudios: PreworkDeReclutamiento['estudios']; porFila: Record<string, Record<string, PreworkDeFila>>; hoy: string };
+  onPreworkOpen?: (rowId: string, estudioId: string) => void;
   onQuickCreate: (name: string, groupId?: string) => void;
   onCreateGroup: () => void;
   dynCols: DynCols; groupDynCols: DynCols;
@@ -518,6 +527,9 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
   const idNumColW  = useResizableCol('recruit-col-idnum',   120, 80);
   const statusColW = useResizableCol('recruit-col-status',  140, 80);
   const ndaColW    = useResizableCol('recruit-col-nda',      90, 80);
+  const preworkColW = useResizableCol('recruit-col-prework', 215, 110);
+  // Una columna por cada prework lanzado del proyecto (columna «Prework», docs/prework.md); «prework» en las columnas ocultas las esconde todas.
+  const preworkEstudios = hiddenColumns.has('prework') ? [] : (prework?.estudios ?? []);
 
   // Left offsets for the 3 pinned badge columns — contiguous to the right of
   // "Participante", accounting for whichever of the 3 are currently hidden.
@@ -660,7 +672,7 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
 
   const sortedDynCols = [...dynCols.columns].sort((a, b) => (a.columnOrder ?? 0) - (b.columnOrder ?? 0));
   const visibleDynCols = sortedDynCols.filter(c => !hiddenColumns.has(c.id));
-  const visibleFixedCount = 5 - ['email', 'phone', 'idNumber', 'status', 'nda'].filter(k => hiddenColumns.has(k)).length;
+  const visibleFixedCount = 5 - ['email', 'phone', 'idNumber', 'status', 'nda'].filter(k => hiddenColumns.has(k)).length + preworkEstudios.length;
   const visibleBadgeCount = 3 - ['_dupBoard', '_dupHistory', '_dupRisk'].filter(k => hiddenColumns.has(k)).length;
   // 2 always-visible (checkbox + name) + visible badge cols + visible fixed cols + visible dyn cols + 1 trailing
   const totalCols = 3 + visibleBadgeCount + visibleFixedCount + visibleDynCols.length;
@@ -706,6 +718,7 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
       if (!hiddenColumns.has('idNumber')) fixedW += idNumColW.width;
       if (!hiddenColumns.has('status'))   fixedW += statusColW.width;
       if (!hiddenColumns.has('nda'))      fixedW += ndaColW.width;
+      fixedW += preworkEstudios.length * preworkColW.width;
 
       const sl          = container.scrollLeft;
       const viewportEnd = sl + container.clientWidth;
@@ -743,7 +756,7 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
       if (colVisRafRef.current !== null) { cancelAnimationFrame(colVisRafRef.current); colVisRafRef.current = null; }
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleDynColsKey, nameCol.width, dupBoardColW.width, dupHistoryColW.width, dupRiskColW.width, emailColW.width, phoneColW.width, idNumColW.width, statusColW.width, ndaColW.width, hiddenColumns]);
+  }, [visibleDynColsKey, nameCol.width, dupBoardColW.width, dupHistoryColW.width, dupRiskColW.width, emailColW.width, phoneColW.width, idNumColW.width, statusColW.width, ndaColW.width, preworkColW.width, preworkEstudios.length, hiddenColumns]);
 
   // ── Vertical virtualization: compute which Sin grupo rows are in-viewport ──
   const computeNoneVirtRange = useCallback(() => {
@@ -1243,6 +1256,18 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
             </td>
           )}
 
+          {/* Prework: un punto por día y cómo va, por cada prework lanzado; se toca para ver el detalle de la persona */}
+          {preworkEstudios.map(e => {
+            const pw = prework?.porFila[row.id]?.[e.id];
+            return (
+              <td key={`pw-${e.id}`} className={`px-2 py-0 h-9 overflow-hidden border-l border-border/30 ${selectedIds.has(row.id) ? 'bg-primary/5' : 'bg-card'}`} style={{ borderBottom: cellBorder }}>
+                <div className="flex items-center h-full min-w-0">
+                  {pw && <BotonPrework fila={pw} hoy={prework!.hoy} onAbrir={() => onPreworkOpen?.(row.id, e.id)} />}
+                </div>
+              </td>
+            );
+          })}
+
           {/* Dynamic columns — renders <td> elements (no asDiv) */}
           <DynamicColumnCells rowId={row.id} dynCols={dynCols} hiddenColumns={hiddenColumns} recentColors={recentColors}
             recentTextColors={recentTextColors} recentBgColors={recentBgColors}
@@ -1378,7 +1403,7 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
           <div style={{ position: 'absolute', left: 4, top: '50%', transform: 'translateY(-50%)', width: 10, height: 10, borderRadius: '50%', background: 'hsl(var(--primary))', border: '2px solid hsl(var(--card))', zIndex: 1 }} />
           <div style={{ position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)', width: 10, height: 10, borderRadius: '50%', background: 'hsl(var(--primary))', border: '2px solid hsl(var(--card))', zIndex: 1 }} />
         </div>
-        <table style={{ tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, width: 32 + nameCol.width + (!hiddenColumns.has('_dupBoard') ? dupBoardColW.width : 0) + (!hiddenColumns.has('_dupHistory') ? dupHistoryColW.width : 0) + (!hiddenColumns.has('_dupRisk') ? dupRiskColW.width : 0) + (!hiddenColumns.has('email') ? emailColW.width : 0) + (!hiddenColumns.has('phone') ? phoneColW.width : 0) + (!hiddenColumns.has('idNumber') ? idNumColW.width : 0) + (!hiddenColumns.has('status') ? statusColW.width : 0) + (!hiddenColumns.has('nda') ? ndaColW.width : 0) + visibleDynCols.reduce((sum, c) => sum + dynCols.getColWidth(c.id), 0) + 60, minWidth: '100%' }}><colgroup>
+        <table style={{ tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, width: 32 + nameCol.width + (!hiddenColumns.has('_dupBoard') ? dupBoardColW.width : 0) + (!hiddenColumns.has('_dupHistory') ? dupHistoryColW.width : 0) + (!hiddenColumns.has('_dupRisk') ? dupRiskColW.width : 0) + (!hiddenColumns.has('email') ? emailColW.width : 0) + (!hiddenColumns.has('phone') ? phoneColW.width : 0) + (!hiddenColumns.has('idNumber') ? idNumColW.width : 0) + (!hiddenColumns.has('status') ? statusColW.width : 0) + (!hiddenColumns.has('nda') ? ndaColW.width : 0) + preworkEstudios.length * preworkColW.width + visibleDynCols.reduce((sum, c) => sum + dynCols.getColWidth(c.id), 0) + 60, minWidth: '100%' }}><colgroup>
             <col style={{ width: 32 }} />
             <col ref={nameCol.colRef as React.RefObject<HTMLTableColElement>} style={{ width: nameCol.width }} />
             {!hiddenColumns.has('_dupBoard')   && <col ref={dupBoardColW.colRef as React.RefObject<HTMLTableColElement>} style={{ width: dupBoardColW.width }} />}
@@ -1389,6 +1414,7 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
             {!hiddenColumns.has('idNumber') && <col ref={idNumColW.colRef as React.RefObject<HTMLTableColElement>} style={{ width: idNumColW.width }} />}
             {!hiddenColumns.has('status')   && <col ref={statusColW.colRef as React.RefObject<HTMLTableColElement>} style={{ width: statusColW.width }} />}
             {!hiddenColumns.has('nda')      && <col ref={ndaColW.colRef as React.RefObject<HTMLTableColElement>} style={{ width: ndaColW.width }} />}
+            {preworkEstudios.map((e, i) => <col key={`pw-${e.id}`} ref={i === 0 ? preworkColW.colRef as React.RefObject<HTMLTableColElement> : undefined} style={{ width: preworkColW.width }} />)}
             {visibleDynCols.map(c => { const w = dynCols.getColWidth(c.id); return <col key={c.id} data-col-id={c.id} style={{ width: w, minWidth: w, maxWidth: w }} />; })}
             <col />
           </colgroup><thead>
@@ -1476,6 +1502,30 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
                 </th>
               )}
 
+              {/* Prework: una columna por cada prework lanzado; el signo de interrogación abre la leyenda de los puntos */}
+              {preworkEstudios.map(e => (
+                <th key={`pw-${e.id}`} className="text-left px-2 text-xs font-semibold whitespace-nowrap bg-muted border-b border-border/50 border-l border-border/50 relative group/th select-none"
+                    style={{ position: 'sticky', top: 0, zIndex: 30 }}
+                    title="Un punto por cada día del prework. Toca a cada persona para ver su detalle: día por día, qué entregó y qué le falta">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="truncate">{tituloDeColumna(e, prework?.estudios.length ?? 1)}</span>
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <button type="button" onClick={ev => ev.stopPropagation()} aria-label="Qué significa cada punto"
+                          className="flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          <CircleHelp className="w-3.5 h-3.5" />
+                        </button>
+                      </PopoverTrigger>
+                      <PopoverContent align="start" className="w-72 p-3" onClick={ev => ev.stopPropagation()}>
+                        <LeyendaPrework />
+                      </PopoverContent>
+                    </Popover>
+                  </div>
+                  <div className="absolute top-0 right-0 bottom-0 w-2 cursor-col-resize hover:bg-primary/50 opacity-0 group-hover/th:opacity-100 transition-opacity z-10"
+                    onMouseDown={ev => { ev.preventDefault(); ev.stopPropagation(); preworkColW.startResize(ev.clientX); }} />
+                </th>
+              ))}
+
               {/* Dynamic column headers — sticky via prop */}
               <DynamicColumnHeaders dynCols={dynCols} sticky columnFilters={columnFilters} setColFilter={setColFilter} colUniqueValues={colUniqueValues} hiddenColumns={hiddenColumns} sortColumn={sortColumn} sortDirection={sortDirection} onToggleSort={toggleSort} visibleColIds={visibleDynColIds} />
             </tr>
@@ -1548,6 +1598,20 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
                       } catch { return undefined; }
                     })()}
                     projectCode={projectCode}
+                    extra={(() => {
+                      // Cómo va el prework de las personas de este grupo, con la misma cuenta que la columna (una por cada prework lanzado).
+                      if (!prework || !preworkEstudios.length) return undefined;
+                      const chips = preworkEstudios.map(e => {
+                        const texto = resumenDeGrupo(rowsInGroup.map(r => prework.porFila[r.id]?.[e.id]).filter((x): x is PreworkDeFila => !!x));
+                        return texto ? (
+                          <span key={e.id} className="hidden sm:block min-w-0 max-w-[50%] truncate text-xs text-foreground/80 px-2 py-0.5 rounded-full bg-background/60 border border-border/30"
+                            title={`Cómo va el prework de las personas de este grupo. ${tituloDeColumna(e, prework.estudios.length)}: ${texto}`}>
+                            <span className="font-semibold">{tituloDeColumna(e, prework.estudios.length)}:</span> {texto}
+                          </span>
+                        ) : null;
+                      }).filter(Boolean);
+                      return chips.length ? <>{chips}</> : undefined;
+                    })()}
                     onCreateEventForGroup={!isNone && onCreateEventForGroup ? async () => { await onCreateEventForGroup(g.id); } : undefined}
                     onSendNda={!isNone && onSendNdaToGroup && rowsInGroup.length > 0 ? () => onSendNdaToGroup(g.id, rowsInGroup.map(r => r.id)) : undefined}
                     onLinkEvent={!isNone ? async (calBoardId, eventId) => {
@@ -3238,6 +3302,29 @@ export default function RecruitmentPage({ partes }: { partes?: PartesReclutamien
     window.addEventListener('focus', alVolver);
     return () => { clearInterval(cada); window.removeEventListener('focus', alVolver); };
   }, [refreshNda]);
+  // El prework de cada fila (columna «Prework», docs/prework.md): al abrir el proyecto, al volver a la pestaña y cada minuto mientras se ve.
+  const [preworkDatos, setPreworkDatos] = useState<PreworkDeReclutamiento>({ estudios: [], filas: [] });
+  const [preworkDetalle, setPreworkDetalle] = useState<{ rowId: string; estudioId: string } | null>(null);
+  const refreshPrework = useCallback(() => {
+    if (!selectedProject) return Promise.resolve();
+    return getPreworkReclutamiento({ projectCode: selectedProject })
+      .then((d: PreworkDeReclutamiento) => setPreworkDatos({ estudios: d.estudios ?? [], filas: d.filas ?? [] }))
+      .catch(() => { /* sin prework por ahora: la tabla sigue como siempre */ });
+  }, [selectedProject]);
+  useEffect(() => {
+    setPreworkDatos({ estudios: [], filas: [] });
+    void refreshPrework();
+    const cada = setInterval(() => { if (!document.hidden) void refreshPrework(); }, 60_000);
+    const alVolver = () => { void refreshPrework(); };
+    window.addEventListener('focus', alVolver);
+    return () => { clearInterval(cada); window.removeEventListener('focus', alVolver); };
+  }, [refreshPrework]);
+  const preworkTabla = useMemo(() => {
+    const porFila: Record<string, Record<string, PreworkDeFila>> = {};
+    for (const f of preworkDatos.filas) (porFila[f.rowId] ??= {})[f.estudioId] = f;
+    return { estudios: preworkDatos.estudios, porFila, hoy: hoyMexico() };
+  }, [preworkDatos]);
+  const abrirPrework = useCallback((rowId: string, estudioId: string) => setPreworkDetalle({ rowId, estudioId }), []);
   const confirmSendNDA = async () => {
     const c = ndaConfirm;
     if (!c || ndaEnviando) return;
@@ -3518,7 +3605,7 @@ export default function RecruitmentPage({ partes }: { partes?: PartesReclutamien
                   <button
                     onClick={() => {
                       const allKeys = [
-                        'email', 'phone', 'idNumber', 'status', 'nda',
+                        'email', 'phone', 'idNumber', 'status', 'nda', 'prework',
                         '_dupBoard', '_dupHistory', '_dupRisk',
                         ...dynCols.columns.map(c => c.id),
                       ];
@@ -3549,6 +3636,7 @@ export default function RecruitmentPage({ partes }: { partes?: PartesReclutamien
                   { key: 'idNumber', label: 'ID / Doc' },
                   { key: 'status',   label: 'Estado' },
                   { key: 'nda',      label: 'NDA' },
+                  ...(preworkDatos.estudios.length ? [{ key: 'prework', label: preworkDatos.estudios.length > 1 ? 'Prework (todas)' : 'Prework' }] : []),
                   { key: '_dupBoard',   label: 'Este filtro' },
                   { key: '_dupHistory', label: 'Filtros llenados' },
                   { key: '_dupRisk',    label: 'Elegibilidad' },
@@ -3717,6 +3805,8 @@ export default function RecruitmentPage({ partes }: { partes?: PartesReclutamien
             onSendNdaToSelected={ids => abrirNdaLote(ids)}
             ndaMap={ndaMap}
             onNdaOpen={setNdaDetalleId}
+            prework={preworkTabla}
+            onPreworkOpen={abrirPrework}
             onQuickCreate={quickCreate}
             pendingRowGroup={pendingRowGroup}
             onCreateGroup={createGroup}
@@ -3821,6 +3911,21 @@ export default function RecruitmentPage({ partes }: { partes?: PartesReclutamien
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <PreworkFilaDialog
+        detalle={(() => {
+          if (!preworkDetalle) return null;
+          const fila = preworkTabla.porFila[preworkDetalle.rowId]?.[preworkDetalle.estudioId];
+          const estudio = preworkDatos.estudios.find(e => e.id === preworkDetalle.estudioId);
+          if (!fila || !estudio) return null;
+          const row = rows.find(r => r.id === preworkDetalle.rowId);
+          return { fila, estudio, cuantos: preworkDatos.estudios.length, nombre: (row?.participantName || row?.rowName || '').trim(), ...(row?.phone ? { telefono: row.phone } : {}) };
+        })()}
+        onClose={() => setPreworkDetalle(null)}
+        projectCode={selectedProject ?? ''}
+        puedeAbrir={tieneTodoTools(user?.email)}
+        hoy={hoyMexico()}
+      />
 
       <NdaDetailDialog rowId={ndaDetalleId} open={!!ndaDetalleId} onOpenChange={o => { if (!o) setNdaDetalleId(null); }} onReenviar={(id, modo) => { setNdaDetalleId(null); sendNDA(id, modo); }} />
 

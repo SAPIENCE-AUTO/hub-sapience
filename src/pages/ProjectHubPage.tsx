@@ -27,6 +27,7 @@ import ProjectBudgetTab from '../components/pm/ProjectBudgetTab';
 import CollectionProcessTab from '../components/cobranza/CollectionProcessTab';
 import { getFormularios, getMuestra, getProjects } from 'zite-endpoints-sdk';
 import type { GetProjectsOutputType } from 'zite-endpoints-sdk';
+import { tieneTodoTools as tieneTodoToolsDe } from '@/lib/toolsAcceso';
 
 type Project = GetProjectsOutputType['projects'][0];
 type TabId = 'hub' | 'reclutamiento' | 'actividades' | 'presupuesto' | 'chat' | 'documentos' | 'tools' | 'cobranza' | 'sharpli';
@@ -48,7 +49,7 @@ const ALL_TABS: { id: TabId; label: string; icon: React.ComponentType<{ classNam
 // sumen más herramientas. Swipe ya se abrió a cinco personas más (Sergio,
 // 2026-10-14) y a Berenice Cruz, que sube los estímulos y arranca las sesiones
 // (Sergio, 2026-11-25); Ejes y Prework siguen solo para quienes tienen todo Tools.
-const TOOLS_ALLOWED_EMAILS = ['sergio@sapience.com.mx', 'luis@sapience.com.mx'];
+// La lista de quién tiene todo Tools vive en src/lib/toolsAcceso.ts (la usa también la columna «Prework» de Reclutamiento).
 const SWIPE_ALLOWED_EMAILS = [
   'cue@sapience.com.mx', 'pamela.escarela@sapience.com.mx', 'vero.garcia@sapience.com.mx',
   'claudia@sapience.com.mx', 'pamela@sapience.com.mx', 'berenice.cruz@sapience.com.mx',
@@ -125,7 +126,7 @@ export default function ProjectHubPage() {
     ((user?.cotizacionRubros ?? []).length > 0)
   );
 
-  const tieneTodoTools = !!(user?.email && TOOLS_ALLOWED_EMAILS.includes(user.email));
+  const tieneTodoTools = tieneTodoToolsDe(user?.email);
   // Quien solo tiene Swipe también ve la pestaña Tools, pero con Swipe nada más.
   const canSeeTools = tieneTodoTools || !!(user?.email && SWIPE_ALLOWED_EMAILS.includes(user.email));
 

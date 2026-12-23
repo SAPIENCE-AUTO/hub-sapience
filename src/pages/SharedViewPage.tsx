@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useCallback, createContext, useContext } from 'react';
 import { useParams } from 'react-router-dom';
 import { getSharedViewData, GetSharedViewDataOutputType } from 'zite-endpoints-sdk';
 import { StatusBadge } from '../components/StatusBadge';
@@ -7,6 +7,12 @@ import { Share2, Users, ChevronDown, ChevronRight, RefreshCw, ChevronsDownUp, Ch
 import { getGroupColor } from '../components/table/tableUtils';
 import { NdaPill } from '@/components/nda/NdaPill';
 import { NDA_AYUDA, fechaMx, type EstadoNda } from '@/lib/nda';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { CircleHelp } from 'lucide-react';
+import { BotonPrework, LeyendaPrework } from '@/components/prework/reclutamiento/PreworkPastilla';
+import { PreworkFilaDialog, type DetallePrework } from '@/components/prework/reclutamiento/PreworkFilaDialog';
+import { hoyMexico } from '@/lib/prework/panel';
+import type { PreworkDeFila } from '@/lib/prework/reclutamiento';
 
 
 type Row = NonNullable<GetSharedViewDataOutputType['rows']>[0];
@@ -24,10 +30,28 @@ const FIXED_COL_LABELS: Record<string, string> = {
   idNumber: 'ID / Doc',
   status: 'Estado',
   nda: 'NDA',
+  prework: 'Prework',
 };
+
+// La columna «Prework» abre el detalle de una persona; la celda no sabe de la página, así que el botón llega por aquí.
+const AbrirPrework = createContext<(row: Row, fila: PreworkDeFila) => void>(() => {});
+
+function CeldaPrework({ row }: { row: Row }) {
+  const abrir = useContext(AbrirPrework);
+  const filas = (row.prework ?? []) as PreworkDeFila[];
+  if (!filas.length) return null;
+  const hoy = hoyMexico();
+  return (
+    <div className="flex min-w-[215px] flex-col items-start gap-1">
+      {filas.map(f => <BotonPrework key={f.estudioId} fila={f} hoy={hoy} onAbrir={() => abrir(row, f)} />)}
+    </div>
+  );
+}
 
 function CellValue({ col, row }: { col: string; row: Row; dynCols: DynCol[] }) {
   if (col === 'status') return <StatusBadge status={row.status} />;
+  // Cómo va en el prework: un punto por día; se toca para ver el detalle (solo lectura, sin el nombre de las misiones).
+  if (col === 'prework') return <CeldaPrework row={row} />;
   if (col === 'nda') {
     // Solo se ve el estado (Enviado, Abrió, Firmado, Rechazó): aquí no hay botón ni detalle, no se puede mandar ni cambiar nada.
     const estado = row.ndaEstado as EstadoNda | undefined;
@@ -202,6 +226,8 @@ export default function SharedViewPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set(['__none__']));
+  const [preworkDetalle, setPreworkDetalle] = useState<{ row: Row; fila: PreworkDeFila } | null>(null);
+  const abrirPrework = useCallback((row: Row, fila: PreworkDeFila) => setPreworkDetalle({ row, fila }), []);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [secsSince, setSecsSince] = useState(0);
   const seenGroupIds = useRef<Set<string>>(new Set(['__none__']));
@@ -332,7 +358,22 @@ export default function SharedViewPage() {
               className={`text-left px-4 text-xs font-semibold text-muted-foreground whitespace-nowrap${isFrozenName ? ' bg-muted border-r border-border/40' : ''}`}
               style={isFrozenName ? { position: 'sticky', top: 0, left: IDX_COL_WIDTH, zIndex: 30, width: NAME_COL_WIDTH, minWidth: NAME_COL_WIDTH } : undefined}
             >
-              {getColLabel(col)}
+              {col === 'prework' ? (
+                <span className="inline-flex items-center gap-1.5">
+                  {getColLabel(col)}
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <button type="button" aria-label="Qué significa cada punto"
+                        className="rounded-full text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        <CircleHelp className="w-3.5 h-3.5" />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="w-72 p-3">
+                      <LeyendaPrework />
+                    </PopoverContent>
+                  </Popover>
+                </span>
+              ) : getColLabel(col)}
             </th>
           );
         })}
@@ -344,7 +385,19 @@ export default function SharedViewPage() {
     ? `hace ${secsSince} seg`
     : `hace ${Math.floor(secsSince / 60)} min`;
 
+  // El detalle de una persona al tocar su punto de Prework: el mismo de la tabla del equipo, sin «Abrir en Prework» y con el
+  // teléfono solo si la vista lo muestra.
+  const estudioDelDetalle = preworkDetalle ? data.preworkEstudios?.find(e => e.id === preworkDetalle.fila.estudioId) : undefined;
+  const detallePrework: DetallePrework | null = preworkDetalle && estudioDelDetalle ? {
+    fila: preworkDetalle.fila,
+    estudio: estudioDelDetalle,
+    cuantos: data.preworkEstudios?.length ?? 1,
+    nombre: preworkDetalle.row.participantName || 'Sin nombre',
+    ...(visibleCols.includes('phone') && preworkDetalle.row.phone ? { telefono: preworkDetalle.row.phone } : {}),
+  } : null;
+
   return (
+    <AbrirPrework.Provider value={abrirPrework}>
     <div className="min-h-screen bg-background flex flex-col">
       {/* ── Header ── */}
       <header className="border-b border-border bg-card flex-shrink-0">
@@ -481,6 +534,9 @@ export default function SharedViewPage() {
           <p className="text-xs text-muted-foreground/50">{rows.length} registro{rows.length !== 1 ? 's' : ''}</p>
         </div>
       </footer>
+
+      <PreworkFilaDialog detalle={detallePrework} onClose={() => setPreworkDetalle(null)} projectCode={data.projectCode ?? ''} puedeAbrir={false} hoy={hoyMexico()} />
     </div>
+    </AbrirPrework.Provider>
   );
 }

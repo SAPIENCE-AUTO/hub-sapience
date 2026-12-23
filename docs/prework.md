@@ -25,10 +25,10 @@ El equipo arma un plan por días con misiones hechas de pasos; cada participante
 | Portal del participante (sharpli.mx) | `src/pages/Prework{Login,Home,Mision}Page.tsx`, `src/components/prework/captura/*`, rutas en `src/SoloFormularios.tsx` (y las mismas en `App.tsx` para probar en el dominio del Hub) |
 | Panel del equipo (Tools → Prework), cinco secciones | `src/components/project-hub/PreworkPanel.tsx` (la entrada con una tarjeta por estudio, `prework/EstudioCard.tsx`, y las pestañas de un estudio), `prework/colores.ts` (el lenguaje de color de toda la sección), `PreworkMisionesTab.tsx` (Plan), `PreworkParticipantesTab.tsx` (Personas), `prework/SeguimientoTab.tsx`, `prework/MaterialTab.tsx`, `prework/AnalisisTab.tsx`; piezas en `prework/*` (`ArmarConIA.tsx` es el panel de insumos y propuesta, `FilaEntrega.tsx`, `AnalisisDelEstudio.tsx`, `EntregaPorPasos.tsx`); la lógica pura (plan por días, seguimiento persona por día, fotos y grabaciones con sus filtros) en `src/lib/prework/panel.ts` |
 | Tablas | `server/scripts/add-prework-tables.ts` (las crea) + `server/scripts/add-prework-v2.ts` (esta versión) + `server/scripts/add-prework-v3.ts` (los insumos de «Armar con IA») + `server/scripts/add-prework-v4.ts` (la estrella de inspirador) + `add-prework-v5.ts` (el análisis guardado) + `add-prework-v6.ts` (el idioma) + `add-prework-v7.ts` (los recordatorios). No salen de `generate.py`. |
-| Pruebas | `server/scripts/test-prework.ts` (104 pruebas con PGlite, correo, Storage e IA simulados, datos inventados), `test-prework-portal.ts` (la lógica pura del celular y los textos en los tres idiomas, 31), `test-prework-idioma.ts` (el idioma de punta a punta con PGlite, 15) y `test-prework-guia.ts` (la guía en Word y PDF, 11) |
+| Pruebas | `server/scripts/test-prework.ts` (104 pruebas con PGlite, correo, Storage e IA simulados, datos inventados), `test-prework-portal.ts` (la lógica pura del celular y los textos en los tres idiomas, 31), `test-prework-idioma.ts` (el idioma de punta a punta con PGlite, 15) `test-prework-guia.ts` (la guía en Word y PDF, 11) y `test-prework-reclutamiento.ts` (la columna de Reclutamiento y la de la liga de «Compartir», 28) |
 | Recordatorios por correo (salen solos cada mañana) | la regla en `src/lib/prework/avisos.ts`, el envío en `src/serverUtils/prework/avisos.ts`, la vuelta cada 10 minutos en `server/preworkAvisosProgramados.ts` (la arranca `server/index.ts`, solo en Render); a mano o en simulacro, `server/scripts/send-prework-reminders.ts` |
 
-Quién ve Prework en Tools: `TOOLS_ALLOWED_EMAILS` en `src/pages/ProjectHubPage.tsx` (hoy solo Sergio y Luis).
+Quién ve Prework en Tools: `TOOLS_ALLOWED_EMAILS` en `src/lib/toolsAcceso.ts` (hoy solo Sergio y Luis; la usan `ProjectHubPage.tsx` y la columna «Prework» de Reclutamiento).
 
 ## Qué se les puede pedir: los 7 tipos de paso
 
@@ -218,6 +218,53 @@ mezclaba filtros, vistas, segmentación, comparación y el análisis en una mism
 El detalle de una entrega (`RespuestaDetailDialog.tsx`) ya no tiene el estado manual (entregada/revisada/destacada) ni el tag
 escrito a mano: quedan las pastillas de tags con su X, los «+ tag» que sugiere la IA, el análisis y el follow-up (con los que ya
 se le mandaron sobre esta misión, si los vio y qué contestó). La estrella reemplaza a «destacada».
+
+## En la tabla de Reclutamiento: la columna «Prework»
+
+Para que las coordinadoras de reclutamiento, y los reclutadores de fuera por su liga, sepan cómo va cada persona sin entrar a
+Tools (22-dic-2026, Sergio: «que quede claro que hay que dar click para ver el detalle»; y después, porque la pastilla sola no se
+leía de un vistazo: «no sé si deberían tener un puntito de color por día»).
+
+- **Cuándo sale:** solo si el proyecto tiene un prework lanzado, es decir activo, con al menos una misión publicada, con gente
+  invitada y con al menos una de esas personas en la tabla. Si hay más de uno, sale una columna por prework, con su nombre
+  («Prework: Oleada 1»). Va junto a la de NDA y se puede esconder desde «Columnas», como cualquier otra.
+- **Un punto por día:** cada celda es un botón con un punto por cada día del prework y, al lado, cómo va la persona. Cada
+  punto cambia de forma además de color, para que se distinga aunque alguien no vea bien los colores (`clavePunto` y
+  `TEXTO_PUNTO` en `src/lib/prework/reclutamiento.ts`, `PuntoPrework` en `PreworkPastilla.tsx`): palomita verde (entregó todo),
+  medio lleno oro (entregó una parte), anillo (abierto, todavía a tiempo), signo de admiración rojo (ya pasó el día y no
+  entregó), medio lleno rojo (entregó una parte y ya pasó el día), punto chico (todavía no se abre) y anillo punteado (se abre
+  cuando entre, para quien no ha entrado con «Día N»). A quien está fuera no se le pinta nada en rojo y sus puntos van tenues.
+  Al pasar el mouse por un punto dice «Día 2, atrasado: ya pasó y no ha entregado».
+- **Cómo va, junto a los puntos:** lo mismo que Seguimiento, en su color: «Al día» verde, «Atrasada» roja, «No ha entrado»
+  gris, «Fuera» (en pausa, abandonó o la quitaron) y «Dejó de contestar» vino cuando ya le llegaron 2 recordatorios sin
+  respuesta (la misma regla de `src/lib/prework/avisos.ts`; solo si va atrasada o no ha entrado). Vacía si la persona no está
+  en ese prework. Para que se note que se toca: es un botón con borde, sombra y flecha, cursor de mano y un letrero al pasar el
+  mouse que termina en «Toca para ver el detalle.».
+- **La leyenda:** el signo de interrogación junto al nombre de la columna abre qué significa cada punto y cada estado.
+- **Al tocarla:** una ventana con lo que dice Seguimiento en una frase («Va atrasada: le falta lo del día 1»), cuándo entró, la
+  última entrega, los recordatorios, el teléfono (se puede marcar) y día por día, con el mismo punto, qué entregó y qué le
+  falta, con el nombre de cada misión. Quien tiene todo Tools ve además «Abrir en Prework», que abre en otra pestaña el Seguimiento de ese prework
+  (`/operacion/proyectos/<código>?tab=tools&tool=prework&estudio=<id>&seccion=seguimiento`; lo leen `ProjectToolsTab.tsx` y
+  `PreworkPanel.tsx`).
+- **El encabezado de cada grupo** dice cuántas van al día, atrasadas, dejaron de contestar, sin entrar y fuera. En el celular
+  no cabe junto al nombre del grupo y se esconde; los puntos siguen en su columna.
+- **Qué fila es cada persona:** la de la invitación (`prework_asignaciones.recruitment_row_id`) si sigue viva; si no, la fila
+  del mismo proyecto con el mismo correo (sin importar mayúsculas ni espacios). Una fila borrada nunca se usa y una fila es de
+  una sola persona.
+- **Lo que viaja:** solo el avance (estados, cuentas, fechas, nombres de las misiones). Nada de fotos, voz, textos, correos ni
+  nombres: eso se queda en Tools. Lo ve todo el que ve Reclutamiento.
+- **En la liga de «Compartir» (los reclutadores de fuera):** «Prework» es una columna más que se elige al crear la liga,
+  apagada de entrada, como el NDA (`SharedViewDialog.tsx`). Si la liga se armó desde una vista interna, sale a menos que esa vista
+  la esconda, igual que el NDA. Se ven los mismos puntos y la misma ventana, de solo lectura: sin el nombre de las misiones
+  (`sinNombresDeMisiones`), sin «Abrir en Prework» y con el teléfono solo si la liga muestra el teléfono. Solo sale si el
+  proyecto tiene un prework lanzado; si no, la columna no aparece aunque esté elegida. `getSharedViewData` la llena solo si la
+  liga muestra esa columna (`preworkParaVistaCompartida`); si la lectura falla, la liga sale igual, sin la columna.
+- **Se actualiza** cada minuto mientras la pantalla está a la vista y al volver a la pestaña. Sin cambios en la base: si faltan
+  las tablas del Prework, la columna no sale y nada truena.
+- **Archivos:** la lógica pura en `src/lib/prework/reclutamiento.ts`, la consulta y los esquemas de lo que viaja en
+  `src/serverUtils/prework/reclutamiento.ts`, el endpoint `getPreworkReclutamiento`, los puntos, la leyenda y la ventana en
+  `src/components/prework/reclutamiento/`, la columna en `src/pages/RecruitmentPage.tsx` (el resumen del grupo entra por la
+  propiedad `extra` de `GroupSectionHeader.tsx`) y, en la liga, `getSharedViewData.ts` y `SharedViewPage.tsx`.
 
 ## Entrar: liga general, correo y código (sin contraseña)
 
@@ -507,7 +554,7 @@ con mensajes, los generales sin leer, las pastillas y que una entregada o próxi
 portal en los tres idiomas (mismas llaves, los textos con número, `validarEntrega`, cómo se decide el idioma, las fechas).
 `test-prework-idioma.ts` (PGlite) sigue el idioma de punta a punta: invitación y código en inglés con `?idioma=en`, los
 mensajes de pantalla en el idioma del estudio o el que mande el celular, los errores de entrega y los follow-ups por idioma,
-una persona en dos estudios, los recordatorios en portugués, inglés y español, y el transcriptor en portugués. `test-prework-guia.ts` cuida la guía: el modelo
+una persona en dos estudios, los recordatorios en portugués, inglés y español, y el transcriptor en portugués. `test-prework-reclutamiento.ts` (PGlite) cuida la columna de Reclutamiento: qué fila es cada persona, qué preworks salen, cada pastilla y su cuenta, «Dejó de contestar», el resumen del grupo, las frases de la ventana, el punto de cada día (también para quien está fuera), que la respuesta no lleve correos ni lo que mandó la persona, que sin tablas no truene, la liga a Seguimiento y la columna en la liga de «Compartir» (solo si se eligió, sin nombres de misiones ni correos, escondida desde una vista interna y sin columna vacía en un proyecto sin prework). `test-prework-guia.ts` cuida la guía: el modelo
 con los 7 tipos, diario, estímulos, fecha fija, archivadas y minutos, el HTML, un Word real abierto con JSZip, el PDF con el
 impresor simulado y el endpoint con y sin `misiones`.
 

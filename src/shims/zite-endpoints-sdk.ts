@@ -405,6 +405,7 @@ export const getPreworkMisiones = (input?: any): Promise<any> => call('getPrewor
 export const getPreworkParticipacionStatus = (input?: any): Promise<any> => call('getPreworkParticipacionStatus', input);
 export const getPreworkParticipantesCandidatos = (input?: any): Promise<any> => call('getPreworkParticipantesCandidatos', input);
 export const getPreworkPerfilesEstudio = (input?: any): Promise<any> => call('getPreworkPerfilesEstudio', input);
+export const getPreworkReclutamiento = (input?: any): Promise<any> => call('getPreworkReclutamiento', input);
 export const getPreworkRespuestas = (input?: any): Promise<any> => call('getPreworkRespuestas', input);
 export const getPreworkSeguimientos = (input?: any): Promise<any> => call('getPreworkSeguimientos', input);
 export const getPreworkTags = (input?: any): Promise<any> => call('getPreworkTags', input);

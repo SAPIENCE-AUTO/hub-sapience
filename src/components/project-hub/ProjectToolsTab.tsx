@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import SwipeDashboardPage from '../../pages/SwipeDashboardPage';
 import EjesDashboardPage from '../../pages/EjesDashboardPage';
 import DinamicasDashboardPage from '../../pages/DinamicasDashboardPage';
@@ -40,7 +41,12 @@ const SUB_TABS: { id: SubTab; label: string }[] = [
  * dinámicas de un proyecto.
  */
 export function ProjectToolsTab({ projectId, soloSwipe = false, sinSwipe = false, conGuias = false, proyecto }: { projectId?: string; soloSwipe?: boolean; sinSwipe?: boolean; conGuias?: boolean; proyecto?: ProyectoGuias }) {
-  const [elegida, setElegida] = useState<SubTab>('swipe');
+  // «?tool=prework&estudio=…&seccion=seguimiento» abre directo un prework (el botón «Abrir en Prework» de la columna de Reclutamiento).
+  const [params] = useSearchParams();
+  const [elegida, setElegida] = useState<SubTab>(() => {
+    const t = params.get('tool');
+    return SUB_TABS.some(x => x.id === t) ? (t as SubTab) : 'swipe';
+  });
   const subTabs = SUB_TABS.filter(tab => {
     if (tab.id === 'guias') return conGuias && !!proyecto;
     if (tab.id === 'dinamicas') return true; // todo el equipo (Sergio, 2026-12-02): los endpoints solo piden sesión; si se acota, se acota aquí
@@ -72,7 +78,7 @@ export function ProjectToolsTab({ projectId, soloSwipe = false, sinSwipe = false
         {subTab === 'swipe' && <SwipeDashboardPage proyectoId={projectId} />}
         {subTab === 'ejes' && <EjesDashboardPage proyectoId={projectId} />}
         {subTab === 'dinamicas' && <DinamicasDashboardPage proyectoId={projectId} />}
-        {subTab === 'prework' && <PreworkPanel proyectoId={projectId} />}
+        {subTab === 'prework' && <PreworkPanel proyectoId={projectId} inicial={{ estudioId: params.get('estudio'), seccion: params.get('seccion') }} />}
         {subTab === 'guias' && proyecto && <GuiasTab project={proyecto} />}
       </div>
     </div>

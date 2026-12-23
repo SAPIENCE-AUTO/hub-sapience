@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { createEndpoint, SharedViews, RecruitmentRows, BoardColumns, CellValues, CalendarEvents } from '../../server/compat';
 import { resolveBoardId } from '../serverUtils/resolveBoardId';
 import { estadoPublicoDeProyecto } from '../serverUtils/nda/servicio';
+import { esquemaEstudioPrework, esquemaFilaPrework, preworkParaVistaCompartida } from '../serverUtils/prework/reclutamiento';
+import { fechaHoyMexico } from '../../server/preworkDate';
 
 type FilterRule = {
   id: string;
@@ -13,8 +15,9 @@ type FilterRule = {
 };
 
 // Las columnas fijas de la tabla, en su orden. «nda» es el estado del NDA de cada persona (Enviado, Abrió, Firmado, Rechazó): solo se manda si la vista lo muestra
-// y siempre de solo lectura (sin la liga de firma ni nada del envío; ver estadoPublicoDeProyecto).
-const FIXED_ORDER = ['participantName', 'email', 'phone', 'idNumber', 'status', 'nda'];
+// y siempre de solo lectura (sin la liga de firma ni nada del envío; ver estadoPublicoDeProyecto). «prework» es cómo va cada persona en
+// el prework del proyecto (un punto por día), también solo si la vista lo muestra, de solo lectura y sin el nombre de las misiones.
+const FIXED_ORDER = ['participantName', 'email', 'phone', 'idNumber', 'status', 'nda', 'prework'];
 const FIXED_KEYS = new Set(FIXED_ORDER);
 
 function matchRule(rowValues: Record<string, string>, rule: FilterRule): boolean {
@@ -64,6 +67,8 @@ const rowSchema = z.object({
   // Estado del NDA y la fecha de ese paso (solo si la vista muestra la columna «NDA»).
   ndaEstado: z.enum(['enviado', 'abierto', 'firmado', 'rechazado']).optional(),
   ndaFecha: z.string().optional(),
+  // Cómo va en cada prework lanzado del proyecto (solo si la vista muestra la columna «Prework»).
+  prework: z.array(esquemaFilaPrework).optional(),
 });
 
 export default createEndpoint({
@@ -90,6 +95,7 @@ export default createEndpoint({
       statuses: z.array(z.string()).optional(),
     }).optional(),
     rows: z.array(rowSchema).optional(),
+    preworkEstudios: z.array(esquemaEstudioPrework).optional(),
   }),
   execute: async ({ input }) => {
     // ── 1. Load external view (metadata + active check) ──────────────────
@@ -612,12 +618,26 @@ export default createEndpoint({
       }
     }
 
+    // ── 13b. Cómo va cada persona en el prework (solo lectura) ─────────────
+    // Solo si la vista muestra esa columna. Si algo falla, la vista sale igual, sin la columna.
+    let prework: Awaited<ReturnType<typeof preworkParaVistaCompartida>> | null = null;
+    if (visibleColumns.includes('prework') && externalView.projectCode) {
+      try {
+        prework = await preworkParaVistaCompartida(externalView.projectCode, fechaHoyMexico());
+      } catch (e) {
+        console.error('[getSharedViewData] no se pudo leer el prework:', (e as Error).message);
+      }
+    }
+    // Como en la tabla del equipo, la columna solo sale si el proyecto tiene un prework lanzado: una vista ligada a una vista
+    // interna lleva «prework» entre sus columnas aunque el proyecto no tenga ninguno, y no debe salir una columna vacía.
+    const columnasVisibles = prework?.estudios.length ? visibleColumns : visibleColumns.filter(c => c !== 'prework');
+
     return {
       found: true,
       viewName: externalView.viewName,
       boardName: externalView.boardName,
       projectCode: externalView.projectCode,
-      visibleColumns,
+      visibleColumns: columnasVisibles,
       dynamicColumns,
       groups: returnedGroups,
       filters: { filterRules, filterMode, statuses: legacyStatuses },
@@ -636,8 +656,10 @@ export default createEndpoint({
           dynamicValues: dynCellMap.get(r.id) ?? {},
           groupId: rowGroupMap.get(r.id),
           ...(nda ? { ndaEstado: nda.estado, ...(nda.fecha ? { ndaFecha: nda.fecha } : {}) } : {}),
+          ...(prework?.porFila.get(r.id)?.length ? { prework: prework.porFila.get(r.id) } : {}),
         };
       }),
+      ...(prework?.estudios.length ? { preworkEstudios: prework.estudios } : {}),
     };
   },
 });

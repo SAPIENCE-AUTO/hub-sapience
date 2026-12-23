@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { getPreworkEstudios, createPreworkEstudio, updatePreworkEstudio } from 'zite-endpoints-sdk';
 import { Button } from '@/components/ui/button';
@@ -21,6 +21,7 @@ import { MaterialTab } from './prework/MaterialTab';
 import { AnalisisTab } from './prework/AnalisisTab';
 
 type InnerTab = 'plan' | 'personas' | 'seguimiento' | 'material' | 'analisis';
+const SECCIONES_VALIDAS: InnerTab[] = ['plan', 'personas', 'seguimiento', 'material', 'analisis'];
 
 // Cinco secciones en el orden en que se usa un prework: primero se arma el plan (las misiones por día), luego se invita a la
 // gente, durante el estudio se sigue quién va al día (Seguimiento), se mira lo que llega (Material: fotos, voz y video, cada
@@ -41,12 +42,17 @@ const AYUDA_ACTIVO = 'Activo: la gente lo ve en sharpli.mx y le llegan los recor
  * cada estudio en una tarjeta (21-dic-2026: «me aparecen en lista y es confuso»): si está activo, el idioma, el plan, la gente,
  * cómo va y la última entrega. Al elegir uno se entra a sus cinco secciones: Plan, Personas, Seguimiento, Material y Análisis.
  */
-export function PreworkPanel({ proyectoId }: { proyectoId?: string }) {
+export function PreworkPanel({ proyectoId, inicial }: {
+  proyectoId?: string;
+  /** Abrir directo un prework y una de sus secciones (por ejemplo, desde la columna «Prework» de Reclutamiento). Se aplica una vez. */
+  inicial?: { estudioId?: string | null; seccion?: string | null };
+}) {
   const [estudios, setEstudios] = useState<ResumenDeEstudio[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [innerTab, setInnerTab] = useState<InnerTab>('plan');
+  const inicialAplicado = useRef(false);
   const [nuevaAbierta, setNuevaAbierta] = useState(false);
   const [nuevoNombre, setNuevoNombre] = useState('');
   const [nuevoIdioma, setNuevoIdioma] = useState<Idioma>('es');
@@ -59,8 +65,17 @@ export function PreworkPanel({ proyectoId }: { proyectoId?: string }) {
     }
     try {
       const res = await getPreworkEstudios({ proyectoId });
-      setEstudios((res.estudios ?? []).map((e: ResumenDeEstudio) => ({ ...e, idioma: e.idioma ?? 'es' })));
+      const lista: ResumenDeEstudio[] = (res.estudios ?? []).map((e: ResumenDeEstudio) => ({ ...e, idioma: e.idioma ?? 'es' }));
+      setEstudios(lista);
       setError(null);
+      if (!inicialAplicado.current && inicial?.estudioId) {
+        inicialAplicado.current = true;
+        if (lista.some((e) => e.id === inicial.estudioId)) {
+          const seccion = SECCIONES_VALIDAS.find((t) => t === inicial.seccion) ?? 'plan';
+          setInnerTab(seccion);
+          setSelectedId(inicial.estudioId);
+        }
+      }
     } catch (err) {
       setError((err as Error).message || 'No se pudo cargar el Prework de este proyecto');
     } finally {
