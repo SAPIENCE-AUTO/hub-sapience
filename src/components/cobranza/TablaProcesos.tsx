@@ -42,7 +42,7 @@ function LineaPasos({ p, grupo }: { p: ProcesoFila; grupo: Grupo }) {
         })}
       </div>
       {(l.titulo || l.sigue) && (
-        <p className="text-xs mt-1 md:truncate">
+        <p className="text-xs mt-1 lg:truncate">
           {l.titulo
             ? <><span className="font-medium">{l.titulo}</span>{l.sigue && <span className="text-muted-foreground"> → {l.sigue}</span>}</>
             : <span className="text-muted-foreground">Sigue: {l.sigue}</span>}
@@ -75,7 +75,26 @@ function FechaCobro({ p, hoy, compacta = false }: { p: ProcesoFila; hoy: string;
   );
 }
 
-const PUNTO_GRUPO: Record<Grupo, string> = { atrasadas: PELIGRO, programadas: TEAL, por_programar: GOLD, por_facturar: GRIS, cobradas: EXITO };
+// El color de cada grupo: el mismo lenguaje del banner y la gráfica. `tinta` es el color del título (el dorado puro no se lee sobre blanco).
+const COLOR_GRUPO: Record<Grupo, { color: string; tinta: string }> = {
+  atrasadas: { color: PELIGRO, tinta: PELIGRO },
+  programadas: { color: TEAL, tinta: TEAL },
+  por_programar: { color: GOLD, tinta: '#8A6500' },
+  por_facturar: { color: GRIS, tinta: '#4B5563' },
+  cobradas: { color: EXITO, tinta: EXITO },
+};
+
+/** El mismo ancho de columnas en todas las tarjetas, para que los grupos se lean como una sola lista. */
+function Columnas() {
+  return (
+    <colgroup>
+      <col />
+      <col className="hidden lg:table-column w-[290px]" />
+      <col className="hidden sm:table-column w-[215px]" />
+      <col className="w-[116px] sm:w-[150px]" />
+    </colgroup>
+  );
+}
 
 // Un encabezado que se toca para reordenar la lista; el icono dice si esa columna manda y en qué dirección.
 function Encabezado({ col, texto, orden, onOrden, derecha, className = '' }: {
@@ -86,7 +105,7 @@ function Encabezado({ col, texto, orden, onOrden, derecha, className = '' }: {
   return (
     <th
       aria-sort={dir === null ? 'none' : dir === 'asc' ? 'ascending' : 'descending'}
-      className={`px-4 py-2.5 text-xs font-semibold text-muted-foreground ${derecha ? 'text-right' : 'text-left'} ${className}`}
+      className={`px-4 py-1 text-xs font-semibold text-muted-foreground ${derecha ? 'text-right' : 'text-left'} ${className}`}
     >
       <button
         type="button"
@@ -108,56 +127,62 @@ interface Props {
   onOrden: (c: ColumnaOrden) => void;
 }
 
-// En pantalla chica el vencimiento pasa debajo del cliente y la fase se esconde (se ve al abrir la factura), para que quepan el monto y los días.
+// Cada grupo es su propia tarjeta, con el encabezado pintado del color del grupo (Sergio pidió que la división entre grupos fuera más evidente).
+// En pantalla mediana el avance baja debajo del cliente; en el celular también el cobro.
 export default function TablaProcesos({ procesos, hoy, onAbrir, orden, onOrden }: Props) {
   const grupos = agruparFacturas(procesos, hoy, orden);
   // Lo cobrado, cuando sale junto con lo pendiente (al apartar una barra de la gráfica), va plegado al final; solo, se ve abierto.
   const [cobradasAbiertas, setCobradasAbiertas] = useState(false);
   const plegable = grupos.length > 1;
   return (
-    <div className="border border-border rounded-xl overflow-x-auto bg-card">
-      <table className="w-full text-sm">
-        <thead className="bg-muted/40">
+    <div className="space-y-4">
+      {/* Los encabezados de columna van una sola vez, arriba de todas las tarjetas, y ordenan dentro de cada grupo. */}
+      <table className="w-full table-fixed text-sm">
+        <Columnas />
+        <thead>
           <tr>
             <Encabezado col="cliente" texto="Cliente y factura" orden={orden} onOrden={onOrden} />
-            <th className="hidden md:table-cell text-left px-4 py-2.5 text-xs font-semibold text-muted-foreground">Avance</th>
+            <th className="hidden lg:table-cell text-left px-4 py-1 text-xs font-semibold text-muted-foreground">Avance</th>
             <Encabezado col="vencimiento" texto="Cobro" orden={orden} onOrden={onOrden} className="hidden sm:table-cell" />
             <Encabezado col="monto" texto="Monto con IVA" orden={orden} onOrden={onOrden} derecha />
           </tr>
         </thead>
-        {grupos.map(({ grupo, procesos: filas, totales }) => {
-          const plegado = grupo === 'cobradas' && plegable && !cobradasAbiertas;
-          const rojo = grupo === 'atrasadas';
-          const Flecha = plegado ? ChevronRight : ChevronDown;
-          const encabezado = (
-            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-left">
-              <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: PUNTO_GRUPO[grupo] }} aria-hidden />
-              <span className="font-semibold" style={rojo ? { color: PELIGRO } : undefined}>{TEXTO_GRUPO[grupo]}</span>
-              <span className="text-xs text-muted-foreground">{filas.length} {filas.length === 1 ? 'factura' : 'facturas'}, {AYUDA_GRUPO[grupo]}</span>
-            </span>
-          );
-          return (
-            <tbody key={grupo} className="divide-y divide-border border-t border-border">
-              <tr style={{ backgroundColor: rojo ? 'rgba(211, 34, 34, 0.06)' : 'hsl(var(--muted) / 0.35)' }}>
-                <td colSpan={4} className="px-4 py-2">
-                  <div className="flex items-center gap-3">
-                    {grupo === 'cobradas' && plegable ? (
-                      <button type="button" aria-expanded={!plegado} onClick={() => setCobradasAbiertas(v => !v)} className="flex items-center gap-1 rounded hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-                        <Flecha className="w-4 h-4 text-muted-foreground" aria-hidden />{encabezado}
-                      </button>
-                    ) : encabezado}
-                    {/* Pesos y dólares no se suman: cada moneda va en su renglón en el celular y con «+» en pantalla grande. */}
-                    <span className="ml-auto flex flex-col sm:flex-row items-end sm:gap-1 text-right font-semibold tabular-nums whitespace-nowrap" style={rojo ? { color: PELIGRO } : undefined}>
-                      {totales.map((t, i) => <span key={t.currency}>{i > 0 && <span className="hidden sm:inline">+ </span>}{fmtCurrency(t.monto, t.currency)}</span>)}
-                    </span>
-                  </div>
-                </td>
-              </tr>
-              {!plegado && filas.map(p => <Fila key={p.id} p={p} grupo={grupo} hoy={hoy} onAbrir={onAbrir} />)}
-            </tbody>
-          );
-        })}
       </table>
+      {grupos.map(({ grupo, procesos: filas, totales }) => {
+        const plegado = grupo === 'cobradas' && plegable && !cobradasAbiertas;
+        const { color, tinta } = COLOR_GRUPO[grupo];
+        const Flecha = plegado ? ChevronRight : ChevronDown;
+        const titulo = (
+          <span className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-left">
+            <span className="text-[15px] font-semibold" style={{ color: tinta }}>{TEXTO_GRUPO[grupo]}</span>
+            <span className="rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums text-white" style={{ backgroundColor: color === GOLD ? tinta : color }}>{filas.length}</span>
+            <span className="text-xs text-muted-foreground">{AYUDA_GRUPO[grupo]}</span>
+          </span>
+        );
+        return (
+          <section key={grupo} aria-label={TEXTO_GRUPO[grupo]} className="rounded-xl border bg-card overflow-hidden" style={{ borderColor: `${color}55` }}>
+            <div className="flex items-center gap-3 px-4 py-3" style={{ backgroundColor: `${color}${grupo === 'por_programar' ? '24' : '12'}` }}>
+              {grupo === 'cobradas' && plegable ? (
+                <button type="button" aria-expanded={!plegado} onClick={() => setCobradasAbiertas(v => !v)} className="flex items-center gap-1.5 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+                  <Flecha className="w-4 h-4" style={{ color: tinta }} aria-hidden />{titulo}
+                </button>
+              ) : titulo}
+              {/* Pesos y dólares no se suman: cada moneda va en su renglón en el celular y con «+» en pantalla grande. */}
+              <span className="ml-auto flex flex-col sm:flex-row items-end sm:gap-1 text-right text-[15px] font-semibold tabular-nums whitespace-nowrap" style={{ color: tinta }}>
+                {totales.map((t, i) => <span key={t.currency}>{i > 0 && <span className="hidden sm:inline">+ </span>}{fmtCurrency(t.monto, t.currency)}</span>)}
+              </span>
+            </div>
+            {!plegado && (
+              <table className="w-full table-fixed text-sm">
+                <Columnas />
+                <tbody className="divide-y divide-border border-t" style={{ borderTopColor: `${color}33` }}>
+                  {filas.map(p => <Fila key={p.id} p={p} grupo={grupo} hoy={hoy} onAbrir={onAbrir} />)}
+                </tbody>
+              </table>
+            )}
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -182,10 +207,10 @@ function Fila({ p, grupo, hoy, onAbrir }: { p: ProcesoFila; grupo: Grupo; hoy: s
         </p>
         {segunda && <p className="text-xs text-muted-foreground">{segunda}</p>}
         {/* En pantalla chica no caben las columnas de avance y cobro: van debajo del cliente. */}
-        <div className="md:hidden mt-1.5"><LineaPasos p={p} grupo={grupo} /></div>
+        <div className="lg:hidden mt-1.5"><LineaPasos p={p} grupo={grupo} /></div>
         <div className="sm:hidden mt-1"><FechaCobro p={p} hoy={hoy} compacta /></div>
       </td>
-      <td className="hidden md:table-cell px-4 py-2.5"><LineaPasos p={p} grupo={grupo} /></td>
+      <td className="hidden lg:table-cell px-4 py-2.5"><LineaPasos p={p} grupo={grupo} /></td>
       <td className="hidden sm:table-cell px-4 py-2.5 whitespace-nowrap"><FechaCobro p={p} hoy={hoy} /></td>
       <td className={`px-4 py-2.5 text-right tabular-nums font-medium whitespace-nowrap ${cobrada ? 'text-muted-foreground' : ''}`}>{fmtCurrency(p.collectionAmount, p.currency)}</td>
     </tr>
