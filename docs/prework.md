@@ -259,6 +259,13 @@ leía de un vistazo: «no sé si deberían tener un puntito de color por día»)
   (`sinNombresDeMisiones`), sin «Abrir en Prework» y con el teléfono solo si la liga muestra el teléfono. Solo sale si el
   proyecto tiene un prework lanzado; si no, la columna no aparece aunque esté elegida. `getSharedViewData` la llena solo si la
   liga muestra esa columna (`preworkParaVistaCompartida`); si la lectura falla, la liga sale igual, sin la columna.
+- **La liga en el celular, parado o de lado** (menos de 768 px de ancho o menos de 500 de alto): sigue siendo tabla, pero
+  armada como app: el encabezado cabe en dos renglones con los botones de expandir, contraer y actualizar como íconos, sin pie
+  de página; la tabla llena el resto de la pantalla y se desliza dentro de su caja, así los títulos de las columnas y el nombre
+  siempre se ven. Sin la columna del número, el nombre más angosto (128 px parado, 168 de lado) y en dos renglones, letra de
+  13, el teléfono se puede marcar, el nombre del grupo no se va al deslizar de lado (la fecha de la sesión baja de renglón), una
+  sombra en el nombre cuando ya se deslizó y un difuminado en la orilla derecha mientras haya más columnas. Vale para todas las
+  ligas, tengan o no prework (`useConsulta` y `Diseno` en `SharedViewPage.tsx`); en la computadora todo sigue igual.
 - **Se actualiza** cada minuto mientras la pantalla está a la vista y al volver a la pestaña. Sin cambios en la base: si faltan
   las tablas del Prework, la columna no sale y nada truena.
 - **Archivos:** la lógica pura en `src/lib/prework/reclutamiento.ts`, la consulta y los esquemas de lo que viaja en

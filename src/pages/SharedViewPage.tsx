@@ -48,7 +48,7 @@ function CeldaPrework({ row }: { row: Row }) {
   );
 }
 
-function CellValue({ col, row }: { col: string; row: Row; dynCols: DynCol[] }) {
+function CellValue({ col, row, compacta = false }: { col: string; row: Row; dynCols: DynCol[]; compacta?: boolean }) {
   if (col === 'status') return <StatusBadge status={row.status} />;
   // Cómo va en el prework: un punto por día; se toca para ver el detalle (solo lectura, sin el nombre de las misiones).
   if (col === 'prework') return <CeldaPrework row={row} />;
@@ -58,12 +58,17 @@ function CellValue({ col, row }: { col: string; row: Row; dynCols: DynCol[] }) {
     if (!estado) return null;
     return <NdaPill estado={estado} title={`${NDA_AYUDA[estado]}${row.ndaFecha ? ` · ${fechaMx(row.ndaFecha)}` : ''}`} />;
   }
+  // En el celular el tamaño y el corte los pone la celda (el nombre en dos renglones, lo demás en uno) y el teléfono se marca.
+  const clase = compacta ? 'text-[13px] text-foreground' : 'text-sm text-foreground truncate';
   if (FIXED_COL_LABELS[col]) {
     const val = (row as unknown as Record<string, string | undefined>)[col] ?? '';
-    return <span className="text-sm text-foreground truncate">{val}</span>;
+    if (compacta && col === 'phone' && val.trim()) {
+      return <a href={`tel:${val.replace(/[^\d+]/g, '')}`} className="text-[13px] text-primary">{val}</a>;
+    }
+    return <span className={clase}>{val}</span>;
   }
   const val = row.dynamicValues?.[col] ?? '';
-  return <span className="text-sm text-foreground truncate">{val}</span>;
+  return <span className={clase}>{val}</span>;
 }
 
 const COLOR_ID_TO_VAR: Record<string, string> = {
@@ -113,13 +118,14 @@ function formatEventSchedule(group: GroupInfo): string | null {
 }
 
 function GroupHeader({
-  group, count, isExpanded, onToggle, colCount,
+  group, count, isExpanded, onToggle, colCount, compacta = false,
 }: {
   group: GroupInfo | null;
   count: number;
   isExpanded: boolean;
   onToggle: () => void;
   colCount: number;
+  compacta?: boolean;
 }) {
   const isNone = !group;
   const color = isNone ? '#374151' : getGroupColor(group?.colorId);
@@ -133,20 +139,22 @@ function GroupHeader({
   return (
     <tr>
       <td
-        colSpan={colCount + 1}
+        colSpan={colCount + (compacta ? 0 : 1)}
         style={{
           position: 'sticky',
-          top: 41,
+          top: compacta ? ALTO_TITULOS_COMPACTA : 41,
           zIndex: 10,
           background: pastelBg,
           borderLeft: `4px solid ${color}`,
           borderBottom: '1px solid hsl(var(--border) / 0.2)',
         }}
       >
+        {/* En el celular el nombre del grupo se queda a la vista aunque la tabla se deslice de lado, y la fecha baja de renglón. */}
         <div
-          className={`flex items-center gap-2 px-3 py-2 cursor-pointer select-none${isNone ? ' text-white' : ''}`}
+          className={`px-3 py-2 cursor-pointer select-none${isNone ? ' text-white' : ''}${compacta ? ' sticky left-0 w-max max-w-[100vw]' : ''}`}
           onClick={onToggle}
         >
+        <div className="flex items-center gap-2 min-w-0">
           <span className={`flex-shrink-0 ${isNone ? 'text-white/70' : 'text-muted-foreground'}`}>
             {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
           </span>
@@ -158,7 +166,7 @@ function GroupHeader({
             }}
           />
           {/* Group name */}
-          <span className="font-black text-sm flex-shrink-0" title={group?.name ?? 'Sin grupo'}>
+          <span className={`font-black text-sm ${compacta ? 'min-w-0 truncate' : 'flex-shrink-0'}`} title={group?.name ?? 'Sin grupo'}>
             {group?.name ?? 'Sin grupo'}
           </span>
           {/* Count badge — right after name */}
@@ -170,7 +178,7 @@ function GroupHeader({
             {count}
           </span>
           {/* Event schedule badge — after count */}
-          {scheduleLine && (
+          {scheduleLine && !compacta && (
             <span
               className="text-xs font-bold text-foreground whitespace-nowrap px-2 py-0.5 rounded-full bg-background/60 border border-border/30 flex-shrink truncate min-w-0"
               title={scheduleLine}
@@ -178,7 +186,11 @@ function GroupHeader({
               {scheduleLine}
             </span>
           )}
-          <div className="flex-1" />
+          {!compacta && <div className="flex-1" />}
+        </div>
+        {scheduleLine && compacta && (
+          <p className="mt-0.5 truncate pl-[42px] text-xs font-bold text-foreground" title={scheduleLine}>{scheduleLine}</p>
+        )}
         </div>
       </td>
     </tr>
@@ -188,17 +200,44 @@ function GroupHeader({
 const IDX_COL_WIDTH = 40;
 const NAME_COL_WIDTH = 200;
 
-function TableRow({ row, idx, visibleCols, dynCols }: {
-  row: Row; idx: number; visibleCols: string[]; dynCols: DynCol[];
+// ── En el celular, parado o de lado ────────────────────────────────────────────────────────────────────────────────────
+// La liga se arma como una app: el encabezado se achica, la tabla llena lo que queda de la pantalla y se desliza dentro de su
+// caja (así los títulos de las columnas y el nombre siempre se ven), sin la columna del número, con el nombre más angosto y en
+// dos renglones, letra un poco más chica, una sombra en el nombre cuando la tabla ya se deslizó y un difuminado en la orilla
+// derecha mientras haya más columnas. En la computadora todo sigue igual.
+const CONSULTA_COMPACTA = '(max-width: 767px), (max-height: 500px)';
+const CONSULTA_ANGOSTA = '(max-width: 479px)';
+const ALTO_TITULOS_COMPACTA = 36; // la fila de títulos mide h-9
+
+function useConsulta(consulta: string) {
+  const [si, setSi] = useState(() => typeof window !== 'undefined' && window.matchMedia(consulta).matches);
+  useEffect(() => {
+    const m = window.matchMedia(consulta);
+    const cambio = () => setSi(m.matches);
+    cambio();
+    m.addEventListener('change', cambio);
+    return () => m.removeEventListener('change', cambio);
+  }, [consulta]);
+  return si;
+}
+
+type Diseno = { compacta: boolean; nombreW: number };
+const DISENO_NORMAL: Diseno = { compacta: false, nombreW: NAME_COL_WIDTH };
+
+function TableRow({ row, idx, visibleCols, dynCols, diseno = DISENO_NORMAL }: {
+  row: Row; idx: number; visibleCols: string[]; dynCols: DynCol[]; diseno?: Diseno;
 }) {
+  const { compacta, nombreW } = diseno;
   return (
-    <tr className="group border-b border-border/50 hover:bg-muted/30 transition-colors h-12">
+    <tr className={`group border-b border-border/50 hover:bg-muted/30 transition-colors ${compacta ? 'h-11' : 'h-12'}`}>
+      {!compacta && (
       <td
         className="px-4 text-xs text-muted-foreground/50 tabular-nums overflow-hidden bg-card group-hover:bg-[color-mix(in_srgb,hsl(var(--muted))_30%,hsl(var(--card)))]"
         style={{ position: 'sticky', left: 0, zIndex: 5, width: IDX_COL_WIDTH, minWidth: IDX_COL_WIDTH }}
       >
         {idx}
       </td>
+      )}
       {visibleCols.map((col, i) => {
         // El nombre solo se congela cuando es la primera columna visible —
         // el offset de `left` asume que va justo después del índice, así que
@@ -207,11 +246,19 @@ function TableRow({ row, idx, visibleCols, dynCols }: {
         return (
           <td
             key={col}
-            className={`px-4 overflow-hidden${isFrozenName ? ' bg-card group-hover:bg-[color-mix(in_srgb,hsl(var(--muted))_30%,hsl(var(--card)))] border-r border-border/40' : ''}`}
-            style={isFrozenName ? { position: 'sticky', left: IDX_COL_WIDTH, zIndex: 5, width: NAME_COL_WIDTH, minWidth: NAME_COL_WIDTH } : undefined}
+            className={`${compacta ? 'px-2.5' : 'px-4'} overflow-hidden${isFrozenName ? ' bg-card group-hover:bg-[color-mix(in_srgb,hsl(var(--muted))_30%,hsl(var(--card)))] border-r border-border/40' : ''}`}
+            style={isFrozenName
+              ? { position: 'sticky', left: compacta ? 0 : IDX_COL_WIDTH, zIndex: 5, width: nombreW, minWidth: nombreW, ...(compacta ? { maxWidth: nombreW, boxShadow: 'var(--sombra-fija)' } : {}) }
+              : undefined}
           >
-            <div className="whitespace-normal break-words min-w-[120px]">
-              <CellValue col={col} row={row} dynCols={dynCols} />
+            <div className={!compacta
+              ? 'whitespace-normal break-words min-w-[120px]'
+              : isFrozenName
+                ? 'line-clamp-2 break-words font-medium leading-tight'
+                : col === 'prework' || col === 'nda' || col === 'status'
+                  ? 'whitespace-nowrap'
+                  : 'min-w-[64px] max-w-[200px] truncate'}>
+              <CellValue col={col} row={row} dynCols={dynCols} compacta={compacta} />
             </div>
           </td>
         );
@@ -227,6 +274,24 @@ export default function SharedViewPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set(['__none__']));
   const [preworkDetalle, setPreworkDetalle] = useState<{ row: Row; fila: PreworkDeFila } | null>(null);
+  const compacta = useConsulta(CONSULTA_COMPACTA);
+  const angosta = useConsulta(CONSULTA_ANGOSTA);
+  const diseno: Diseno = compacta ? { compacta: true, nombreW: angosta ? 128 : 168 } : DISENO_NORMAL;
+  // En el celular: si la tabla ya se deslizó (sombra en el nombre) y si queda algo a la derecha (difuminado en la orilla).
+  const cajaRef = useRef<HTMLDivElement>(null);
+  const [orilla, setOrilla] = useState({ izq: false, der: false });
+  const medirOrilla = useCallback(() => {
+    const el = cajaRef.current;
+    if (!el) return;
+    const izq = el.scrollLeft > 2;
+    const der = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setOrilla(prev => (prev.izq === izq && prev.der === der ? prev : { izq, der }));
+  }, []);
+  useEffect(() => {
+    medirOrilla();
+    window.addEventListener('resize', medirOrilla);
+    return () => window.removeEventListener('resize', medirOrilla);
+  }, [medirOrilla, data, loading, compacta, expandedGroups]);
   const abrirPrework = useCallback((row: Row, fila: PreworkDeFila) => setPreworkDetalle({ row, fila }), []);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [secsSince, setSecsSince] = useState(0);
@@ -343,20 +408,24 @@ export default function SharedViewPage() {
 
   const tableHeader = (
     <thead>
-      <tr className="bg-muted border-b border-border h-11" style={{ position: 'sticky', top: 0, zIndex: 20 }}>
+      <tr className={`bg-muted border-b border-border ${compacta ? 'h-9' : 'h-11'}`} style={{ position: 'sticky', top: 0, zIndex: 20 }}>
+        {!compacta && (
         <th
           className="text-left px-4 text-xs font-semibold text-muted-foreground tabular-nums bg-muted"
           style={{ position: 'sticky', top: 0, left: 0, zIndex: 30, width: IDX_COL_WIDTH, minWidth: IDX_COL_WIDTH }}
         >
           #
         </th>
+        )}
         {visibleCols.map((col, i) => {
           const isFrozenName = i === 0 && col === 'participantName';
           return (
             <th
               key={col}
-              className={`text-left px-4 text-xs font-semibold text-muted-foreground whitespace-nowrap${isFrozenName ? ' bg-muted border-r border-border/40' : ''}`}
-              style={isFrozenName ? { position: 'sticky', top: 0, left: IDX_COL_WIDTH, zIndex: 30, width: NAME_COL_WIDTH, minWidth: NAME_COL_WIDTH } : undefined}
+              className={`text-left ${compacta ? 'px-2.5' : 'px-4'} text-xs font-semibold text-muted-foreground whitespace-nowrap${isFrozenName ? ' bg-muted border-r border-border/40' : ''}`}
+              style={isFrozenName
+                ? { position: 'sticky', top: 0, left: compacta ? 0 : IDX_COL_WIDTH, zIndex: 30, width: diseno.nombreW, minWidth: diseno.nombreW, ...(compacta ? { maxWidth: diseno.nombreW, boxShadow: 'var(--sombra-fija)' } : {}) }
+                : undefined}
             >
               {col === 'prework' ? (
                 <span className="inline-flex items-center gap-1.5">
@@ -398,8 +467,44 @@ export default function SharedViewPage() {
 
   return (
     <AbrirPrework.Provider value={abrirPrework}>
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className={compacta ? 'h-[100dvh] bg-background flex flex-col overflow-hidden' : 'min-h-screen bg-background flex flex-col'}>
       {/* ── Header ── */}
+      {compacta ? (
+      <header className="border-b border-border bg-card flex-shrink-0 px-3 py-2">
+        <div className="flex items-center gap-1 min-w-0">
+          <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-foreground">{data.viewName}</h1>
+          <span className="mr-1 flex flex-shrink-0 items-center gap-1 text-xs text-muted-foreground" title={`${rows.length} ${rows.length === 1 ? 'participante' : 'participantes'}`}>
+            <Users className="w-3.5 h-3.5" />
+            <span className="font-medium text-foreground">{rows.length}</span>
+          </span>
+          {groups.length > 0 && rows.length > 0 && (
+            <>
+              <button type="button" aria-label="Expandir todos" title="Expandir todos" onClick={() => setExpandedGroups(new Set(groups.map(g => g.id)))}
+                className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground">
+                <ChevronsUpDown className="w-4 h-4" />
+              </button>
+              <button type="button" aria-label="Contraer todos" title="Contraer todos" onClick={() => setExpandedGroups(new Set())}
+                className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground">
+                <ChevronsDownUp className="w-4 h-4" />
+              </button>
+            </>
+          )}
+          {rows.length > 0 && (
+            <button type="button" aria-label="Actualizar" title={lastUpdated ? `Actualizar (última vez ${secsLabel})` : 'Actualizar'}
+              disabled={refreshing || secsSince < 5} onClick={() => fetchData({ silent: true }).catch(() => {})}
+              className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md bg-destructive text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50">
+              <RefreshCw className={`w-4 h-4${refreshing ? ' animate-spin' : ''}`} />
+            </button>
+          )}
+        </div>
+        <div className="mt-0.5 flex items-center gap-2 min-w-0 text-[11px] text-muted-foreground">
+          {data.projectCode && (
+            <span className="font-mono bg-primary/10 text-primary px-1.5 rounded font-medium flex-shrink-0">{data.projectCode}</span>
+          )}
+          <span className="truncate">Tablero: <span className="font-medium text-foreground">{data.boardName}</span></span>
+        </div>
+      </header>
+      ) : (
       <header className="border-b border-border bg-card flex-shrink-0">
         <div className="max-w-7xl mx-auto px-6 py-5 flex items-start justify-between gap-4">
           <div>
@@ -422,10 +527,11 @@ export default function SharedViewPage() {
           </div>
         </div>
       </header>
+      )}
 
       {/* ── Table ── */}
-      <main className="flex-1 max-w-7xl mx-auto w-full px-6 py-6">
-        {rows.length > 0 && (
+      <main className={compacta ? 'flex-1 min-h-0 flex flex-col w-full' : 'flex-1 max-w-7xl mx-auto w-full px-6 py-6'}>
+        {rows.length > 0 && !compacta && (
           <div className="flex items-center gap-1 mb-3">
             {groups.length > 0 && (
               <>
@@ -471,8 +577,13 @@ export default function SharedViewPage() {
             </p>
           </div>
         ) : (
-          <div className="rounded-xl border border-border overflow-hidden shadow-sm">
-            <div className="overflow-x-auto">
+          <div className={compacta ? 'relative flex-1 min-h-0' : 'rounded-xl border border-border overflow-hidden shadow-sm'}>
+            <div
+              ref={cajaRef}
+              onScroll={compacta ? medirOrilla : undefined}
+              className={compacta ? 'h-full overflow-auto overscroll-contain' : 'overflow-x-auto'}
+              style={compacta ? { ['--sombra-fija' as string]: orilla.izq ? '4px 0 6px -4px rgba(15, 61, 77, 0.35)' : 'none' } : undefined}
+            >
               <table
                 className="min-w-full text-sm"
                 style={{ borderCollapse: 'separate', borderSpacing: 0 }}
@@ -487,11 +598,12 @@ export default function SharedViewPage() {
                         isExpanded={expandedGroups.has('__none__')}
                         onToggle={() => toggleGroup('__none__')}
                         colCount={colCount}
+                        compacta={compacta}
                       />
                       {expandedGroups.has('__none__') && noneRows.map(row => {
                         globalIdx++;
                         return (
-                          <TableRow key={row.id} row={row} idx={globalIdx} visibleCols={visibleCols} dynCols={dynCols} />
+                          <TableRow key={row.id} row={row} idx={globalIdx} visibleCols={visibleCols} dynCols={dynCols} diseno={diseno} />
                         );
                       })}
                     </React.Fragment>
@@ -507,11 +619,12 @@ export default function SharedViewPage() {
                           isExpanded={isExpanded}
                           onToggle={() => toggleGroup(group.id)}
                           colCount={colCount}
+                          compacta={compacta}
                         />
                         {isExpanded && groupRows.map(row => {
                           globalIdx++;
                           return (
-                            <TableRow key={row.id} row={row} idx={globalIdx} visibleCols={visibleCols} dynCols={dynCols} />
+                            <TableRow key={row.id} row={row} idx={globalIdx} visibleCols={visibleCols} dynCols={dynCols} diseno={diseno} />
                           );
                         })}
                       </React.Fragment>
@@ -520,11 +633,15 @@ export default function SharedViewPage() {
                 </tbody>
               </table>
             </div>
+            {compacta && orilla.der && (
+              <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-background to-transparent" />
+            )}
           </div>
         )}
       </main>
 
-      {/* ── Footer ── */}
+      {/* ── Footer ── (en el celular no cabe: la tabla ocupa la pantalla) */}
+      {!compacta && (
       <footer className="border-t border-border bg-card py-3 px-6 flex-shrink-0">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <p className="text-xs text-muted-foreground flex items-center gap-1.5">
@@ -534,6 +651,7 @@ export default function SharedViewPage() {
           <p className="text-xs text-muted-foreground/50">{rows.length} registro{rows.length !== 1 ? 's' : ''}</p>
         </div>
       </footer>
+      )}
 
       <PreworkFilaDialog detalle={detallePrework} onClose={() => setPreworkDetalle(null)} projectCode={data.projectCode ?? ''} puedeAbrir={false} hoy={hoyMexico()} />
     </div>
