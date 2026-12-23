@@ -12,6 +12,8 @@ import {
   GetMessagesOutputType, GetTeamMembersOutputType, GetChatConversationsOutputType,
 } from 'zite-endpoints-sdk';
 import { useAuth } from 'zite-auth-sdk';
+import AvisosEnEsteAparato, { avisarResultado } from '@/components/chat/AvisosEnEsteAparato';
+import { activarAvisosDesdeUnToque } from '@/lib/avisosPush';
 import { useRealtimeChannel } from '../hooks/useRealtimeChannel';
 import { getReferenceOptionsCached } from '../lib/referenceOptionsCache';
 
@@ -3223,9 +3225,14 @@ export default function ChatPage({ projectOnly, projectChannel, mode, onClose }:
   // Se llama solo desde el onClick del banner — tiene que ser dentro de un
   // gesto de usuario real para que el navegador muestre el diálogo nativo
   // en vez de auto-negarlo.
+  // Activa los avisos de este aparato (docs/avisos.md): llegan aunque el Hub esté cerrado. Si el servidor todavía no tiene
+  // llaves, solo pide el permiso de las notificaciones del escritorio, como antes.
   const handleEnableNotifications = () => {
     if (typeof Notification === 'undefined') return;
-    Notification.requestPermission().then(setNotifPermission);
+    void activarAvisosDesdeUnToque().then((r) => {
+      setNotifPermission(Notification.permission);
+      avisarResultado(r);
+    });
   };
   const dismissNotifBanner = () => {
     localStorage.setItem('chat-notif-banner-dismissed', 'true');
@@ -3792,6 +3799,7 @@ export default function ChatPage({ projectOnly, projectChannel, mode, onClose }:
             </button>
           )}
           <div className="ml-auto flex items-center gap-1">
+            <AvisosEnEsteAparato />
             <button onClick={toggleSound} title={soundEnabled ? 'Silenciar' : 'Activar notificaciones'}
               className={`p-1.5 rounded transition-colors hover:bg-muted ${soundEnabled ? 'text-muted-foreground hover:text-foreground' : 'text-muted-foreground/40 hover:text-muted-foreground'}`}>
               {soundEnabled ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
@@ -3857,7 +3865,7 @@ export default function ChatPage({ projectOnly, projectChannel, mode, onClose }:
           {!isDrawer && notifPermission === 'default' && !notifBannerDismissed && (
             <div className="sticky top-0 z-10 mx-3 mb-2 flex items-center gap-2.5 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-xs shadow-sm">
               <Bell className="w-3.5 h-3.5 text-primary flex-shrink-0" />
-              <span className="flex-1 text-foreground">Activa las notificaciones de escritorio para no perderte menciones cuando no estés viendo el chat.</span>
+              <span className="flex-1 text-foreground">Activa los avisos para enterarte cuando te mencionen, aunque no estés viendo el chat.</span>
               <button onClick={handleEnableNotifications}
                 className="flex-shrink-0 px-2.5 py-1 rounded-md bg-primary text-primary-foreground font-semibold hover:bg-primary/90 transition-colors">
                 Activar

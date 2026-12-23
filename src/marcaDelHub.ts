@@ -1,4 +1,4 @@
-import { prepararAppInstalable, vigilarVersionNueva } from './lib/appInstalable';
+import { atenderAvisos, prepararAppInstalable, vigilarVersionNueva } from './lib/appInstalable';
 
 /**
  * El título y el ícono del Hub. index.html no los trae porque en el dominio de
@@ -15,5 +15,7 @@ for (const [type, href, sizes] of [['image/svg+xml', '/favicon.svg'], ['image/pn
 // El Hub como app instalable: ícono, color y service worker, y el aviso de «versión nueva» (src/lib/appInstalable.ts).
 prepararAppInstalable();
 vigilarVersionNueva();
+// Los avisos al celular: abrir la conversación al tocar uno y renovar la dirección de avisos (docs/avisos.md).
+atenderAvisos();
 
 export {};

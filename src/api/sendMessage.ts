@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { createEndpoint, Messages, ChatConversations, TaskComments, Users } from '../../server/compat';
 import { parseMembers } from '../lib/chatJson';
 import { publishEvent, safeUserChannel } from '../lib/ably';
+import { construirNotificacion } from '../lib/chatAvisos';
+import { avisarA } from '../../server/avisos/push';
 
 const TASK_MENTION_RE = /\[✅\s*([^\]]+)\]\(task:([^)]+)\)/g;
 
@@ -239,6 +241,7 @@ export default createEndpoint({
       const userMap = new Map(allUsers.map(u => [u.email?.toLowerCase() ?? '', u]));
       const contentLower = input.content.toLowerCase();
       let mentionCount = 0;
+      const mencionados: string[] = [];
 
       // Build a clean content preview (strip markdown, max 80 chars)
       const contentPreview = input.content
@@ -253,7 +256,7 @@ export default createEndpoint({
           const u = userMap.get(email.toLowerCase());
           const fullName = `${u?.firstName ?? ''} ${u?.lastName ?? ''}`.trim().toLowerCase();
           const hasMention = fullName ? contentLower.includes(`@${fullName}`) : false;
-          if (hasMention) mentionCount++;
+          if (hasMention) { mentionCount++; mencionados.push(email); }
 
           return publishEvent(safeUserChannel(email), 'notification.new_message', {
             channel: input.channel,
@@ -272,6 +275,23 @@ export default createEndpoint({
       );
 
       console.log('[sendMessage][user-notify]', { channel: input.channel, recipients: recipientEmails.length, mentions: mentionCount });
+
+      // Aviso al celular (o a la computadora) de quien mencionaron, aunque tenga el Hub cerrado (docs/avisos.md). Mismo título y texto que la
+      // notificación del escritorio. No se espera: el mensaje ya quedó guardado y avisar nunca debe frenar ni tumbar el envío.
+      if (mencionados.length > 0) {
+        const { titulo, cuerpo } = construirNotificacion({
+          channel: input.channel,
+          senderName,
+          hasMention: true,
+          contentPreview,
+          isConversation: resolvedAsConv,
+          conversationType: resolvedConvType,
+          conversationName: resolvedConvName,
+        });
+        void avisarA(mencionados, { titulo, cuerpo, etiqueta: `chat-${input.channel}`, canalDelChat: input.channel })
+          .then((r) => console.log('[sendMessage][avisos]', { mencionados: mencionados.length, ...r }))
+          .catch(() => { /* avisarA no truena; por si acaso */ });
+      }
     } catch (err) {
       console.error('[sendMessage][user-notify failed]', {
         message: err instanceof Error ? err.message : String(err),

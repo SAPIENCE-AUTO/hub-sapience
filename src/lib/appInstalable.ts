@@ -77,3 +77,51 @@ export function vigilarVersionNueva() {
   document.addEventListener('visibilitychange', () => { void revisar(); });
   window.setInterval(() => { void revisar(); }, 10 * 60_000);
 }
+
+// ── Avisos (docs/avisos.md) ──────────────────────────────────────────────────────────────────────────────────────────
+// Tocar un aviso abre esa conversación del chat. Con el Hub cerrado llega como /chat?abrir=<canal>; con el Hub abierto,
+// como mensaje del service worker. En los dos casos se deja el pedido donde ChatPage ya lo busca (sessionStorage
+// «chat-open-request», el mismo que usa la notificación del escritorio).
+
+/** El canal que pide abrir la dirección (?abrir=...), o null. Exportada para las pruebas. */
+export function pedidoDeAbrirChat(busqueda: string): string | null {
+  const canal = new URLSearchParams(busqueda).get('abrir');
+  return canal && canal.length <= 200 ? canal : null;
+}
+
+function pedirAbrirChat(canal: string) {
+  try { sessionStorage.setItem('chat-open-request', JSON.stringify({ channel: canal, at: Date.now() })); } catch { /* ignore */ }
+  window.dispatchEvent(new CustomEvent('chat-open-request'));
+}
+
+export function atenderAvisos() {
+  if (esPaginaDeFuera(location.pathname)) return;
+  if (location.pathname === '/chat') {
+    const canal = pedidoDeAbrirChat(location.search);
+    if (canal) {
+      history.replaceState(history.state, '', '/chat');
+      pedirAbrirChat(canal);
+    }
+  }
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      const d = e.data as { tipo?: string; canal?: unknown } | null;
+      if (d?.tipo !== 'abrir-chat' || typeof d.canal !== 'string') return;
+      if (location.pathname !== '/chat') {
+        // El router del Hub escucha popstate: así cambia de página sin recargar.
+        history.pushState(null, '', '/chat');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }
+      pedirAbrirChat(d.canal);
+    });
+  }
+  // Al entrar con sesión: si este aparato ya dio permiso, renueva (o crea) su dirección de avisos sin preguntar nada.
+  void import('./supabaseClient').then(({ supabase }) => {
+    let hecho = false;
+    supabase.auth.onAuthStateChange((_evento, sesion) => {
+      if (!sesion || hecho) return;
+      hecho = true;
+      window.setTimeout(() => { void import('./avisosPush').then((m) => m.renovarAvisosSiHayPermiso()); }, 4000);
+    });
+  }).catch(() => { /* sin avisos el Hub funciona igual */ });
+}

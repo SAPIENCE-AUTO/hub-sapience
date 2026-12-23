@@ -591,6 +591,11 @@ export const saveWidgetLayout = (input?: any): Promise<any> => call('saveWidgetL
 export const searchParticipantHistory = (input?: any): Promise<any> => call('searchParticipantHistory', input);
 export const sendCalendarToWebhook = (input?: any): Promise<any> => call('sendCalendarToWebhook', input);
 export const sendMessage = (input?: any): Promise<any> => call('sendMessage', input);
+// Avisos al celular (docs/avisos.md)
+export const getPushConfig = (input?: any): Promise<any> => call('getPushConfig', input);
+export const savePushSubscription = (input?: any): Promise<any> => call('savePushSubscription', input);
+export const deletePushSubscription = (input?: any): Promise<any> => call('deletePushSubscription', input);
+export const sendTestPush = (input?: any): Promise<any> => call('sendTestPush', input);
 export const sendPaymentReceipt = (input?: any): Promise<any> => call('sendPaymentReceipt', input);
 export const sendPoEmail = (input?: any): Promise<any> => call('sendPoEmail', input);
 export const sendTimelineToWebhook = (input?: any): Promise<any> => call('sendTimelineToWebhook', input);

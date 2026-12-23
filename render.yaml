@@ -45,6 +45,12 @@ services:
       # Sin ella nadie puede entrar (faltó hasta el 15-dic-2026). Cualquier texto largo al azar; cambiarla cierra las sesiones abiertas.
       - key: PREWORK_SESSION_SECRET
         sync: false
+      # Avisos al celular (docs/avisos.md): OPCIONALES. Sin ellas el Hub crea y guarda sus propias llaves (tabla push_config).
+      # Si se ponen, mandan estas. Cambiarlas obliga a cada aparato a volver a activarse (el Hub lo hace solo al entrar).
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
       - key: MS_TENANT_ID
         sync: false
       - key: MS_CLIENT_ID
