@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Smartphone } from 'lucide-react';
+import { BellRing, Smartphone, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { EVENTO_AVISOS, activarAvisosDesdeUnToque, estadoDeAvisos, probarAviso, type EstadoAvisos, type ResultadoActivar } from '@/lib/avisosPush';
 
@@ -45,9 +45,9 @@ async function mandarPrueba() {
   }
 }
 
-export default function AvisosEnEsteAparato() {
+/** El estado de los avisos en este aparato; se actualiza cuando otro botón los activa. */
+function useEstadoAvisos() {
   const [estado, setEstado] = useState<EstadoAvisos | null>(null);
-
   useEffect(() => {
     let vivo = true;
     const revisar = () => { estadoDeAvisos().then((e) => { if (vivo) setEstado(e); }).catch(() => { if (vivo) setEstado('no-soportado'); }); };
@@ -55,15 +55,64 @@ export default function AvisosEnEsteAparato() {
     window.addEventListener(EVENTO_AVISOS, revisar);
     return () => { vivo = false; window.removeEventListener(EVENTO_AVISOS, revisar); };
   }, []);
-
-  if (!estado || estado === 'no-soportado' || estado === 'sin-configurar') return null;
-
   const alTocar = () => {
     if (estado === 'activados') { void mandarPrueba(); return; }
     if (estado === 'bloqueado') { avisarResultado('bloqueado'); return; }
     // Directo desde el toque, sin esperar nada antes: si no, el navegador no muestra la pregunta de permiso.
     void activarAvisosDesdeUnToque().then((r) => avisarResultado(r, () => setEstado('activados')));
   };
+  return { estado, alTocar };
+}
+
+const LLAVE_TARJETA_CERRADA = 'hub-avisos-tarjeta-cerrada';
+
+/**
+ * Tarjeta arriba de la lista del chat en el celular, donde la campana no se ve (solo está dentro de una conversación):
+ * explica para qué son los avisos y los activa en un toque. Se va sola al activarlos; con la X no vuelve a salir y queda
+ * el ícono del celular junto a la lupa.
+ */
+export function TarjetaAvisos({ className = '' }: { className?: string }) {
+  const { estado, alTocar } = useEstadoAvisos();
+  const [cerrada, setCerrada] = useState(() => {
+    try { return localStorage.getItem(LLAVE_TARJETA_CERRADA) === '1'; } catch { return false; }
+  });
+  if (cerrada || !estado || !['por-activar', 'instalar', 'bloqueado'].includes(estado)) return null;
+  const cerrar = () => {
+    try { localStorage.setItem(LLAVE_TARJETA_CERRADA, '1'); } catch { /* ignore */ }
+    setCerrada(true);
+  };
+  const texto =
+    estado === 'instalar'
+      ? 'En el iPhone los avisos solo llegan con el Hub instalado: en Safari toca «Compartir», luego «Agregar a inicio», y abre el Hub desde ese ícono.'
+      : estado === 'bloqueado'
+        ? 'Las notificaciones del Hub están bloqueadas en este celular. Actívalas en los ajustes del celular para que te lleguen las menciones.'
+        : 'Te llega una notificación cuando alguien te menciona, aunque tengas el Hub cerrado o el celular bloqueado.';
+  return (
+    <div className={`mx-3 mt-2 mb-1 flex items-start gap-2.5 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2.5 ${className}`}>
+      <BellRing className="mt-0.5 h-4 w-4 flex-shrink-0 text-primary" />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold text-foreground">Avisos de menciones</p>
+        <p className="mt-0.5 text-xs leading-snug text-muted-foreground">{texto}</p>
+        {estado === 'por-activar' && (
+          <button
+            type="button"
+            onClick={alTocar}
+            className="mt-2 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+          >
+            Activar avisos
+          </button>
+        )}
+      </div>
+      <button type="button" onClick={cerrar} title="Ahora no" aria-label="Ahora no" className="-mr-1 -mt-0.5 flex-shrink-0 rounded p-1 text-muted-foreground hover:text-foreground">
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}
+
+export default function AvisosEnEsteAparato({ className = '' }: { className?: string }) {
+  const { estado, alTocar } = useEstadoAvisos();
+  if (!estado || estado === 'no-soportado' || estado === 'sin-configurar') return null;
 
   const activos = estado === 'activados';
   return (
@@ -72,7 +121,7 @@ export default function AvisosEnEsteAparato() {
       onClick={alTocar}
       title={TITULO[estado]}
       aria-label={TITULO[estado]}
-      className={`relative p-1.5 rounded transition-colors hover:bg-muted ${activos ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}
+      className={`relative p-1.5 rounded transition-colors hover:bg-muted ${activos ? 'text-primary' : 'text-muted-foreground hover:text-foreground'} ${className}`}
     >
       <Smartphone className="w-4 h-4" />
       {activos ? (

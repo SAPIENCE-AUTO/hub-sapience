@@ -12,7 +12,7 @@ import {
   GetMessagesOutputType, GetTeamMembersOutputType, GetChatConversationsOutputType,
 } from 'zite-endpoints-sdk';
 import { useAuth } from 'zite-auth-sdk';
-import AvisosEnEsteAparato, { avisarResultado } from '@/components/chat/AvisosEnEsteAparato';
+import AvisosEnEsteAparato, { TarjetaAvisos, avisarResultado } from '@/components/chat/AvisosEnEsteAparato';
 import { activarAvisosDesdeUnToque } from '@/lib/avisosPush';
 import { useRealtimeChannel } from '../hooks/useRealtimeChannel';
 import { getReferenceOptionsCached } from '../lib/referenceOptionsCache';
@@ -3378,12 +3378,17 @@ export default function ChatPage({ projectOnly, projectChannel, mode, onClose }:
                 <span className="font-semibold text-sm">Chat</span>
               </>
             )}
-            <button onClick={() => setGlobalSearchOpen(true)} title="Buscar en todo el chat"
-              className="ml-auto p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors">
-              <Search className="w-4 h-4" />
-            </button>
+            {/* En el celular la campana solo se ve dentro de una conversación: aquí el botón de avisos y la tarjeta que los explica (docs/avisos.md). */}
+            <div className="ml-auto flex items-center gap-0.5">
+              <AvisosEnEsteAparato className="md:hidden" />
+              <button onClick={() => setGlobalSearchOpen(true)} title="Buscar en todo el chat"
+                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors">
+                <Search className="w-4 h-4" />
+              </button>
+            </div>
           </div>
           <div className="flex-1 overflow-y-auto">
+            <TarjetaAvisos className="md:hidden" />
             <div className="py-2 space-y-1">
 
               {/* Favorites */}

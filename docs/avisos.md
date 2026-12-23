@@ -11,6 +11,9 @@ Va encima del Hub instalable (`docs/app-instalable.md`): el service worker (`pub
 - **En el chat**, el ícono del celular junto a la campana: con punto ámbar, «Activar avisos en este aparato»; con punto
   verde, ya están activos y tocarlo manda un aviso de prueba. El letrero de arriba del chat («Activa los avisos para
   enterarte cuando te mencionen…») hace lo mismo.
+- **En el celular**, la campana solo se ve dentro de una conversación, así que arriba de la lista del chat sale la tarjeta
+  «Avisos de menciones» con «Activar avisos» (se va sola al activarlos; con la X no vuelve a salir) y el ícono del celular
+  junto a la lupa (Sergio, 23 dic 2026: «¿dónde está la campanita?»).
 - Cada aparato se activa por separado (el celular, la computadora del trabajo…). El navegador pregunta una vez.
 - **iPhone:** solo con el Hub instalado (Safari → «Compartir» → «Agregar a inicio») y abierto desde el ícono; iOS 16.4 o
   más nuevo. En Safari normal el botón explica cómo instalarlo.
