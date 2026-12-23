@@ -85,7 +85,7 @@ function FilaCita({ cita, ahora, allowDeals, alCambiar, alAbrirMinuta, alAbrirPr
           )}
           {esHub && (
             <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${delEquipo ? 'border border-dashed border-amber-400 text-amber-900 dark:text-amber-200' : 'bg-amber-100 text-amber-900 dark:bg-amber-500/15 dark:text-amber-200'}`}>
-              Sesión{cita.hub?.projectCode ? ` ${cita.hub.projectCode}` : ' del Hub'}
+              Sesión del Hub
             </span>
           )}
           {delEquipo && <span className="text-[11px] text-muted-foreground">No te asignaron</span>}
@@ -94,9 +94,17 @@ function FilaCita({ cita, ahora, allowDeals, alCambiar, alAbrirMinuta, alAbrirPr
           {cita.recording && <EstadoGrabacion cita={cita} />}
           {pasada && cita.joinUrl && !cita.recording && <span className="text-[11px] text-muted-foreground">Sin grabar</span>}
         </div>
-        {/* Sesión del Hub: proyecto, evento y perfil (Sergio, 23 dic 2026). */}
+        {/* Sesión del Hub: proyecto, evento y perfil (Sergio, 23 dic 2026), el proyecto a golpe de vista. Casi ningún proyecto tiene nombre
+            aparte del código (42 de 51 con sesiones recientes), así que manda el código; el nombre se agrega solo si es distinto. */}
         <div className="space-y-0.5">
-          {cita.hub?.proyecto && <p className="text-xs font-semibold leading-snug text-muted-foreground">{cita.hub.proyecto}</p>}
+          {cita.hub && (cita.hub.projectCode || cita.hub.proyecto) && (
+            <p className="text-xs leading-snug text-amber-800 dark:text-amber-300">
+              <span className="font-black uppercase tracking-wide">{cita.hub.projectCode ?? cita.hub.proyecto}</span>
+              {cita.hub.projectCode && cita.hub.proyecto && cita.hub.proyecto.trim().toUpperCase() !== cita.hub.projectCode.trim().toUpperCase() && (
+                <span className="font-medium text-muted-foreground"> {cita.hub.proyecto}</span>
+              )}
+            </p>
+          )}
           <p className="flex items-start gap-1.5 text-sm font-semibold leading-snug text-foreground">
             {cita.privada && <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Privada" />}
             <span className="min-w-0 break-words">{cita.subject}</span>

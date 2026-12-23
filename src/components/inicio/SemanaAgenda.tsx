@@ -122,20 +122,23 @@ export default function SemanaAgenda({ dias, porDia, ahora, tarjeta }: {
                     // Renglones que caben (~13 px cada uno). En las sesiones del Hub, además de la hora y el evento, el proyecto y el perfil
                     // (Sergio: «debe decir nombre del proyecto, nombre del evento y perfil... incluso en vista de semana»), hasta donde alcance.
                     const renglones = Math.floor((altoPx - 6) / 13);
-                    const renglonesEvento = renglones >= 6 ? 2 : 1;
-                    const renglonesPerfil = Math.min(4, renglones - 2 - renglonesEvento);
+                    const renglonesEvento = renglones >= 5 ? 2 : 1;
+                    const renglonesPerfil = Math.min(4, renglones - 1 - renglonesEvento);
+                    const proyecto = cita.hub?.projectCode ?? cita.hub?.proyecto;
                     return barra(
                       cita,
                       altoPx < 34 ? (
-                        // Corta (media hora o menos): hora y asunto en un solo renglón, para que no se corte a la mitad.
-                        <span className="block truncate text-[10px] leading-tight"><b>{hora(cita.start)}</b> {cita.subject}</span>
+                        // Corta (media hora o menos): todo en un solo renglón, para que no se corte a la mitad; en las del Hub, el proyecto primero.
+                        <span className="block truncate text-[10px] leading-tight">
+                          {proyecto ? <><b className="uppercase">{proyecto}</b> {hora(cita.start)}</> : <b>{hora(cita.start)}</b>} {cita.subject}
+                        </span>
                       ) : cita.hub ? (
                         <>
-                          <span className="block truncate text-[10px] font-bold leading-tight">{hora(cita.start)}</span>
-                          <span className={`block text-[11px] font-semibold leading-tight ${renglonesEvento === 2 ? 'line-clamp-2' : 'truncate'}`}>{cita.subject}</span>
-                          {renglones >= 3 && (cita.hub.proyecto || cita.hub.projectCode) && (
-                            <span className="block truncate text-[10px] leading-tight opacity-80">{cita.hub.proyecto ?? cita.hub.projectCode}</span>
-                          )}
+                          {/* El proyecto arriba y en grueso, para verlo a golpe de vista; luego hora y evento, y el perfil hasta donde alcance. */}
+                          {proyecto && <span className="block truncate text-[11px] font-black uppercase leading-tight tracking-wide">{proyecto}</span>}
+                          <span className={`block text-[10px] font-semibold leading-tight ${renglonesEvento === 2 ? 'line-clamp-2' : 'truncate'}`}>
+                            <span className="font-normal">{hora(cita.start)}</span> {cita.subject}
+                          </span>
                           {renglonesPerfil >= 1 && cita.hub.perfil && (
                             <span
                               className="mt-px block overflow-hidden text-[10px] italic leading-tight opacity-90"

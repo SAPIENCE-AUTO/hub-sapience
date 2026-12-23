@@ -56,7 +56,9 @@ en Notetaker». Después: «quisiera también la vista de calendario, de la sema
   grabación suelta de un proyecto suyo; en la vista de semana, una clave arriba dice qué es cada color.
 - **Cada sesión del Hub dice proyecto, evento y perfil** (Sergio, 23 dic 2026: «debe decir nombre del proyecto, nombre del evento y perfil... incluso en
   vista de semana»). El perfil es la columna «Perfil» del calendario del proyecto (texto; la tienen 264 de 276 eventos de los últimos 90 días). En la
-  semana se ve hasta donde alcanza el alto de la cita (una sesión de 2 horas lo muestra; una corta, solo hora y evento); la tarjeta lo trae completo.
+  semana se ve hasta donde alcanza el alto de la cita (una sesión de 2 horas lo muestra; una corta, solo proyecto, hora y evento); la tarjeta lo trae
+  completo. El proyecto va primero y en grueso, en las dos vistas («Proyecto se ve a golpe de vista verdad?»): casi ningún proyecto tiene nombre aparte
+  del código (42 de 51 con sesiones recientes), así que se muestra el código, y el nombre solo si es distinto.
 - **Cómo se asignan las sesiones** (Sergio, 23 dic 2026: «A con opción de ver las del equipo»): quien arma el calendario del proyecto pone a cada quien
   como invitado (si además debe recibir la invitación de Outlook) o como «Responsable». La columna «Moderador» es texto libre y no cuenta.
 - **«Ver las de mis proyectos»** (interruptor junto a «Lista | Semana», apagado de entrada y recordado por aparato): suma las demás sesiones de los
