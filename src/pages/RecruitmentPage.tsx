@@ -32,7 +32,7 @@ import { InlineInput } from '../components/table/InlineInput';
 import { GroupPicker } from '../components/table/GroupPicker';
 import { GroupSectionHeader } from '../components/table/GroupSectionHeader';
 import { ExportRecruitmentGroupsDialog, NO_GROUP_KEY, type ExportGroupOption } from '../components/ExportRecruitmentGroupsDialog';
-import { Plus, Pencil, Trash2, ChevronDown, ChevronUp, FileText, X, AlertTriangle, CalendarClock, SearchCheck, FolderPlus, GripVertical, Link2, CheckCircle2, Copy, Clock, RefreshCw, Mail, User, Phone, Layers, ExternalLink, Share2, Eye, EyeOff, Save, Upload, ArrowUpDown, ClipboardCopy, ChevronsDownUp, ChevronsUpDown, BarChart3, Search, Download, ClipboardList, MoreHorizontal, FileSpreadsheet, ListChecks, Hash, Users, CircleHelp } from 'lucide-react';
+import { Plus, Pencil, Trash2, ChevronDown, ChevronUp, FileText, X, AlertTriangle, Maximize2, Minimize2, CalendarClock, SearchCheck, FolderPlus, GripVertical, Link2, CheckCircle2, Copy, Clock, RefreshCw, Mail, User, Phone, Layers, ExternalLink, Share2, Eye, EyeOff, Save, Upload, ArrowUpDown, ClipboardCopy, ChevronsDownUp, ChevronsUpDown, BarChart3, Search, Download, ClipboardList, MoreHorizontal, FileSpreadsheet, ListChecks, Hash, Users, CircleHelp } from 'lucide-react';
 import RecruitmentStatusPanel from '../components/RecruitmentStatusPanel';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Progress } from '@/components/ui/progress';
@@ -54,6 +54,7 @@ import { ExcelImportDialog } from '../components/ExcelImportDialog';
 import { InternalViewsBar, InternalViewsBarHandle } from '../components/InternalViewsBar';
 import { GetInternalViewsOutputType } from 'zite-endpoints-sdk';
 import { BoardTabsBar } from '../components/pm/BoardTabsBar';
+import { usePantallaCompacta } from '@/hooks/usePantallaCompacta';
 import type { BoardObj } from '../components/pm/pmTypes';
 
 type InternalView = GetInternalViewsOutputType['views'][0];
@@ -531,11 +532,23 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
   // Una columna por cada prework lanzado del proyecto (columna «Prework», docs/prework.md); «prework» en las columnas ocultas las esconde todas.
   const preworkEstudios = hiddenColumns.has('prework') ? [] : (prework?.estudios ?? []);
 
+  // En el celular (parado o de lado) solo la casilla y el nombre se quedan fijos, con el nombre más angosto: antes el nombre
+  // y los 3 íconos de duplicados medían más que la pantalla y al deslizar no se veía nada más. Ver docs/prework.md.
+  const { compacta, angosta } = usePantallaCompacta();
+  const nombreW = compacta ? (angosta ? 136 : 176) : nameCol.width;
+  const iconosFijos = !compacta;
+  const anchoDupBoard   = compacta ? 44 : dupBoardColW.width;
+  const anchoDupHistory = compacta ? 60 : dupHistoryColW.width;
+  const anchoDupRisk    = compacta ? 44 : dupRiskColW.width;
+  const SOMBRA_NOMBRE = compacta ? '4px 0 6px -4px rgba(15, 61, 77, 0.35)' : undefined;
+  const RENDIJA_FILA = compacta ? '3px 0 0 hsl(var(--card))' : undefined;
+  const RENDIJA_TITULOS = compacta ? '3px 0 0 hsl(var(--muted))' : undefined;
+
   // Left offsets for the 3 pinned badge columns — contiguous to the right of
   // "Participante", accounting for whichever of the 3 are currently hidden.
-  const dupBoardLeft   = 35 + nameCol.width;
-  const dupHistoryLeft = dupBoardLeft   + (!hiddenColumns.has('_dupBoard')   ? dupBoardColW.width   : 0);
-  const dupRiskLeft    = dupHistoryLeft + (!hiddenColumns.has('_dupHistory') ? dupHistoryColW.width : 0);
+  const dupBoardLeft   = 35 + nombreW;
+  const dupHistoryLeft = dupBoardLeft   + (!hiddenColumns.has('_dupBoard')   ? anchoDupBoard   : 0);
+  const dupRiskLeft    = dupHistoryLeft + (!hiddenColumns.has('_dupHistory') ? anchoDupHistory : 0);
 
   const seenGroupIds = useRef(new Set<string>(['__none__']));
   const groupColIds = groupDynCols.columns.map(c => c.id).join(',');
@@ -709,10 +722,10 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
       if (visibleDynCols.length === 0) { setVisibleDynColIds(null); return; }
 
       // Offset where dynamic columns start (after all fixed/sticky columns)
-      let fixedW = 32 + nameCol.width;
-      if (!hiddenColumns.has('_dupBoard'))   fixedW += dupBoardColW.width;
-      if (!hiddenColumns.has('_dupHistory')) fixedW += dupHistoryColW.width;
-      if (!hiddenColumns.has('_dupRisk'))    fixedW += dupRiskColW.width;
+      let fixedW = 32 + nombreW;
+      if (!hiddenColumns.has('_dupBoard'))   fixedW += anchoDupBoard;
+      if (!hiddenColumns.has('_dupHistory')) fixedW += anchoDupHistory;
+      if (!hiddenColumns.has('_dupRisk'))    fixedW += anchoDupRisk;
       if (!hiddenColumns.has('email'))    fixedW += emailColW.width;
       if (!hiddenColumns.has('phone'))    fixedW += phoneColW.width;
       if (!hiddenColumns.has('idNumber')) fixedW += idNumColW.width;
@@ -756,7 +769,7 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
       if (colVisRafRef.current !== null) { cancelAnimationFrame(colVisRafRef.current); colVisRafRef.current = null; }
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleDynColsKey, nameCol.width, dupBoardColW.width, dupHistoryColW.width, dupRiskColW.width, emailColW.width, phoneColW.width, idNumColW.width, statusColW.width, ndaColW.width, preworkColW.width, preworkEstudios.length, hiddenColumns]);
+  }, [visibleDynColsKey, nombreW, anchoDupBoard, anchoDupHistory, anchoDupRisk, emailColW.width, phoneColW.width, idNumColW.width, statusColW.width, ndaColW.width, preworkColW.width, preworkEstudios.length, hiddenColumns]);
 
   // ── Vertical virtualization: compute which Sin grupo rows are in-viewport ──
   const computeNoneVirtRange = useCallback(() => {
@@ -1063,7 +1076,7 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
             className={`h-9 pl-1 group-hover:bg-muted ${selectedIds.has(row.id) ? 'bg-primary/5' : 'bg-card'}`}
             style={{
               position: 'sticky', left: 0, zIndex: 10,
-              borderBottom: cellBorder,
+              borderBottom: cellBorder, boxShadow: RENDIJA_FILA,
               borderLeft: rowColor ? `3px solid ${rowColor}` : '3px solid transparent',
             }}
           >
@@ -1091,7 +1104,7 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
           {/* Name — sticky left:32 */}
           <td
             className={`px-2 py-0 h-9 overflow-hidden group-hover:bg-muted border-r border-border/40 ${selectedIds.has(row.id) ? 'bg-primary/5' : 'bg-card'}`}
-            style={{ position: 'sticky', left: 35, zIndex: 10, borderBottom: cellBorder }}
+            style={{ position: 'sticky', left: 35, zIndex: 10, borderBottom: cellBorder, boxShadow: SOMBRA_NOMBRE }}
           >
             <div className="flex items-center gap-1.5 w-full h-full">
               {editingName === row.id ? (
@@ -1102,12 +1115,12 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
                   onCancel={() => setEditingName(null)}
                 />
               ) : (
-                <span className="text-sm font-medium cursor-pointer hover:text-primary flex-1 truncate flex items-center gap-1 min-w-0"
+                <span className={`${compacta ? 'text-[13px] leading-tight' : 'text-sm truncate'} font-medium cursor-pointer hover:text-primary flex-1 flex items-center gap-1 min-w-0`}
                   onClick={() => setEditingName(row.id)}>
-                  <span className="truncate" title={row.participantName || row.rowName || ''}>{row.participantName || row.rowName}</span>
+                  <span className={compacta ? 'line-clamp-2 break-words' : 'truncate'} title={row.participantName || row.rowName || ''}>{row.participantName || row.rowName}</span>
                 </span>
               )}
-              <div className="flex items-center gap-0.5 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+              <div className={`items-center gap-0.5 flex-shrink-0 ${compacta ? 'hidden group-hover:flex' : 'flex opacity-0 group-hover:opacity-100 transition-opacity'}`}>
                 <button onClick={() => onEdit(row)} className="text-muted-foreground hover:text-foreground p-0.5 rounded hover:bg-muted"><Pencil className="w-3 h-3" /></button>
                 <button onClick={() => onDelete(row.id)} className="text-muted-foreground hover:text-destructive p-0.5 rounded hover:bg-destructive/10"><Trash2 className="w-3 h-3" /></button>
               </div>
@@ -1118,7 +1131,7 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
           {!hiddenColumns.has('_dupBoard') && (
             <td
               className={`px-1 py-0 h-9 overflow-hidden text-center group-hover:bg-muted ${selectedIds.has(row.id) ? 'bg-primary/5' : 'bg-card'}`}
-              style={{ position: 'sticky', left: dupBoardLeft, zIndex: 10, borderBottom: cellBorder, borderLeft: '1px solid hsl(var(--border) / 0.4)' }}
+              style={{ ...(iconosFijos ? { position: 'sticky' as const, left: dupBoardLeft, zIndex: 10 } : {}), borderBottom: cellBorder, borderLeft: '1px solid hsl(var(--border) / 0.4)' }}
             >
               {badge && badge.sameBoardCount > 1 && (
                 <button
@@ -1134,7 +1147,7 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
           {!hiddenColumns.has('_dupHistory') && (
             <td
               className={`px-1 py-0 h-9 overflow-hidden text-center group-hover:bg-muted ${selectedIds.has(row.id) ? 'bg-primary/5' : 'bg-card'}`}
-              style={{ position: 'sticky', left: dupHistoryLeft, zIndex: 10, borderBottom: cellBorder, borderLeft: '1px solid hsl(var(--border) / 0.4)' }}
+              style={{ ...(iconosFijos ? { position: 'sticky' as const, left: dupHistoryLeft, zIndex: 10 } : {}), borderBottom: cellBorder, borderLeft: '1px solid hsl(var(--border) / 0.4)' }}
             >
               <div className="flex items-center justify-center gap-1">
                 <FiltrosLlenadosChip badge={badge} onClick={() => onDuplicateClick(row)} />
@@ -1159,7 +1172,7 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
           {!hiddenColumns.has('_dupRisk') && (
             <td
               className={`px-1 py-0 h-9 overflow-hidden text-center group-hover:bg-muted ${selectedIds.has(row.id) ? 'bg-primary/5' : 'bg-card'}`}
-              style={{ position: 'sticky', left: dupRiskLeft, zIndex: 10, borderBottom: cellBorder, borderLeft: '1px solid hsl(var(--border) / 0.4)' }}
+              style={{ ...(iconosFijos ? { position: 'sticky' as const, left: dupRiskLeft, zIndex: 10 } : {}), borderBottom: cellBorder, borderLeft: '1px solid hsl(var(--border) / 0.4)' }}
             >
               {badge?.hasHighRisk && (() => {
                 // Un ícono por motivo (los dos si aplican). La misma regla decide con qué opciones coincide la fila en el filtro (src/lib/elegibilidad.ts).
@@ -1375,7 +1388,7 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
       {/* ── Single-table layout: correct sticky column & group headers ── */}
       <div
         ref={tableContainerRef}
-        className="bg-card border rounded-lg overflow-auto flex-1 min-h-0"
+        className={compacta ? 'bg-card border-y overflow-auto flex-1 min-h-0' : 'bg-card border rounded-lg overflow-auto flex-1 min-h-0'}
         style={{ position: 'relative', overscrollBehavior: 'contain' }}
         onDragOver={containerDragOver}
         onDrop={containerDrop}
@@ -1403,12 +1416,12 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
           <div style={{ position: 'absolute', left: 4, top: '50%', transform: 'translateY(-50%)', width: 10, height: 10, borderRadius: '50%', background: 'hsl(var(--primary))', border: '2px solid hsl(var(--card))', zIndex: 1 }} />
           <div style={{ position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)', width: 10, height: 10, borderRadius: '50%', background: 'hsl(var(--primary))', border: '2px solid hsl(var(--card))', zIndex: 1 }} />
         </div>
-        <table style={{ tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, width: 32 + nameCol.width + (!hiddenColumns.has('_dupBoard') ? dupBoardColW.width : 0) + (!hiddenColumns.has('_dupHistory') ? dupHistoryColW.width : 0) + (!hiddenColumns.has('_dupRisk') ? dupRiskColW.width : 0) + (!hiddenColumns.has('email') ? emailColW.width : 0) + (!hiddenColumns.has('phone') ? phoneColW.width : 0) + (!hiddenColumns.has('idNumber') ? idNumColW.width : 0) + (!hiddenColumns.has('status') ? statusColW.width : 0) + (!hiddenColumns.has('nda') ? ndaColW.width : 0) + preworkEstudios.length * preworkColW.width + visibleDynCols.reduce((sum, c) => sum + dynCols.getColWidth(c.id), 0) + 60, minWidth: '100%' }}><colgroup>
+        <table style={{ tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, width: 32 + nombreW + (!hiddenColumns.has('_dupBoard') ? anchoDupBoard : 0) + (!hiddenColumns.has('_dupHistory') ? anchoDupHistory : 0) + (!hiddenColumns.has('_dupRisk') ? anchoDupRisk : 0) + (!hiddenColumns.has('email') ? emailColW.width : 0) + (!hiddenColumns.has('phone') ? phoneColW.width : 0) + (!hiddenColumns.has('idNumber') ? idNumColW.width : 0) + (!hiddenColumns.has('status') ? statusColW.width : 0) + (!hiddenColumns.has('nda') ? ndaColW.width : 0) + preworkEstudios.length * preworkColW.width + visibleDynCols.reduce((sum, c) => sum + dynCols.getColWidth(c.id), 0) + 60, minWidth: '100%' }}><colgroup>
             <col style={{ width: 32 }} />
-            <col ref={nameCol.colRef as React.RefObject<HTMLTableColElement>} style={{ width: nameCol.width }} />
-            {!hiddenColumns.has('_dupBoard')   && <col ref={dupBoardColW.colRef as React.RefObject<HTMLTableColElement>} style={{ width: dupBoardColW.width }} />}
-            {!hiddenColumns.has('_dupHistory') && <col ref={dupHistoryColW.colRef as React.RefObject<HTMLTableColElement>} style={{ width: dupHistoryColW.width }} />}
-            {!hiddenColumns.has('_dupRisk')    && <col ref={dupRiskColW.colRef as React.RefObject<HTMLTableColElement>} style={{ width: dupRiskColW.width }} />}
+            <col ref={nameCol.colRef as React.RefObject<HTMLTableColElement>} style={{ width: nombreW }} />
+            {!hiddenColumns.has('_dupBoard')   && <col ref={dupBoardColW.colRef as React.RefObject<HTMLTableColElement>} style={{ width: anchoDupBoard }} />}
+            {!hiddenColumns.has('_dupHistory') && <col ref={dupHistoryColW.colRef as React.RefObject<HTMLTableColElement>} style={{ width: anchoDupHistory }} />}
+            {!hiddenColumns.has('_dupRisk')    && <col ref={dupRiskColW.colRef as React.RefObject<HTMLTableColElement>} style={{ width: anchoDupRisk }} />}
             {!hiddenColumns.has('email')    && <col ref={emailColW.colRef as React.RefObject<HTMLTableColElement>} style={{ width: emailColW.width }} />}
             {!hiddenColumns.has('phone')    && <col ref={phoneColW.colRef as React.RefObject<HTMLTableColElement>} style={{ width: phoneColW.width }} />}
             {!hiddenColumns.has('idNumber') && <col ref={idNumColW.colRef as React.RefObject<HTMLTableColElement>} style={{ width: idNumColW.width }} />}
@@ -1421,7 +1434,7 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
             <tr style={{ height: 33 }}>
               {/* Collapse/expand all — doubly sticky (X + Y) */}
               <th className="bg-muted border-b border-border/50"
-                  style={{ position: 'sticky', top: 0, left: 0, zIndex: 40 }}>
+                  style={{ position: 'sticky', top: 0, left: 0, zIndex: 40, boxShadow: RENDIJA_TITULOS }}>
                 <button
                   onClick={() => expandedGroups.size > 0 ? setExpandedGroups(new Set()) : setExpandedGroups(new Set(groupOrder.map(g => g.id)))}
                   className="w-full h-full flex items-center justify-center text-muted-foreground/50 hover:text-foreground transition-colors"
@@ -1433,7 +1446,7 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
 
               {/* Name — doubly sticky */}
               <th className="text-left px-2 text-xs font-semibold whitespace-nowrap bg-muted border-b border-border/50 border-r border-border/40 relative group/nth"
-                  style={{ position: 'sticky', top: 0, left: 35, zIndex: 40 }}>
+                  style={{ position: 'sticky', top: 0, left: 35, zIndex: 40, boxShadow: SOMBRA_NOMBRE }}>
                 <div className="flex items-center">
                   <button onClick={() => toggleSort('participantName')} className="flex items-center gap-1 hover:bg-muted-foreground/10 transition-colors rounded px-1 -mx-1">
                     Participante
@@ -1453,7 +1466,7 @@ const RecruitmentTable = memo(function RecruitmentTable({ rows, onSaveName, onSa
               ] as { key: '_dupBoard' | '_dupHistory' | '_dupRisk'; label: string; icon: typeof Layers; colW: typeof dupBoardColW; left: number; ayuda?: string }[]).filter(col => !hiddenColumns.has(col.key)).map(col => (
                 <th key={col.key}
                     className="text-center px-1 text-xs font-semibold whitespace-nowrap bg-muted border-b border-border/50 border-l border-border/40 relative group/th select-none"
-                    style={{ position: 'sticky', top: 0, left: col.left, zIndex: 40 }}>
+                    style={iconosFijos ? { position: 'sticky', top: 0, left: col.left, zIndex: 40 } : { position: 'sticky', top: 0, zIndex: 30 }}>
                   <div className="flex items-center justify-center gap-1 group/hdr" title={col.ayuda ?? col.label}>
                     <button onClick={() => toggleSort(col.key)} className="flex items-center gap-0.5 hover:bg-muted-foreground/10 transition-colors rounded px-1">
                       <col.icon className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
@@ -2530,6 +2543,11 @@ export interface PartesReclutamiento {
 
 export default function RecruitmentPage({ partes }: { partes?: PartesReclutamiento } = {}) {
   const enOtraParte = !!partes && partes.activa !== 'participantes';
+  const { compacta: enCelular } = usePantallaCompacta();
+  // En el celular, sobre todo de lado, el encabezado del proyecto y las barras de arriba dejaban dos filas a la vista: un botón
+  // pone la tabla en toda la pantalla y «Salir» la regresa. Debajo de las ventanas y menús (z-50) para que sigan abriendo encima.
+  const [tablaCompleta, setTablaCompleta] = useState(false);
+  const pantallaCompleta = enCelular && tablaCompleta;
   const { selectedProject, projects } = useProject();
   const { user } = useAuth();
   const presence = useProjectPresence({ projectCode: selectedProject, pageName: 'recruitment', enabled: !!selectedProject && !!user, user: user ?? undefined });
@@ -3562,8 +3580,13 @@ export default function RecruitmentPage({ partes }: { partes?: PartesReclutamien
       ) : (
       <>
       {/* Barra del tablero en una sola línea (2026-10-26): lo que se usa a la vista; exportar en un menú y lo demás en «⋯». */}
-      <div className="flex items-center gap-2 px-6 py-1.5 bg-muted/30 flex-shrink-0 flex-wrap border-b border-border/40">
-        <Input placeholder="Buscar..." className="w-44 h-8 text-sm" value={filterSearch} onChange={e => setFilterSearch(e.target.value)} />
+      <div className={`flex items-center gap-2 bg-muted/30 flex-shrink-0 border-b border-border/40 ${enCelular ? 'px-3 py-1 overflow-x-auto no-scrollbar' : 'px-6 py-1.5 flex-wrap'}`}>
+        {enCelular && (
+          <Button size="sm" variant="outline" className="h-8 w-8 flex-shrink-0 p-0" aria-label="Ver la tabla en toda la pantalla" title="Ver la tabla en toda la pantalla" onClick={() => setTablaCompleta(true)}>
+            <Maximize2 className="w-4 h-4" />
+          </Button>
+        )}
+        <Input placeholder="Buscar..." className={`${enCelular ? 'w-32 flex-shrink-0' : 'w-44'} h-8 text-sm`} value={filterSearch} onChange={e => setFilterSearch(e.target.value)} />
         <AdvancedFilterSheet
           columns={allColumns}
           rules={advancedFilters}
@@ -3785,7 +3808,18 @@ export default function RecruitmentPage({ partes }: { partes?: PartesReclutamien
         />
       )}
       {/* Table area */}
-      <div className="flex-1 flex flex-col overflow-hidden px-6 py-2">
+      <div className={pantallaCompleta ? 'fixed inset-0 z-40 flex flex-col overflow-hidden bg-background pb-16 md:pb-0' : `flex-1 flex flex-col overflow-hidden ${enCelular ? '' : 'px-6 py-2'}`}>
+        {pantallaCompleta && (
+          <div className="flex h-10 flex-shrink-0 items-center gap-2 border-b border-border bg-card px-3">
+            <span className="min-w-0 truncate text-sm font-semibold text-foreground">{activeBoardName || 'Reclutamiento'}</span>
+            <span className="flex-shrink-0 text-xs text-muted-foreground">{boardRows.filter(r => !r.parentRowId).length} participantes</span>
+            {filterSearch && <span className="min-w-0 truncate text-xs text-muted-foreground">Buscando «{filterSearch}»</span>}
+            <div className="flex-1" />
+            <Button size="sm" variant="outline" className="h-8 flex-shrink-0 gap-1.5" onClick={() => setTablaCompleta(false)}>
+              <Minimize2 className="w-3.5 h-3.5" /> Salir
+            </Button>
+          </div>
+        )}
         {loading || (activeBoardId && !groupDynCols.hasInitiallyLoaded) ? (
           <div className="space-y-2">{[1, 2, 3, 4, 5].map(i => <Skeleton key={i} className="h-10 w-full" />)}</div>
         ) : boardRows.length === 0 && totalActiveFilters === 0 && !activeBoardId ? (

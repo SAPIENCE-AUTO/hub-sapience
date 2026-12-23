@@ -13,6 +13,7 @@ import { BotonPrework, LeyendaPrework } from '@/components/prework/reclutamiento
 import { PreworkFilaDialog, type DetallePrework } from '@/components/prework/reclutamiento/PreworkFilaDialog';
 import { hoyMexico } from '@/lib/prework/panel';
 import type { PreworkDeFila } from '@/lib/prework/reclutamiento';
+import { usePantallaCompacta } from '@/hooks/usePantallaCompacta';
 
 
 type Row = NonNullable<GetSharedViewDataOutputType['rows']>[0];
@@ -205,21 +206,7 @@ const NAME_COL_WIDTH = 200;
 // caja (así los títulos de las columnas y el nombre siempre se ven), sin la columna del número, con el nombre más angosto y en
 // dos renglones, letra un poco más chica, una sombra en el nombre cuando la tabla ya se deslizó y un difuminado en la orilla
 // derecha mientras haya más columnas. En la computadora todo sigue igual.
-const CONSULTA_COMPACTA = '(max-width: 767px), (max-height: 500px)';
-const CONSULTA_ANGOSTA = '(max-width: 479px)';
 const ALTO_TITULOS_COMPACTA = 36; // la fila de títulos mide h-9
-
-function useConsulta(consulta: string) {
-  const [si, setSi] = useState(() => typeof window !== 'undefined' && window.matchMedia(consulta).matches);
-  useEffect(() => {
-    const m = window.matchMedia(consulta);
-    const cambio = () => setSi(m.matches);
-    cambio();
-    m.addEventListener('change', cambio);
-    return () => m.removeEventListener('change', cambio);
-  }, [consulta]);
-  return si;
-}
 
 type Diseno = { compacta: boolean; nombreW: number };
 const DISENO_NORMAL: Diseno = { compacta: false, nombreW: NAME_COL_WIDTH };
@@ -274,8 +261,7 @@ export default function SharedViewPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set(['__none__']));
   const [preworkDetalle, setPreworkDetalle] = useState<{ row: Row; fila: PreworkDeFila } | null>(null);
-  const compacta = useConsulta(CONSULTA_COMPACTA);
-  const angosta = useConsulta(CONSULTA_ANGOSTA);
+  const { compacta, angosta } = usePantallaCompacta();
   const diseno: Diseno = compacta ? { compacta: true, nombreW: angosta ? 128 : 168 } : DISENO_NORMAL;
   // En el celular: si la tabla ya se deslizó (sombra en el nombre) y si queda algo a la derecha (difuminado en la orilla).
   const cajaRef = useRef<HTMLDivElement>(null);

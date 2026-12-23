@@ -36,6 +36,7 @@ import {
 } from '../lib/chatNotifications';
 import { esCanalDeConversacion, procesarAvisoDeChat } from '../lib/chatAvisos';
 import ChatPage from '../pages/ChatPage';
+import { useConsulta, CONSULTA_DE_LADO } from '../hooks/usePantallaCompacta';
 
 // ── Avatar gradient helpers ───────────────────────────────────────────────────
 const LAYOUT_AVATAR_GRADIENTS: [string, string][] = [
@@ -407,14 +408,20 @@ export default function Layout() {
     } catch { return 0; }
   };
   const poNotifCount = computePoCount(poNotifIds);
-  const [collapsed, setCollapsed] = useState<boolean>(() => {
+  const [collapsedGuardado, setCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem('sidebar-collapsed') === 'true'; } catch { return false; }
   });
+  // Un celular de lado es ancho (sale el menú de la computadora) pero muy bajito: ahí el menú arranca cerrado para dejarle
+  // la pantalla a la tabla. Se puede abrir con el mismo botón y no cambia lo que la persona dejó guardado en su computadora.
+  const deLado = useConsulta(CONSULTA_DE_LADO);
+  const [abiertoDeLado, setAbiertoDeLado] = useState(false);
+  const collapsed = deLado ? !abiertoDeLado : collapsedGuardado;
   const location = useLocation();
   useActivityTracker(!!user);
   const navigate = useNavigate();
 
   const toggleCollapsed = () => {
+    if (deLado) { setAbiertoDeLado(v => !v); return; }
     setCollapsed(prev => {
       const next = !prev;
       try { localStorage.setItem('sidebar-collapsed', String(next)); } catch {}
@@ -1263,7 +1270,7 @@ export default function Layout() {
 
         {/* ── Main content ────────────────────────────────────── */}
         <main className="flex-1 flex flex-col overflow-hidden bg-background min-w-0">
-          <header className={`flex-shrink-0 h-12 bg-sidebar md:bg-card border-b border-sidebar-border md:border-border flex items-center px-6 gap-3 shadow-xs ${location.pathname.match(/^\/operacion\/proyectos\/.+/) ? 'hidden' : ''}`}>
+          <header className={`flex-shrink-0 h-12 bg-sidebar md:bg-card border-b border-sidebar-border md:border-border flex items-center px-6 gap-3 shadow-xs ${location.pathname.match(/^\/operacion\/proyectos\/.+/) || deLado ? 'hidden' : ''}`}>
             <button
               onClick={() => setMoreSheetOpen(true)}
               className="md:hidden -ml-2 mr-1 p-1.5 rounded-md text-sidebar-foreground/60 hover:bg-sidebar-accent md:text-muted-foreground md:hover:bg-muted transition-colors flex-shrink-0 flex items-center justify-center"

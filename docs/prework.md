@@ -265,7 +265,16 @@ leía de un vistazo: «no sé si deberían tener un puntito de color por día»)
   siempre se ven. Sin la columna del número, el nombre más angosto (128 px parado, 168 de lado) y en dos renglones, letra de
   13, el teléfono se puede marcar, el nombre del grupo no se va al deslizar de lado (la fecha de la sesión baja de renglón), una
   sombra en el nombre cuando ya se deslizó y un difuminado en la orilla derecha mientras haya más columnas. Vale para todas las
-  ligas, tengan o no prework (`useConsulta` y `Diseno` en `SharedViewPage.tsx`); en la computadora todo sigue igual.
+  ligas, tengan o no prework (`Diseno` en `SharedViewPage.tsx`); en la computadora todo sigue igual.
+- **La tabla de Reclutamiento del equipo en el celular, parado o de lado** (la misma regla, `src/hooks/usePantallaCompacta.ts`):
+  antes el nombre (220 px) y los tres íconos de duplicados y elegibilidad estaban fijos y medían más que la pantalla, así que al
+  deslizar no se veía nada más. Ahora solo la casilla y el nombre se quedan fijos (136 px parado, 176 de lado, en dos renglones,
+  con sombra); los tres íconos se deslizan con lo demás y son más angostos; el lápiz y el bote del nombre solo salen al tocar la
+  fila; la barra de botones cabe en un renglón que se desliza de lado; la tabla va de orilla a orilla. Un botón al principio de esa
+  barra pone la tabla en toda la pantalla (arriba solo el nombre del tablero, cuántas personas y «Salir»); las ventanas y los
+  menús siguen abriendo encima. En el celular de lado (ancho de computadora pero menos de 500 px de alto) el menú lateral del Hub
+  arranca cerrado, sin tocar lo que cada quien dejó guardado en su computadora, y la barra de arriba del Hub se quita
+  (`CONSULTA_DE_LADO` en `Layout.tsx`). En la computadora todo sigue igual.
 - **Se actualiza** cada minuto mientras la pantalla está a la vista y al volver a la pestaña. Sin cambios en la base: si faltan
   las tablas del Prework, la columna no sale y nada truena.
 - **Archivos:** la lógica pura en `src/lib/prework/reclutamiento.ts`, la consulta y los esquemas de lo que viaja en
