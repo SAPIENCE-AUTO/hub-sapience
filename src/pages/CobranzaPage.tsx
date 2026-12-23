@@ -24,6 +24,7 @@ import { descargarExcelCobranza } from '@/components/cobranza/excel';
 import { BotonTraerDeAlegra, LineaAlegra } from '@/components/cobranza/LineaAlegra';
 import { useAlegraCobranza } from '@/components/cobranza/useAlegraCobranza';
 import TablaProcesos, { type ProcesoFila } from '@/components/cobranza/TablaProcesos';
+import { agruparFacturas } from '@/lib/cobranza/grupos';
 import TablaPorDeal from '@/components/cobranza/TablaPorDeal';
 import GraficaCobranza from '@/components/cobranza/GraficaCobranza';
 import BarraFiltros from '@/components/cobranza/BarraFiltros';
@@ -285,7 +286,8 @@ export default function CobranzaPage() {
       const enVista = vista === 'deal' ? new Set(dealsFiltrados.map(r => r.deal.id)) : null;
       const nombre = await descargarExcelCobranza({
         vista,
-        facturas: enVista ? procesos.filter(p => p.dealId && enVista.has(p.dealId)) : filtrados,
+        // En el mismo orden que la lista: por grupo (Atrasadas, Programadas, Por programar…) y dentro de cada grupo como se ve.
+        facturas: enVista ? procesos.filter(p => p.dealId && enVista.has(p.dealId)) : agruparFacturas(filtrados, hoy, orden).flatMap(g => g.procesos),
         deals: vista === 'deal' ? dealsFiltrados : [],
         textoFiltros: textoExcel,
         total: vista === 'deal' ? resumenes.length : procesos.length,
@@ -410,7 +412,7 @@ export default function CobranzaPage() {
               )}
               <span className="text-xs text-muted-foreground">
                 {vista === 'factura'
-                  ? `${filtrados.length} ${filtrados.length === 1 ? 'factura' : 'facturas'}${enOtraMoneda > 0 ? `, ${enOtraMoneda} en ${moneda === 'MXN' ? 'dólares' : 'pesos'}` : ''}, ${!orden && enPagadas ? 'las más recientes primero' : `ordenadas ${descripcionOrden(orden)}`}`
+                  ? `${filtrados.length} ${filtrados.length === 1 ? 'factura' : 'facturas'}${enOtraMoneda > 0 ? `, ${enOtraMoneda} en ${moneda === 'MXN' ? 'dólares' : 'pesos'}` : ''}, ${!orden ? (enPagadas ? 'las más recientes primero' : 'agrupadas por estado') : `agrupadas por estado y ordenadas ${descripcionOrden(orden)} en cada grupo`}`
                   : `${dealsFiltrados.length} ${dealsFiltrados.length === 1 ? 'deal' : 'deals'}, montos sin IVA, lo más urgente primero`}
               </span>
             </div>

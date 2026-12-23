@@ -1,6 +1,6 @@
 // La columna «Fase» de la lista de Cobranza: una línea de puntos, uno por paso del proceso de ese cliente, siempre del mismo ancho.
-// El paso actual va en dorado (en rojo si la factura está atrasada) y al lado dice en qué paso va y qué sigue. Pagada: todos los puntos
-// llenos y al final un círculo verde con palomita. Sergio eligió esta forma (la «B») el 23-dic-2026.
+// El paso actual va en dorado (en rojo si la factura está atrasada) y debajo dice en qué paso va y qué sigue. Pagada: todos los puntos
+// llenos y al final un círculo verde con palomita, sin texto. «Atrasada» y «Pagada» no se escriben: ya lo dice el grupo de la lista. Sergio eligió esta forma (la «B») el 23-dic-2026.
 import { FASES_DE_FLUJO, pasosDelProceso } from '../clientes/fases';
 
 export type EstadoLinea = 'en_curso' | 'atrasada' | 'pagada';
@@ -10,8 +10,8 @@ export interface LineaDePasos {
   /** Índice del paso actual dentro de `pasos` (-1 si no se sabe). */
   actual: number;
   estado: EstadoLinea;
-  /** Lo que se escribe en negritas: el paso actual, «Atrasada» o «Pagada». */
-  titulo: string;
+  /** El paso actual, en negritas. null en lo pagado y en «Por iniciar»: el grupo de la lista ya lo dice (no se repite). */
+  titulo: string | null;
   /** Lo que sigue, en minúsculas («subir al portal»); null en lo pagado o si no hay siguiente. */
   sigue: string | null;
 }
@@ -29,7 +29,7 @@ const QUE_SIGUE: Record<string, string> = {
 
 export function lineaDePasos(p: { phase?: string; applicablePhases?: string[] }, opciones: { pagada: boolean; atrasada: boolean }): LineaDePasos {
   const pasos = pasosDelProceso(p.phase, p.applicablePhases);
-  if (opciones.pagada) return { pasos, actual: pasos.length - 1, estado: 'pagada', titulo: 'Pagada', sigue: null };
+  if (opciones.pagada) return { pasos, actual: pasos.length - 1, estado: 'pagada', titulo: null, sigue: null };
   const fase = p.phase ?? 'Por iniciar';
   let actual = pasos.indexOf(fase);
   // «Atrasada» no es un paso: la factura ya estaba esperando el pago, así que se marca el último paso antes de «Pagada».
@@ -41,7 +41,7 @@ export function lineaDePasos(p: { phase?: string; applicablePhases?: string[] },
     pasos,
     actual,
     estado: opciones.atrasada || fase === 'Atrasada' ? 'atrasada' : 'en_curso',
-    titulo: opciones.atrasada || fase === 'Atrasada' ? 'Atrasada' : (pasos[actual] ?? fase),
+    titulo: actual === 0 && (pasos[0] ?? fase) === 'Por iniciar' ? null : (pasos[actual] === 'Atrasada' ? null : pasos[actual] ?? null),
     sigue: siguiente ? QUE_SIGUE[siguiente] ?? siguiente.toLowerCase() : null,
   };
 }
