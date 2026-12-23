@@ -1,7 +1,7 @@
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Check } from 'lucide-react';
 import { fmtCurrency } from '@/lib/format';
 import { TEAL } from '@/lib/toolColors';
-import { pasosDelProceso } from '@/lib/clientes/fases';
+import { lineaDePasos } from '@/lib/cobranza/lineaDePasos';
 import { vencimientoParaLista, type ColumnaOrden, type Orden, type ProcesoResumen, type VencimientoLista } from '@/lib/cobranza/resumen';
 import Pastilla from '@/components/clientes/Pastilla';
 import { TRAMO_UI, fechaCorta } from './tramos';
@@ -17,13 +17,32 @@ export interface ProcesoFila extends ProcesoResumen {
   applicablePhases?: string[];
 }
 
-// Una barrita por paso del proceso de ese cliente, llena hasta el paso en que va.
-function MiniPasos({ fase, aplican }: { fase?: string; aplican?: string[] }) {
-  const pasos = pasosDelProceso(fase, aplican);
-  const idx = fase ? pasos.indexOf(fase) : -1;
+// Una línea de puntos del mismo ancho siempre, un punto por paso del proceso de ese cliente (src/lib/cobranza/lineaDePasos.ts).
+function LineaPasos({ p, v }: { p: ProcesoFila; v: VencimientoLista }) {
+  const l = lineaDePasos(p, { pagada: v.tramo === 'cobrado', atrasada: v.tramo === 'atrasado' });
+  const ultimo = l.pasos.length - 1;
+  const avance = ultimo > 0 ? (l.estado === 'pagada' ? 1 : l.actual / ultimo) : 0;
+  const ACENTO = l.estado === 'atrasada' ? '#DC2626' : '#C9A227';
   return (
-    <div className="flex gap-0.5 mb-1.5" title={idx >= 0 ? `Paso ${idx + 1} de ${pasos.length}` : undefined} aria-hidden>
-      {pasos.map((p, i) => <span key={p} className="h-1 w-2.5 rounded-sm" style={{ backgroundColor: i <= idx ? TEAL : 'hsl(var(--border))' }} />)}
+    <div className="min-w-0">
+      <div className="relative flex items-center justify-between w-[150px] h-4 mb-1" title={`Paso ${l.actual + 1} de ${l.pasos.length}`} aria-hidden>
+        <span className="absolute inset-x-1 top-1/2 -translate-y-1/2 h-0.5 rounded bg-border" />
+        <span className="absolute left-1 top-1/2 -translate-y-1/2 h-0.5 rounded" style={{ width: `calc((100% - 8px) * ${avance})`, backgroundColor: TEAL }} />
+        {l.pasos.map((paso, i) => {
+          if (l.estado === 'pagada' && i === ultimo) {
+            return <span key={paso} className="relative flex items-center justify-center w-4 h-4 rounded-full bg-emerald-600 text-white"><Check className="w-3 h-3" strokeWidth={3} /></span>;
+          }
+          if (l.estado !== 'pagada' && i === l.actual) {
+            return <span key={paso} className="relative w-3.5 h-3.5 rounded-full border-[3px] border-background" style={{ backgroundColor: ACENTO, boxShadow: `0 0 0 1.5px ${ACENTO}` }} />;
+          }
+          const lleno = l.estado === 'pagada' || i < l.actual;
+          return <span key={paso} className="relative w-2 h-2 rounded-full border-[1.5px]" style={lleno ? { backgroundColor: TEAL, borderColor: TEAL } : { backgroundColor: 'hsl(var(--background))', borderColor: 'hsl(var(--muted-foreground) / 0.45)' }} />;
+        })}
+      </div>
+      <p className="text-xs truncate">
+        <span className="font-medium" style={l.estado === 'atrasada' ? { color: '#B91C1C' } : l.estado === 'pagada' ? { color: '#047857' } : undefined}>{l.titulo}</span>
+        {l.sigue && <span className="text-muted-foreground"> → {l.sigue}</span>}
+      </p>
     </div>
   );
 }
@@ -107,8 +126,7 @@ export default function TablaProcesos({ procesos, hoy, onAbrir, orden, onOrden }
                   <div className="sm:hidden mt-1.5"><Vencimiento v={v} /></div>
                 </td>
                 <td className="hidden md:table-cell px-4 py-2.5">
-                  <MiniPasos fase={p.phase} aplican={p.applicablePhases} />
-                  <p className="text-xs text-muted-foreground">{p.phase ?? 'Por iniciar'}</p>
+                  <LineaPasos p={p} v={v} />
                 </td>
                 <td className="hidden sm:table-cell px-4 py-2.5 whitespace-nowrap"><Vencimiento v={v} /></td>
                 <td className="px-4 py-2.5 text-right tabular-nums font-medium whitespace-nowrap">{fmtCurrency(p.collectionAmount, p.currency)}</td>

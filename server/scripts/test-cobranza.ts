@@ -499,5 +499,22 @@ await prueba('acceso: Owner, Finanzas o la lista de personas; nadie más, ni en 
   assert.throws(() => exigirAccesoClientes(ctx({ role: 'Socio', purchaseLevel: 'Socios', email: 'otra@ejemplo.test' })));
 });
 
+await prueba('línea de pasos: paso actual y qué sigue, atrasada en rojo, pagada al final, «Atrasada» sin paso propio', async () => {
+  const { lineaDePasos } = await import('../../src/lib/cobranza/lineaDePasos');
+  const cinco = ['Por iniciar', 'Factura creada', 'Factura enviada', 'Cobranza programada', 'Pagada'];
+  const a = lineaDePasos({ phase: 'Factura enviada', applicablePhases: cinco }, { pagada: false, atrasada: false });
+  assert.deepEqual([a.pasos.length, a.actual, a.estado, a.titulo, a.sigue], [5, 2, 'en_curso', 'Factura enviada', 'que programen el pago']);
+  const nueve = lineaDePasos({ phase: 'Factura enviada' }, { pagada: false, atrasada: false });
+  assert.deepEqual([nueve.pasos.length, nueve.actual, nueve.sigue], [9, 4, 'subir al portal']);
+  const tarde = lineaDePasos({ phase: 'Cobranza programada', applicablePhases: cinco }, { pagada: false, atrasada: true });
+  assert.deepEqual([tarde.estado, tarde.titulo, tarde.actual, tarde.sigue], ['atrasada', 'Atrasada', 3, 'que paguen']);
+  const faseAtrasada = lineaDePasos({ phase: 'Atrasada', applicablePhases: cinco }, { pagada: false, atrasada: false });
+  assert.deepEqual([faseAtrasada.estado, faseAtrasada.actual], ['atrasada', 3]);
+  const pagada = lineaDePasos({ phase: 'Pagada', applicablePhases: cinco }, { pagada: true, atrasada: false });
+  assert.deepEqual([pagada.estado, pagada.titulo, pagada.actual, pagada.sigue], ['pagada', 'Pagada', 4, null]);
+  const sinFase = lineaDePasos({}, { pagada: false, atrasada: false });
+  assert.deepEqual([sinFase.actual, sinFase.titulo], [0, 'Por iniciar']);
+});
+
 console.log(`\n${n - fallas}/${n} pruebas pasan`);
 process.exit(fallas ? 1 : 0);
