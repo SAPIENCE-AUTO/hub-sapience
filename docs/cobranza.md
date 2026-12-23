@@ -1,6 +1,6 @@
 # Cobranza — facturas por deal
 
-Guía viva del módulo **Cobranza** (`/admin/cobranza`, pestaña «Facturación» de cada deal y pestaña Cobranza de cada proyecto). Quién puede verlo: rol `Owner` o nivel de compra `Finanzas` (menú, pantalla y cada endpoint).
+Guía viva del módulo **Cobranza** (`/admin/cobranza`, pestaña «Facturación» de cada deal y pestaña Cobranza de cada proyecto). Quién puede verlo: rol `Owner`, nivel de compra `Finanzas` o las personas de `COBRANZA_TAMBIEN_PARA` en `src/lib/cobranza/acceso.ts` (hoy Ricardo Romero, desde el 23-dic-2026, sin cambiarle su nivel de compra; también ve Clientes, que Cobranza lee). Una sola función, `puedeVerCobranza`, decide en el servidor, el menú y las pantallas (menú, pantalla y cada endpoint).
 
 ## El modelo
 

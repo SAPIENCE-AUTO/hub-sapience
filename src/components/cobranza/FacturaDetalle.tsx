@@ -25,6 +25,7 @@ import type { Contacto, Entidad } from '@/components/clientes/tipos';
 import Pastilla from '@/components/clientes/Pastilla';
 import { ALERTA } from '@/lib/toolColors';
 import { TRAMO_UI } from './tramos';
+import { puedeVerCobranza } from '@/lib/cobranza/acceso';
 
 const PHASES = [
   'Por iniciar', 'Proforma creada', 'Proforma enviada', 'Factura creada', 'Factura enviada',
@@ -223,7 +224,7 @@ interface Formulario {
 // Lo usan la Facturación del deal, la pestaña Cobranza del proyecto y la pantalla general.
 export default function FacturaDetalle({ processId, onChanged, onMoved }: Props) {
   const { user } = useAuth();
-  const canEdit = user?.role === 'Owner' || user?.purchaseLevel === 'Finanzas';
+  const canEdit = puedeVerCobranza(user as any);
 
   const [detail, setDetail] = useState<Detail | null>(null);
   const [loading, setLoading] = useState(true);

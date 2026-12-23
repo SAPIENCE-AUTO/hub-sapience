@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { createEndpoint, ZiteError, CollectionProcesses, Deals, Projects, Users, pool } from '../../server/compat';
 import { leerFasesGuardadas } from '../lib/clientes/fases';
+import { puedeVerCobranza } from '../lib/cobranza/acceso';
 
 const processSchema = z.object({
   id: z.string(),
@@ -83,7 +84,7 @@ export default createEndpoint({
   execute: async ({ input, context }) => {
     const role = context.user!.role as string | undefined;
     const level = (context.user!.purchaseLevel as string | undefined) ?? 'Creador';
-    if (role !== 'Owner' && level !== 'Finanzas') {
+    if (!puedeVerCobranza(context.user as any)) {
       throw new ZiteError({ code: 'FORBIDDEN', message: 'No tienes permisos para ver Cobranza' });
     }
 

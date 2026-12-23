@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { createEndpoint, ZiteError, CollectionProcesses, pool } from '../../server/compat';
+import { puedeVerCobranza } from '../lib/cobranza/acceso';
 
 const DOC_TYPES = ['Orden de compra cliente', 'Factura', 'Comprobante de plataforma', 'Otro'] as const;
 
@@ -26,9 +27,7 @@ export default createEndpoint({
   }),
   outputSchema: z.object({ success: z.boolean(), attachment: attachmentSchema }),
   execute: async ({ input, context }) => {
-    const role = context.user!.role;
-    const level = context.user!.purchaseLevel ?? 'Creador';
-    if (role !== 'Owner' && level !== 'Finanzas') {
+    if (!puedeVerCobranza(context.user as any)) {
       throw new ZiteError({ code: 'FORBIDDEN', message: 'No tienes permisos para subir documentos de Cobranza' });
     }
 

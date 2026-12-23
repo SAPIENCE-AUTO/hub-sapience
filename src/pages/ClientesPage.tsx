@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 import ClienteFichaDialog from '@/components/clientes/ClienteFichaDialog';
 import Pastilla from '@/components/clientes/Pastilla';
 import type { ClienteDeLista } from '@/components/clientes/tipos';
+import { puedeVerCobranza } from '@/lib/cobranza/acceso';
 
 type Filtro = 'todos' | 'sin' | 'cobro' | 'fiscal';
 
@@ -104,7 +105,7 @@ export default function ClientesPage() {
   }, [clientes, busqueda, filtro]);
 
   // Este módulo solo aparece en el menú para Owner o Finanzas (Layout.tsx), pero el candado real está en cada endpoint.
-  if (user && user.role !== 'Owner' && user.purchaseLevel !== 'Finanzas') {
+  if (user && !puedeVerCobranza(user as any)) {
     return <div className="p-6"><p className="text-sm text-muted-foreground">No tienes permisos para ver este módulo.</p></div>;
   }
 

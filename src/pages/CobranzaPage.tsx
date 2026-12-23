@@ -37,6 +37,7 @@ import FacturasDelDeal from '@/components/cobranza/FacturasDelDeal';
 import ElegirDealDialog from '@/components/cobranza/ElegirDealDialog';
 import RegistrarFacturaDialog from '@/components/cobranza/RegistrarFacturaDialog';
 import type { FiltroLista } from '@/components/cobranza/tramos';
+import { puedeVerCobranza } from '@/lib/cobranza/acceso';
 
 type Vista = 'factura' | 'deal';
 
@@ -298,7 +299,7 @@ export default function CobranzaPage() {
   };
 
   // Este módulo solo aparece en el menú para Owner o Finanzas (Layout.tsx), pero el candado real está en cada endpoint.
-  if (user && user.role !== 'Owner' && user.purchaseLevel !== 'Finanzas') {
+  if (user && !puedeVerCobranza(user as any)) {
     return <div className="p-6"><p className="text-sm text-muted-foreground">No tienes permisos para ver este módulo.</p></div>;
   }
 

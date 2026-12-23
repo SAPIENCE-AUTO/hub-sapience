@@ -12,6 +12,7 @@ import BarraAvance, { LeyendaBarra } from './BarraAvance';
 import FacturaDetalle from './FacturaDetalle';
 import RegistrarFacturaDialog from './RegistrarFacturaDialog';
 import { TRAMO_UI, fechaCorta } from './tramos';
+import { puedeVerCobranza } from '@/lib/cobranza/acceso';
 
 interface FacturaFila extends FacturaSuma {
   id: string;
@@ -45,7 +46,7 @@ function Cifra({ etiqueta, valor, nota, rojo }: { etiqueta: string; valor: React
 // Se usa en la pestaña «Facturación» del deal, en la pestaña Cobranza de un proyecto y desde la pantalla general.
 export default function FacturasDelDeal({ dealId, projectCode, onChanged }: Props) {
   const { user } = useAuth();
-  const canEdit = user?.role === 'Owner' || user?.purchaseLevel === 'Finanzas';
+  const canEdit = puedeVerCobranza(user as any);
   const hoy = useMemo(() => hoyLocal(), []);
 
   const [deal, setDeal] = useState<DealFacturable | null | undefined>(undefined);

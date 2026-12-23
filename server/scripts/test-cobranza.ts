@@ -481,5 +481,23 @@ await prueba('bitácora: folio, días de crédito, fecha programada y notas tamb
   assert.ok(!igual.comments?.includes('Cambió'), 'mandar lo mismo no anota cambios');
 });
 
+await prueba('acceso: Owner, Finanzas o la lista de personas; nadie más, ni en el servidor ni en Clientes', async () => {
+  const { puedeVerCobranza, COBRANZA_TAMBIEN_PARA } = await import('../../src/lib/cobranza/acceso');
+  const { exigirAccesoCobranza } = await import('../../src/serverUtils/cobranza/facturas');
+  const { exigirAccesoClientes } = await import('../../src/serverUtils/clientes/acceso');
+  const deLaLista = COBRANZA_TAMBIEN_PARA[0];
+  assert.ok(puedeVerCobranza({ role: 'Owner' }));
+  assert.ok(puedeVerCobranza({ role: 'Analista', purchaseLevel: 'Finanzas' }));
+  assert.ok(puedeVerCobranza({ role: 'Head', purchaseLevel: 'Aprobador', email: deLaLista.toUpperCase() }), 'el correo de la lista sin importar mayúsculas');
+  assert.ok(!puedeVerCobranza({ role: 'Socio', purchaseLevel: 'Aprobador', email: 'otra@ejemplo.test' }));
+  assert.ok(!puedeVerCobranza({ role: 'Head', purchaseLevel: 'Aprobador' }));
+  assert.ok(!puedeVerCobranza(null));
+  const ctx = (u: object) => ({ user: u }) as any;
+  assert.doesNotThrow(() => exigirAccesoCobranza(ctx({ role: 'Head', purchaseLevel: 'Aprobador', email: deLaLista }), 'x'));
+  assert.doesNotThrow(() => exigirAccesoClientes(ctx({ role: 'Head', purchaseLevel: 'Aprobador', email: deLaLista })));
+  assert.throws(() => exigirAccesoCobranza(ctx({ role: 'Socio', purchaseLevel: 'Socios', email: 'otra@ejemplo.test' }), 'x'));
+  assert.throws(() => exigirAccesoClientes(ctx({ role: 'Socio', purchaseLevel: 'Socios', email: 'otra@ejemplo.test' })));
+});
+
 console.log(`\n${n - fallas}/${n} pruebas pasan`);
 process.exit(fallas ? 1 : 0);

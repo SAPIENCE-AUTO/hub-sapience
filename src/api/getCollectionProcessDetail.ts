@@ -4,6 +4,7 @@ import { leerFasesGuardadas } from '../lib/clientes/fases';
 import { COLUMNAS_CONTACTO, COLUMNAS_ENTIDAD, ContactoOut, EntidadOut, contactoDeFila, entidadDeFila } from '../serverUtils/clientes/esquemas';
 import { resolverCliente } from '../serverUtils/clientes/resolver';
 import { proyectosDeDeal } from '../serverUtils/cobranza/facturas';
+import { puedeVerCobranza } from '../lib/cobranza/acceso';
 
 function firstLinkId(v: unknown): string | undefined {
   if (Array.isArray(v)) return v[0];
@@ -101,9 +102,7 @@ export default createEndpoint({
     auditLog: z.array(auditEntrySchema),
   }),
   execute: async ({ input, context }) => {
-    const role = context.user!.role;
-    const level = context.user!.purchaseLevel ?? 'Creador';
-    if (role !== 'Owner' && level !== 'Finanzas') {
+    if (!puedeVerCobranza(context.user as any)) {
       throw new ZiteError({ code: 'FORBIDDEN', message: 'No tienes permisos para ver Cobranza' });
     }
 

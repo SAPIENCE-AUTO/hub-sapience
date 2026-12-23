@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { createEndpoint, ZiteError, pool } from '../../server/compat';
+import { puedeVerCobranza } from '../lib/cobranza/acceso';
 
 export default createEndpoint({
   authenticated: true,
@@ -7,9 +8,7 @@ export default createEndpoint({
   inputSchema: z.object({ id: z.string() }),
   outputSchema: z.object({ success: z.boolean() }),
   execute: async ({ input, context }) => {
-    const role = context.user!.role;
-    const level = context.user!.purchaseLevel ?? 'Creador';
-    if (role !== 'Owner' && level !== 'Finanzas') {
+    if (!puedeVerCobranza(context.user as any)) {
       throw new ZiteError({ code: 'FORBIDDEN', message: 'No tienes permisos para eliminar documentos de Cobranza' });
     }
 

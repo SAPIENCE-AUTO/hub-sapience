@@ -25,6 +25,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { isPageVisible, ROUTE_TO_PAGE_KEY } from '../lib/pageVisibility';
 import { TABLERO_EMAILS } from '../lib/tablero/acceso';
+import { COBRANZA_TAMBIEN_PARA } from '../lib/cobranza/acceso';
 import { BUSCADOR_SOLO_PARA } from '../lib/busqueda/acceso';
 import { useActivityTracker } from '../hooks/useActivityTracker';
 import PendingSavesBar from './PendingSavesBar';
@@ -127,7 +128,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { to: '/comercial/tablero',      icon: LayoutDashboard, label: 'Tablero comercial', emails: TABLERO_EMAILS },
       { to: '/comercial/cotizaciones', icon: FileSpreadsheet, label: 'Cotizaciones' },
       // Razones sociales, condiciones de cobro y contactos de cada cliente; Cobranza lee de aquí. Mismo criterio de acceso que Cobranza (el candado real está en el servidor).
-      { to: '/comercial/clientes',     icon: Users,           label: 'Clientes', roles: ['Owner'], purchaseLevels: ['Finanzas'] },
+      { to: '/comercial/clientes',     icon: Users,           label: 'Clientes', roles: ['Owner'], purchaseLevels: ['Finanzas'], emails: [...COBRANZA_TAMBIEN_PARA] },
       // Pilares (unidades de negocio): cada deal repartido entre Cualitativo, Cuantitativo, Digital… para ver la rentabilidad de cada uno. Solo Owner o Socio (el candado real está en el servidor).
       { to: '/comercial/pilares',      icon: Layers,          label: 'Pilares', roles: ['Owner', 'Socio'] },
       { to: '/comercial/analisis-ia',  icon: Sparkles,        label: 'Análisis IA', roles: ['Owner'] },
@@ -157,7 +158,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { to: '/admin/pagos',       icon: CreditCard,   label: 'Pagos a proveedores' },
       { to: '/admin/pagos-management', icon: HandCoins, label: 'Pagos de management', emails: ['sergio@sapience.com.mx'] },
       { to: '/admin/facturas-proveedores', icon: ReceiptText, label: 'Facturas de proveedores' },
-      { to: '/admin/cobranza',    icon: FileText,     label: 'Cobranza', roles: ['Owner'], purchaseLevels: ['Finanzas'] },
+      { to: '/admin/cobranza',    icon: FileText,     label: 'Cobranza', roles: ['Owner'], purchaseLevels: ['Finanzas'], emails: [...COBRANZA_TAMBIEN_PARA] },
       { to: '/admin/gastos',      icon: ReceiptText,  label: 'Comprobación de gastos' },
     ],
   },

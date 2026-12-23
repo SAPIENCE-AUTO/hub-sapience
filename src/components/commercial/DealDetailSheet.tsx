@@ -20,6 +20,7 @@ import MeetingRecordingsSection from '../minutas/MeetingRecordingsSection';
 import PropuestaTab from '../propuestas/PropuestaTab';
 import FacturasDelDeal from '../cobranza/FacturasDelDeal';
 import { useAuth } from 'zite-auth-sdk';
+import { puedeVerCobranza } from '@/lib/cobranza/acceso';
 
 type Deal = GetDealsOutputType['deals'][0];
 
@@ -53,7 +54,7 @@ export default function DealDetailSheet({ deal, isOpen, onClose, onDealUpdated, 
   const { user } = useAuth();
   const canPropuestas = user?.email === 'sergio@sapience.com.mx';
   // Facturación del deal: mismo criterio de acceso que Cobranza (Owner o nivel de compra Finanzas; el candado real está en los endpoints).
-  const canFacturacion = user?.role === 'Owner' || user?.purchaseLevel === 'Finanzas';
+  const canFacturacion = puedeVerCobranza(user as any);
   const [tab, setTab] = useState('general');
   // En una pantalla angosta (celular) la fila de pestañas se desplaza de lado: al cambiar de pestaña, la elegida se trae a la vista.
   const filaDePestanas = useRef<HTMLDivElement>(null);

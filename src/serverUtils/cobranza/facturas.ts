@@ -1,11 +1,10 @@
 // Reglas compartidas por los endpoints de facturas de Cobranza (registrar, editar, listar): acceso, folio fiscal (UUID del CFDI), folio repetido y proyectos de un deal.
 import { ZiteError, pool, type EndpointContext } from '../../../server/compat';
+import { puedeVerCobranza } from '../../lib/cobranza/acceso';
 
 /** Cobranza es de Owner o de nivel de compra Finanzas (el menú, la pantalla y cada endpoint). */
 export function exigirAccesoCobranza(context: EndpointContext, mensaje: string): void {
-  const role = context.user?.role as string | undefined;
-  const level = (context.user?.purchaseLevel as string | undefined) ?? 'Creador';
-  if (role !== 'Owner' && level !== 'Finanzas') throw new ZiteError({ code: 'FORBIDDEN', message: mensaje });
+  if (!puedeVerCobranza(context.user as any)) throw new ZiteError({ code: 'FORBIDDEN', message: mensaje });
 }
 
 const UUID_CFDI = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

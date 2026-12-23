@@ -28,6 +28,7 @@ import CollectionProcessTab from '../components/cobranza/CollectionProcessTab';
 import { getFormularios, getMuestra, getProjects } from 'zite-endpoints-sdk';
 import type { GetProjectsOutputType } from 'zite-endpoints-sdk';
 import { tieneTodoTools as tieneTodoToolsDe } from '@/lib/toolsAcceso';
+import { puedeVerCobranza } from '@/lib/cobranza/acceso';
 
 type Project = GetProjectsOutputType['projects'][0];
 type TabId = 'hub' | 'reclutamiento' | 'actividades' | 'presupuesto' | 'chat' | 'documentos' | 'tools' | 'cobranza' | 'sharpli';
@@ -132,7 +133,7 @@ export default function ProjectHubPage() {
 
   // Mismo criterio que el resto del módulo de Cobranza (getCollectionProcesses.ts
   // et al.): Owner o purchaseLevel Finanzas, no un gate por role solamente.
-  const canSeeCobranza = !!(user?.role === 'Owner' || user?.purchaseLevel === 'Finanzas');
+  const canSeeCobranza = puedeVerCobranza(user as any);
 
   // Guías de tópicos (dentro de Tools): todo el equipo desde el 2026-10-26 (src/lib/guias/acceso.ts; el candado real es del servidor). Por eso la pestaña Tools la ve
   // quien tiene alguna herramienta: Swipe (canSeeTools) o las guías; `canSeeTools` sigue siendo «tiene Swipe» porque la portada lo usa para su tarjeta de Swipe.
