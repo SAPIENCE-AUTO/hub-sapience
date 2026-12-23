@@ -125,10 +125,14 @@ await prueba('orden: lo atrasado primero (el de más monto arriba), luego lo ter
   D.ordenarDeals(resumenes);
   assert.deepEqual(resumenes.map(r => r.deal.id), antes, 'no cambia el arreglo original');
 });
-await prueba('fichas: falta facturar, con atraso y completos', () => {
+await prueba('fichas: falta facturar, terminados por facturar, con atraso y completos', () => {
   const ids = (f: import('../../src/lib/cobranza/porDeal').FiltroDeals) => resumenes.filter(r => D.cumpleFiltroDeal(r, f)).map(r => r.deal.id).sort();
   assert.deepEqual(ids('todos').length, 8);
   assert.deepEqual(ids('falta_facturar'), ['atraso2', 'falta', 'termfalta', 'usd']);
+  // Los mismos que cuenta el aviso «N deals terminados por facturar» del banner.
+  assert.deepEqual(ids('terminados'), resumenes.filter(r => r.terminado && r.porFacturar > 0).map(r => r.deal.id).sort());
+  assert.ok(ids('terminados').includes('termfalta') && !ids('terminados').includes('falta'));
+  assert.equal(ids('terminados').length, D.resumenGlobalDeals(resumenes, 'MXN').terminadosConFalta.cuenta + D.resumenGlobalDeals(resumenes, 'USD').terminadosConFalta.cuenta);
   assert.deepEqual(ids('con_atraso'), ['atraso', 'atraso2']);
   assert.deepEqual(ids('completos'), ['completo']);
 });

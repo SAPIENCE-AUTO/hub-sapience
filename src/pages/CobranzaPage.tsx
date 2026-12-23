@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Landmark, Plus, Search, X } from 'lucide-react';
+import { Download, Landmark, Loader2, Plus, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { TEAL } from '@/lib/toolColors';
 import {
@@ -17,15 +17,21 @@ import {
 } from '@/lib/cobranza/porDeal';
 import ResumenPorCobrar from '@/components/cobranza/ResumenPorCobrar';
 import ResumenPorDeal from '@/components/cobranza/ResumenPorDeal';
-import BandaFaltaFacturar from '@/components/cobranza/BandaFaltaFacturar';
 import BandaAlegra from '@/components/cobranza/BandaAlegra';
+import BannerCobranza, { type FichaActiva } from '@/components/cobranza/BannerCobranza';
+import VentanaFacturas from '@/components/cobranza/VentanaFacturas';
+import { descargarExcelCobranza } from '@/components/cobranza/excel';
 import { BotonTraerDeAlegra, LineaAlegra } from '@/components/cobranza/LineaAlegra';
 import { useAlegraCobranza } from '@/components/cobranza/useAlegraCobranza';
 import TablaProcesos, { type ProcesoFila } from '@/components/cobranza/TablaProcesos';
 import TablaPorDeal from '@/components/cobranza/TablaPorDeal';
-import GraficaMensual from '@/components/cobranza/GraficaMensual';
+import GraficaCobranza from '@/components/cobranza/GraficaCobranza';
 import BarraFiltros from '@/components/cobranza/BarraFiltros';
-import { SIN_FILTROS, aplicarFiltros, claveCliente, esDelMes, hayFiltros, type Filtros } from '@/lib/cobranza/filtros';
+import { SIN_FILTROS, TEXTO_PERIODO, aplicarFiltros, claveCliente, hayFiltros, rangoDelPeriodo, type Filtros } from '@/lib/cobranza/filtros';
+import {
+  TEXTO_GRUPO, TIPOS_GRAFICA, cumpleSeleccion, plazoDeProceso, resumenBanner, tituloSeleccion, type Plazo, type Seleccion, type TipoGrafica,
+} from '@/lib/cobranza/tablero';
+import { fechaCorta } from '@/lib/cobranza/alegra';
 import FacturaDetalle from '@/components/cobranza/FacturaDetalle';
 import FacturasDelDeal from '@/components/cobranza/FacturasDelDeal';
 import ElegirDealDialog from '@/components/cobranza/ElegirDealDialog';
@@ -37,7 +43,7 @@ type Vista = 'factura' | 'deal';
 // Las fichas de las facturas pendientes; lo pagado tiene su propia lista («Pagadas»), así que «Todas» no lo incluye.
 const FICHAS: { id: FiltroLista; texto: string }[] = [
   { id: 'todos', texto: 'Todas' },
-  { id: 'atrasado', texto: 'Atrasadas' },
+  { id: 'atrasado', texto: 'Vencidas' },
   { id: 'semana', texto: 'Esta semana' },
   { id: 'por_vencer', texto: 'Por vencer' },
   { id: 'sin_fecha', texto: 'Sin fecha' },
@@ -47,6 +53,7 @@ const FICHAS: { id: FiltroLista; texto: string }[] = [
 const FICHAS_DEAL: { id: FiltroDeals; texto: string }[] = [
   { id: 'todos', texto: 'Todos' },
   { id: 'falta_facturar', texto: 'Falta facturar' },
+  { id: 'terminados', texto: 'Terminados por facturar' },
   { id: 'con_atraso', texto: 'Con atraso' },
   { id: 'completos', texto: 'Completos' },
 ];
@@ -68,6 +75,20 @@ function Ficha({ activa, onClick, texto, cuenta }: { activa: boolean; onClick: (
   );
 }
 
+// Lo que dice cada ficha de la lista cuando está puesta (en el banner, «Viendo solo: …»).
+const TEXTO_FILTRO_LISTA: Partial<Record<FiltroLista, string>> = {
+  cobrado: 'Pagadas', atrasado: 'Vencidas', semana: 'Vencen esta semana', por_vencer: 'Por vencer', sin_fecha: 'Sin fecha de pago', por_iniciar: 'Por iniciar',
+};
+const TEXTO_FILTRO_DEAL: Partial<Record<FiltroDeals, string>> = { falta_facturar: 'Deals con falta de facturar', terminados: 'Deals terminados por facturar', con_atraso: 'Deals con atraso', completos: 'Deals completos' };
+
+const CLAVE_GRAFICA = 'cobranza.grafica';
+const graficaGuardada = (): TipoGrafica => {
+  try {
+    const t = localStorage.getItem(CLAVE_GRAFICA);
+    return TIPOS_GRAFICA.some(x => x.id === t) ? (t as TipoGrafica) : 'mes';
+  } catch { return 'mes'; }
+};
+
 export default function CobranzaPage() {
   const { user } = useAuth();
   const [vista, setVista] = useState<Vista>('factura');
@@ -78,8 +99,10 @@ export default function CobranzaPage() {
   const [busqueda, setBusqueda] = useState('');
   // «todos» = las pendientes; 'cobrado' = la lista de pagadas.
   const [filtro, setFiltro] = useState<FiltroLista>('todos');
-  // Un grupo de antigüedad solo existe dentro de «Atrasadas»; null = todas las atrasadas.
+  // Un grupo de antigüedad solo existe dentro de «Vencidas»; null = todo lo vencido.
   const [antiguedad, setAntiguedad] = useState<Antiguedad | null>(null);
+  // Lo que todavía no vence, por cuánto falta (de la tarjeta); null = sin ese filtro.
+  const [plazo, setPlazo] = useState<Plazo | null>(null);
   // null = por urgencia; lo demás sale de tocar un encabezado de la lista.
   const [orden, setOrden] = useState<Orden | null>(null);
   const [filtroDeal, setFiltroDeal] = useState<FiltroDeals>('todos');
@@ -88,6 +111,12 @@ export default function CobranzaPage() {
   const [dealAbierto, setDealAbierto] = useState<string | null>(null);
   const [eligiendoDeal, setEligiendoDeal] = useState(false);
   const [registrarDe, setRegistrarDe] = useState<ResumenDeal | null>(null);
+  // La barra o cifra tocada: `ventana` abre la ventana con sus facturas; `seleccion` es lo mismo ya apartado en la lista («Ver en la lista»).
+  const [ventana, setVentana] = useState<Seleccion | null>(null);
+  const [seleccion, setSeleccion] = useState<Seleccion | null>(null);
+  const [tipoGrafica, setTipoGrafica] = useState<TipoGrafica>(graficaGuardada);
+  const [alegraAbierta, setAlegraAbierta] = useState(false);
+  const [exportando, setExportando] = useState(false);
   const hoy = useMemo(() => hoyLocal(), []);
 
   const cargar = useCallback(async () => {
@@ -110,16 +139,23 @@ export default function CobranzaPage() {
   useEffect(() => { cargar(); }, [cargar]);
   // Alegra (docs/cobranza.md, «Alegra»): la línea de arriba, «Traer de Alegra» y «Para revisar»; lo que cambie en Cobranza recarga la lista.
   const alegra = useAlegraCobranza(cargar);
+  const pendientesAlegra = alegra.estado?.pendientes.length ?? 0;
+  // Resuelta la última de Alegra, la ventana se cierra sola.
+  useEffect(() => { if (alegraAbierta && pendientesAlegra === 0) setAlegraAbierta(false); }, [alegraAbierta, pendientesAlegra]);
 
-  // La barra de filtros manda en las cifras, la gráfica y la lista; `mes` es el que se tocó en la gráfica y solo aparta la lista.
+  const cambiarTipoGrafica = (t: TipoGrafica) => {
+    setTipoGrafica(t);
+    try { localStorage.setItem(CLAVE_GRAFICA, t); } catch { /* sin almacenamiento: solo no se recuerda */ }
+  };
+
+  // La barra de filtros manda en el banner, la tarjeta, la gráfica y la lista; lo que se aparta en la lista (pestañas, tramos, la gráfica) solo aparta la lista.
   const [filtros, setFiltros] = useState<Filtros>(SIN_FILTROS);
-  const [mes, setMes] = useState<string | null>(null);
   const lista = useRef<HTMLElement>(null);
-  // La lista queda debajo de las tarjetas y de «Para revisar»: al tocar un mes se baja hasta ella.
-  useEffect(() => { if (mes) lista.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [mes]);
+  const grafica = useRef<HTMLDivElement>(null);
+  const irA = (el: HTMLElement | null) => setTimeout(() => el?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   const vistos = useMemo(() => aplicarFiltros(procesos, filtros, monedaElegida, hoy), [procesos, filtros, monedaElegida, hoy]);
-  const ponerFiltros = (f: Filtros) => { setFiltros(f); setMes(null); };
-  const ponerMoneda = (m: Moneda | null) => { setMonedaElegida(m); setMes(null); };
+  const ponerFiltros = (f: Filtros) => { setFiltros(f); setSeleccion(null); };
+  const ponerMoneda = (m: Moneda | null) => { setMonedaElegida(m); setSeleccion(null); };
   const clientes = useMemo(() => {
     const m = new Map<string, string>();
     for (const x of [...procesos.map(p => p.client), ...deals.map(d => d.client)]) if (x && !m.has(claveCliente(x))) m.set(claveCliente(x), x.trim());
@@ -131,8 +167,10 @@ export default function CobranzaPage() {
 
   // — Por factura —
   const enPagadas = filtro === 'cobrado';
-  // Al irse a otro filtro, el grupo de antigüedad se apaga: solo tiene sentido dentro de «Atrasadas».
+  // Al irse a otro filtro, el grupo de antigüedad se apaga: solo tiene sentido dentro de «Vencidas».
   const cambiarFiltro = (f: FiltroLista) => { setFiltro(f); if (f !== 'atrasado') setAntiguedad(null); };
+  /** Deja la lista sin nada apartado (las pendientes, sin tramo, plazo, barra ni búsqueda). */
+  const limpiarLista = () => { setFiltro('todos'); setAntiguedad(null); setPlazo(null); setSeleccion(null); setBusqueda(''); };
 
   const cuentas = useMemo(() => {
     const c: Record<string, number> = {};
@@ -141,32 +179,33 @@ export default function CobranzaPage() {
     return c;
   }, [vistos, hoy]);
 
-  // Los contadores de la lista cuentan lo que la lista puede enseñar: con un mes tocado, solo lo de ese mes (ahí «Pendientes» incluye lo cobrado).
+  // Los contadores de la lista cuentan lo que la lista puede enseñar: con algo apartado desde la gráfica, solo eso (ahí la primera pestaña incluye lo cobrado).
   const cuentasLista = useMemo(() => {
-    if (!mes) return cuentas;
+    if (!seleccion && !plazo) return cuentas;
     const c: Record<string, number> = {};
-    const delMes = vistos.filter(p => esDelMes(p, mes, moneda, hoy));
-    for (const p of delMes) { const t = tramoDe(p, hoy).tramo; c[t] = (c[t] ?? 0) + 1; }
-    c.todos = delMes.length;
+    const dentro = vistos.filter(p => (!seleccion || cumpleSeleccion(p, seleccion, hoy)) && (!plazo || plazoDeProceso(p, hoy) === plazo));
+    for (const p of dentro) { const t = tramoDe(p, hoy).tramo; c[t] = (c[t] ?? 0) + 1; }
+    c.todos = seleccion ? dentro.length : dentro.length - (c.cobrado ?? 0);
     return c;
-  }, [cuentas, vistos, mes, moneda, hoy]);
+  }, [cuentas, vistos, seleccion, plazo, hoy]);
 
   const filtrados = useMemo(() => {
     const q = plano(busqueda.trim());
     const visibles = vistos.filter(p => {
       const tramo = tramoDe(p, hoy).tramo;
-      // Con un mes de la gráfica, «Pendientes» enseña todo lo de ese mes, también lo ya cobrado.
-      if (mes && !esDelMes(p, mes, moneda, hoy)) return false;
-      if (filtro === 'todos' ? !mes && tramo === 'cobrado' : tramo !== filtro) return false;
+      // Con una barra apartada, la primera pestaña enseña todo lo de esa barra, también lo ya cobrado.
+      if (seleccion && !cumpleSeleccion(p, seleccion, hoy)) return false;
+      if (filtro === 'todos' ? !seleccion && tramo === 'cobrado' : tramo !== filtro) return false;
       if (filtro === 'atrasado' && antiguedad && antiguedadDeProceso(p, hoy) !== antiguedad) return false;
+      if (plazo && plazoDeProceso(p, hoy) !== plazo) return false;
       return !q || plano(`${p.projectCode ?? ''} ${p.client ?? ''} ${p.legalName ?? ''} ${p.dealName ?? ''} ${p.invoiceNumber ?? ''}`).includes(q);
     });
     return ordenarFacturas(visibles, hoy, orden);
-  }, [vistos, mes, moneda, busqueda, filtro, antiguedad, orden, hoy]);
+  }, [vistos, seleccion, busqueda, filtro, antiguedad, plazo, orden, hoy]);
 
   // Lo que tardan en pagar, de la factura al cobro: lo que más sirve para planear el flujo.
   const cobroTipico = useMemo(() => medianaDiasDeCobro(vistos.filter(p => tramoDe(p, hoy).tramo === 'cobrado')), [vistos, hoy]);
-  // La tarjeta de arriba cuenta una moneda a la vez, pero la lista trae las dos: se dice cuántas son de la otra para que las cuentas cuadren.
+  // La tarjeta cuenta una moneda a la vez, pero la lista trae las dos: se dice cuántas son de la otra para que las cuentas cuadren.
   const enOtraMoneda = filtrados.filter(p => normalizarMoneda(p.currency) !== moneda).length;
 
   // — Por deal —
@@ -181,8 +220,8 @@ export default function CobranzaPage() {
     [resumenes],
   );
   const cuentasDeal = useMemo(() => {
-    const c: Record<FiltroDeals, number> = { todos: resumenesVistos.length, falta_facturar: 0, con_atraso: 0, completos: 0 };
-    for (const f of ['falta_facturar', 'con_atraso', 'completos'] as const) c[f] = resumenesVistos.filter(r => cumpleFiltroDeal(r, f)).length;
+    const c: Record<FiltroDeals, number> = { todos: resumenesVistos.length, falta_facturar: 0, terminados: 0, con_atraso: 0, completos: 0 };
+    for (const f of ['falta_facturar', 'terminados', 'con_atraso', 'completos'] as const) c[f] = resumenesVistos.filter(r => cumpleFiltroDeal(r, f)).length;
     return c;
   }, [resumenesVistos]);
   const dealsFiltrados = useMemo(() => {
@@ -192,26 +231,89 @@ export default function CobranzaPage() {
   }, [resumenesVistos, busqueda, filtroDeal]);
   const sinDeal = useMemo(() => procesos.filter(p => !p.dealId && tramoDe(p, hoy).tramo !== 'por_iniciar').length, [procesos, hoy]);
 
+  // — Banner —
+  // En «Por deal» solo aplican cliente y moneda, así que el banner suma con esos dos.
+  const delBanner = useMemo(
+    () => (vista === 'deal' ? aplicarFiltros(procesos, { ...SIN_FILTROS, clientes: filtros.clientes }, monedaElegida, hoy) : vistos),
+    [vista, procesos, filtros.clientes, monedaElegida, vistos, hoy],
+  );
+  const banner = useMemo(() => resumenBanner(delBanner, hoy), [delBanner, hoy]);
+  const cobroBanner = useMemo(() => medianaDiasDeCobro(delBanner.filter(p => tramoDe(p, hoy).tramo === 'cobrado')), [delBanner, hoy]);
+  const facturasVentana = useMemo(() => (ventana ? delBanner.filter(p => cumpleSeleccion(p, ventana, hoy)) : []), [ventana, delBanner, hoy]);
+
+  // Todo lo que está puesto, como fichas que se quitan una por una (en el banner, «Viendo solo: …»).
+  const fichas: FichaActiva[] = [];
+  for (const c of clientes.filter(x => filtros.clientes.includes(x.clave))) {
+    fichas.push({ clave: `cliente-${c.clave}`, texto: c.nombre, onQuitar: () => ponerFiltros({ ...filtros, clientes: filtros.clientes.filter(k => k !== c.clave) }) });
+  }
+  if (monedaElegida) fichas.push({ clave: 'moneda', texto: monedaElegida === 'USD' ? 'Solo dólares' : 'Solo pesos', onQuitar: () => ponerMoneda(null) });
+  if (vista === 'factura') {
+    if (filtros.periodo !== 'todo') {
+      const { desde, hasta } = rangoDelPeriodo(filtros, hoy);
+      const texto = filtros.periodo === 'rango'
+        ? [desde ? `Desde el ${fechaCorta(desde)}` : '', hasta ? `${desde ? 'hasta' : 'Hasta'} el ${fechaCorta(hasta)}` : ''].filter(Boolean).join(' ') || 'Fechas elegidas'
+        : TEXTO_PERIODO[filtros.periodo];
+      fichas.push({ clave: 'periodo', texto: `${texto}, por fecha de ${filtros.fecha === 'pago' ? 'pago' : 'factura'}`, onQuitar: () => ponerFiltros({ ...filtros, periodo: 'todo', desde: '', hasta: '' }) });
+    }
+    if (filtros.empresa) fichas.push({ clave: 'empresa', texto: empresas.find(e => e.id === filtros.empresa)?.name ?? 'Una empresa', onQuitar: () => ponerFiltros({ ...filtros, empresa: '' }) });
+    if (seleccion) fichas.push({ clave: 'seleccion', texto: tituloSeleccion(seleccion, hoy), onQuitar: () => setSeleccion(null) });
+    const textoFiltro = filtro !== 'todos' ? TEXTO_FILTRO_LISTA[filtro] : undefined;
+    if (textoFiltro) {
+      fichas.push({
+        clave: 'filtro',
+        texto: filtro === 'atrasado' && antiguedad ? TEXTO_GRUPO[antiguedad] : textoFiltro,
+        onQuitar: () => cambiarFiltro('todos'),
+      });
+    }
+    if (plazo) fichas.push({ clave: 'plazo', texto: TEXTO_GRUPO[plazo], onQuitar: () => setPlazo(null) });
+  } else if (filtroDeal !== 'todos') {
+    fichas.push({ clave: 'filtro-deal', texto: TEXTO_FILTRO_DEAL[filtroDeal] ?? filtroDeal, onQuitar: () => setFiltroDeal('todos') });
+  }
+  if (busqueda.trim()) fichas.push({ clave: 'busqueda', texto: `Busca «${busqueda.trim()}»`, onQuitar: () => setBusqueda('') });
+  const quitarTodo = () => { setFiltros(SIN_FILTROS); setMonedaElegida(null); limpiarLista(); setFiltroDeal('todos'); };
+
+  // La línea de filtros del Excel: qué lista es (la pantalla de entrada son solo las pendientes) y luego lo mismo que dicen las fichas del banner.
+  const listaBase = vista === 'deal'
+    ? (filtroDeal === 'todos' ? 'Todos los deals' : null)
+    : (enPagadas ? null : seleccion ? 'Pendientes y pagadas' : filtro === 'todos' ? 'Pendientes' : null);
+  const textoExcel = [listaBase, ...fichas.map(f => f.texto)].filter(Boolean).join('; ');
+
+  const exportar = async () => {
+    setExportando(true);
+    try {
+      const enVista = vista === 'deal' ? new Set(dealsFiltrados.map(r => r.deal.id)) : null;
+      const nombre = await descargarExcelCobranza({
+        vista,
+        facturas: enVista ? procesos.filter(p => p.dealId && enVista.has(p.dealId)) : filtrados,
+        deals: vista === 'deal' ? dealsFiltrados : [],
+        textoFiltros: textoExcel,
+        total: vista === 'deal' ? resumenes.length : procesos.length,
+        hoy,
+      });
+      toast.success(`Listo: ${nombre}`);
+    } catch (e: unknown) {
+      toast.error((e as Error)?.message || 'No se pudo armar el Excel');
+    }
+    setExportando(false);
+  };
+
   // Este módulo solo aparece en el menú para Owner o Finanzas (Layout.tsx), pero el candado real está en cada endpoint.
   if (user && user.role !== 'Owner' && user.purchaseLevel !== 'Finanzas') {
     return <div className="p-6"><p className="text-sm text-muted-foreground">No tienes permisos para ver este módulo.</p></div>;
   }
 
-  const activos = vistos.length - (cuentas.cobrado ?? 0);
-  const atrasados = cuentas.atrasado ?? 0;
   const dealSeleccionado = dealAbierto ? resumenes.find(r => r.deal.id === dealAbierto)?.deal : undefined;
+  const dealsPorFacturar = terminados.reduce((s, t) => s + t.cuenta, 0);
+  const verEnFacturas = () => { setVista('factura'); setBusqueda(''); };
 
   return (
-    <div className="p-6 space-y-5">
+    <div className="p-4 sm:p-6 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold flex items-center gap-2"><Landmark className="w-5 h-5" style={{ color: TEAL }} /> Cobranza</h2>
-          <p className="text-sm text-muted-foreground">
-            {activos} {activos === 1 ? 'factura activa' : 'facturas activas'}, {atrasados} {atrasados === 1 ? 'atrasada' : 'atrasadas'}
-          </p>
           <LineaAlegra estado={alegra.estado} />
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <div className="inline-flex rounded-lg border border-border p-0.5 text-xs font-medium" role="group" aria-label="Vista">
             {([['factura', 'Por factura'], ['deal', 'Por deal']] as [Vista, string][]).map(([v, texto]) => (
               <button
@@ -231,51 +333,64 @@ export default function CobranzaPage() {
         </div>
       </div>
 
-      {!cargando && (
-        <BarraFiltros
-          filtros={filtros} onFiltros={ponerFiltros} moneda={monedaElegida} onMoneda={ponerMoneda}
-          clientes={clientes} empresas={empresas} porDeal={vista === 'deal'} hoy={hoy}
+      {cargando ? (
+        <Skeleton className="h-16 w-full rounded-lg" />
+      ) : (
+        <BannerCobranza
+          banner={banner}
+          moneda={moneda}
+          cobro={cobroBanner}
+          conFiltros={vista === 'deal' ? filtros.clientes.length > 0 || !!monedaElegida : hayFiltros(filtros, monedaElegida)}
+          fichas={fichas}
+          onQuitarTodo={quitarTodo}
+          avisos={{ alegra: pendientesAlegra, dealsPorFacturar, porIniciar: cuentas.por_iniciar ?? 0 }}
+          onPorCobrar={() => { verEnFacturas(); limpiarLista(); irA(lista.current); }}
+          onVencido={() => setVentana({ tipo: 'viene', clave: 'vencido' })}
+          onMes={mes => setVentana({ tipo: 'viene', clave: mes })}
+          onDiasDePago={() => { verEnFacturas(); cambiarTipoGrafica('pago'); irA(grafica.current); }}
+          onAlegra={() => setAlegraAbierta(true)}
+          onDealsPorFacturar={() => { setVista('deal'); setFiltroDeal('terminados'); setBusqueda(''); irA(lista.current); }}
+          onPorIniciar={() => { verEnFacturas(); limpiarLista(); cambiarFiltro('por_iniciar'); irA(lista.current); }}
         />
       )}
 
-      {/* En pantalla ancha, la tarjeta y la gráfica van lado a lado arriba; en pantalla chica la gráfica baja después de la lista (el trabajo está en la lista). */}
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+      {!cargando && (
+        <BarraFiltros
+          filtros={filtros} onFiltros={ponerFiltros} moneda={monedaElegida} onMoneda={ponerMoneda}
+          clientes={clientes} empresas={empresas} porDeal={vista === 'deal'}
+        />
+      )}
+
+      {/* En pantalla ancha, la tarjeta y la gráfica van lado a lado; en pantalla chica, una debajo de la otra y después la lista. */}
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         {!cargando && vista === 'factura' && (
           <>
             <div className="min-w-0">
               <ResumenPorCobrar
                 procesos={vistos} hoy={hoy} moneda={moneda} onMoneda={ponerMoneda}
-                filtro={filtro} onFiltro={cambiarFiltro} antiguedad={antiguedad} onAntiguedad={setAntiguedad}
+                filtro={filtro} onFiltro={f => { setSeleccion(null); cambiarFiltro(f); irA(lista.current); }}
+                antiguedad={antiguedad} onAntiguedad={a => { setAntiguedad(a); if (a) { setSeleccion(null); irA(lista.current); } }}
+                plazo={plazo} onPlazo={p => { setPlazo(p); if (p) { setSeleccion(null); irA(lista.current); } }}
               />
             </div>
-            <div className="min-w-0 order-last xl:order-none"><GraficaMensual procesos={vistos} hoy={hoy} moneda={moneda} mes={mes} filtrada={hayFiltros(filtros, monedaElegida)} onMes={m => { setMes(x => (x === m ? null : m)); cambiarFiltro('todos'); }} /></div>
+            <div ref={grafica} className="min-w-0 scroll-mt-36">
+              <GraficaCobranza
+                procesos={vistos} hoy={hoy} moneda={moneda} tipo={tipoGrafica} onTipo={cambiarTipoGrafica}
+                seleccion={seleccion} onElegir={setVentana} filtrada={hayFiltros(filtros, monedaElegida)}
+              />
+            </div>
           </>
         )}
         {!cargando && vista === 'deal' && (
           <div className="min-w-0 xl:col-span-2"><ResumenPorDeal resumen={global} otra={globalOtra} moneda={moneda} onMoneda={ponerMoneda} /></div>
         )}
-        {!cargando && alegra.estado && alegra.estado.pendientes.length > 0 && (
-          <div className="min-w-0 xl:col-span-2">
-            <BandaAlegra pendientes={alegra.estado.pendientes} resolviendo={alegra.resolviendo} onResolver={alegra.resolver} procesos={procesos} hoy={hoy} />
-          </div>
-        )}
-        {!cargando && (terminados.length > 0 || (cuentas.por_iniciar ?? 0) > 0) && (
-          <div className="min-w-0 xl:col-span-2">
-            <BandaFaltaFacturar
-              terminados={terminados}
-              heredados={cuentas.por_iniciar ?? 0}
-              onVerDeals={() => { setVista('deal'); setFiltroDeal('falta_facturar'); setBusqueda(''); }}
-              onVerHeredados={() => { setVista('factura'); cambiarFiltro('por_iniciar'); setBusqueda(''); }}
-            />
-          </div>
-        )}
 
-        <section ref={lista} className="space-y-3 min-w-0 xl:col-span-2 scroll-mt-4">
+        <section ref={lista} className="space-y-3 min-w-0 xl:col-span-2 scroll-mt-36">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               {vista === 'factura' ? (
                 <div className="inline-flex rounded-lg border border-border p-0.5 text-xs font-medium" role="group" aria-label="Lista de facturas">
-                  {([['todos', 'Pendientes', cuentasLista.todos ?? 0], ['cobrado', 'Pagadas', cuentasLista.cobrado ?? 0]] as [FiltroLista, string, number][]).map(([f, texto, cuenta]) => {
+                  {([['todos', seleccion ? 'Todas' : 'Pendientes', cuentasLista.todos ?? 0], ['cobrado', 'Pagadas', cuentasLista.cobrado ?? 0]] as [FiltroLista, string, number][]).map(([f, texto, cuenta]) => {
                     const activa = (f === 'cobrado') === enPagadas;
                     return (
                       <button
@@ -295,33 +410,38 @@ export default function CobranzaPage() {
               <span className="text-xs text-muted-foreground">
                 {vista === 'factura'
                   ? `${filtrados.length} ${filtrados.length === 1 ? 'factura' : 'facturas'}${enOtraMoneda > 0 ? `, ${enOtraMoneda} en ${moneda === 'MXN' ? 'dólares' : 'pesos'}` : ''}, ${!orden && enPagadas ? 'las más recientes primero' : `ordenadas ${descripcionOrden(orden)}`}`
-                  : 'montos sin IVA, lo más urgente primero'}
+                  : `${dealsFiltrados.length} ${dealsFiltrados.length === 1 ? 'deal' : 'deals'}, montos sin IVA, lo más urgente primero`}
               </span>
             </div>
-            <div className="relative min-w-[200px] w-full sm:w-64">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
-              <Input className="pl-9 h-9" placeholder={vista === 'factura' ? 'Buscar deal, cliente o folio...' : 'Buscar deal, cliente o proyecto...'} value={busqueda} onChange={e => setBusqueda(e.target.value)} />
+            <div className="flex w-full sm:w-auto items-center gap-2">
+              <div className="relative flex-1 sm:flex-none sm:w-64 min-w-0">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
+                <Input className="pl-9 h-9" placeholder={vista === 'factura' ? 'Buscar deal, cliente o folio...' : 'Buscar deal, cliente o proyecto...'} value={busqueda} onChange={e => setBusqueda(e.target.value)} />
+              </div>
+              <Button
+                variant="outline" className="h-9 gap-1.5 flex-shrink-0" onClick={exportar}
+                disabled={exportando || cargando || (vista === 'factura' ? filtrados.length === 0 : dealsFiltrados.length === 0)}
+                title="Bajar a Excel lo que se ve en la lista, con los filtros puestos"
+              >
+                {exportando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                <span className="hidden sm:inline">Exportar a Excel</span><span className="sm:hidden">Excel</span>
+              </Button>
             </div>
           </div>
 
           {vista === 'factura' && enPagadas ? (
             cobroTipico && (
               <p className="text-xs text-muted-foreground">
-                Tardan una mediana de <span className="font-semibold text-foreground">{cobroTipico.mediana} días</span> en pagar, de la fecha de la factura al cobro (con {cobroTipico.cuenta} facturas que traen las dos fechas).
+                La mitad de las facturas se pagó en <span className="font-semibold text-foreground">{cobroTipico.mediana} días</span> o menos, de la fecha de la factura al cobro (con {cobroTipico.cuenta} facturas que traen las dos fechas).
               </p>
             )
           ) : (
             <div className="flex flex-wrap gap-1.5">
-              {vista === 'factura' && mes && (
-                <button type="button" onClick={() => setMes(null)} aria-label="Quitar el filtro del mes" className="inline-flex items-center gap-1.5 rounded-md border border-transparent px-2.5 py-1 text-xs font-medium text-white" style={{ backgroundColor: TEAL }}>
-                  Pago en {new Date(`${mes}-02T12:00:00`).toLocaleDateString('es-MX', { month: 'long', year: 'numeric' })}<X className="w-3 h-3" aria-hidden />
-                </button>
-              )}
               {vista === 'factura'
                 ? FICHAS.filter(f => f.id === 'todos' || f.id === filtro || (cuentasLista[f.id] ?? 0) > 0).map(f => (
                     <Ficha key={f.id} activa={filtro === f.id && !(f.id === 'atrasado' && antiguedad)} onClick={() => { cambiarFiltro(f.id); setAntiguedad(null); }} texto={f.texto} cuenta={cuentasLista[f.id] ?? 0} />
                   ))
-                : FICHAS_DEAL.map(f => (
+                : FICHAS_DEAL.filter(f => f.id !== 'terminados' || filtroDeal === 'terminados' || cuentasDeal.terminados > 0).map(f => (
                     <Ficha key={f.id} activa={filtroDeal === f.id} onClick={() => setFiltroDeal(f.id)} texto={f.texto} cuenta={cuentasDeal[f.id]} />
                   ))}
               {vista === 'factura' && filtro === 'atrasado' && antiguedad && (
@@ -332,7 +452,7 @@ export default function CobranzaPage() {
                   className="inline-flex items-center gap-1.5 rounded-md border border-transparent px-2.5 py-1 text-xs font-medium text-white"
                   style={{ backgroundColor: TEAL }}
                 >
-                  Atrasadas de {TEXTO_ANTIGUEDAD[antiguedad]}<X className="w-3 h-3" aria-hidden />
+                  Vencidas de {TEXTO_ANTIGUEDAD[antiguedad]}<X className="w-3 h-3" aria-hidden />
                 </button>
               )}
             </div>
@@ -345,7 +465,7 @@ export default function CobranzaPage() {
               <div className="text-center py-14 text-sm text-muted-foreground">Todavía no hay facturas. Empieza con «Registrar factura».</div>
             ) : filtrados.length === 0 ? (
               <div className="text-center py-14 text-sm text-muted-foreground">
-                {enPagadas && !busqueda.trim() ? 'Todavía no hay facturas pagadas.' : 'Ninguna factura coincide con la búsqueda o el filtro.'}
+                {enPagadas && !busqueda.trim() && fichas.length === 0 ? 'Todavía no hay facturas pagadas.' : 'Ninguna factura coincide con lo que está puesto arriba.'}
               </div>
             ) : (
               <TablaProcesos procesos={filtrados} hoy={hoy} onAbrir={p => setFacturaAbierta(p.id)} orden={orden} onOrden={(c: ColumnaOrden) => setOrden(siguienteOrden(orden, c))} />
@@ -363,6 +483,31 @@ export default function CobranzaPage() {
           )}
         </section>
       </div>
+
+      <VentanaFacturas
+        abierta={!!ventana}
+        titulo={ventana ? tituloSeleccion(ventana, hoy) : ''}
+        facturas={facturasVentana}
+        hoy={hoy}
+        onCerrar={() => setVentana(null)}
+        onAbrirFactura={p => { setVentana(null); setFacturaAbierta(p.id); }}
+        onVerEnLista={() => {
+          verEnFacturas();
+          setFiltro('todos'); setAntiguedad(null); setPlazo(null);
+          setSeleccion(ventana);
+          setVentana(null);
+          irA(lista.current);
+        }}
+      />
+
+      <Dialog open={alegraAbierta} onOpenChange={setAlegraAbierta}>
+        <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto p-4 sm:p-6" aria-describedby={undefined}>
+          <DialogHeader><DialogTitle className="sr-only">De Alegra, para revisar</DialogTitle></DialogHeader>
+          {alegra.estado && pendientesAlegra > 0 && (
+            <BandaAlegra pendientes={alegra.estado.pendientes} resolviendo={alegra.resolviendo} onResolver={alegra.resolver} procesos={procesos} hoy={hoy} />
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!facturaAbierta} onOpenChange={v => { if (!v) setFacturaAbierta(null); }}>
         <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-y-auto" aria-describedby={undefined}>

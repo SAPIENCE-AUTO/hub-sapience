@@ -28,6 +28,25 @@ function addDays(iso: string, days: number): string {
   return d.toISOString().split('T')[0];
 }
 
+const dia = (v?: string | null) => (v ? String(v).split('T')[0] : undefined);
+
+/** Hoy en la Ciudad de México ('YYYY-MM-DD'): el servidor corre en UTC, y desde las 6 de la tarde en México la fecha UTC ya es la de mañana. */
+function hoyEnMexico(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+}
+
+function esDiaValido(v: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
+const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+/** «19 dic 2026», para la bitácora. */
+function fechaLegible(d: string): string {
+  return `${Number(d.slice(8, 10))} ${MESES[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`;
+}
+
 async function logAudit(params: { collectionProcessId: string; action: string; userEmail: string; userName: string; comments?: string; projectCode?: string }) {
   await pool.query(
     `insert into collection_audit_log (collection_process_id, action, user_email, user_name, comments, project_code)
@@ -38,7 +57,7 @@ async function logAudit(params: { collectionProcessId: string; action: string; u
 
 export default createEndpoint({
   authenticated: true,
-  description: 'Actualiza una factura de cobranza (fase, estatus, fecha programada, folio, montos, OC, folio fiscal, empresa operadora, proyecto, notas, responsable; cancelarla o reactivarla) — restringido a Owner o Finanzas',
+  description: 'Actualiza una factura de cobranza (fase, estatus, fecha programada, fecha de cobro, folio, montos, OC, folio fiscal, empresa operadora, proyecto, notas, responsable; cancelarla o reactivarla) — restringido a Owner o Finanzas',
   inputSchema: z.object({
     id: z.string(),
     phase: z.string().optional(),
@@ -67,6 +86,11 @@ export default createEndpoint({
     projectCode: z.string().optional(),
     /** true cancela la factura (no suma en ningún total); false la reactiva. */
     cancelled: z.boolean().optional(),
+    /**
+     * Día en que llegó el depósito ('YYYY-MM-DD', no posterior a hoy en México). Al pasar a «Pagada» se usa esta fecha (sin ella, la de hoy, como antes);
+     * en una factura ya pagada, la corrige. Solo va con una factura pagada o que pasa a «Pagada».
+     */
+    paidAt: z.string().optional(),
   }),
   outputSchema: z.object({ success: z.boolean() }),
   execute: async ({ input, context }) => {
@@ -78,14 +102,35 @@ export default createEndpoint({
     const userName = [context.user!.firstName, context.user!.lastName].filter(Boolean).join(' ') || context.user!.email;
     const record: Record<string, unknown> = {};
 
+    // Fecha de cobro: la pone la persona (el día del depósito), no el reloj del servidor. Se revisa antes de escribir nada.
+    let fechaDeCobro: string | undefined;
+    if (input.paidAt !== undefined) {
+      const v = input.paidAt.trim();
+      if (!v) throw new ZiteError({ code: 'BAD_REQUEST', message: 'Falta la fecha de cobro: pon el día en que llegó el depósito' });
+      if (!esDiaValido(v)) throw new ZiteError({ code: 'BAD_REQUEST', message: 'La fecha de cobro no es una fecha válida (debe ir como AAAA-MM-DD)' });
+      if (v > hoyEnMexico()) throw new ZiteError({ code: 'BAD_REQUEST', message: 'La fecha de cobro no puede ser después de hoy: pon el día en que llegó el depósito' });
+      const pasaAPagada = input.phase === 'Pagada';
+      const cambiaAOtroPaso = input.phase !== undefined && input.phase !== 'Pagada' && input.phase !== current.phase;
+      const yaPagada = current.phase === 'Pagada' || current.status === 'Pagado' || !!current.paidAt;
+      if (cambiaAOtroPaso || (!pasaAPagada && !yaPagada)) {
+        throw new ZiteError({ code: 'BAD_REQUEST', message: 'La fecha de cobro solo va en una factura pagada: márcala como pagada para ponérsela' });
+      }
+      fechaDeCobro = v;
+    }
+
     // Una fecha explícita manda; vacía («») pide que se calcule sola con factura + días de crédito.
     const pideRecalculo = input.scheduledPaymentDate === '';
     if (input.scheduledPaymentDate !== undefined && !pideRecalculo) record.scheduledPaymentDate = input.scheduledPaymentDate;
     if (input.invoiceNumber !== undefined) record.invoiceNumber = input.invoiceNumber;
     if (input.invoiceCreatedAt !== undefined) record.invoiceCreatedAt = input.invoiceCreatedAt;
 
-    // Facturas por deal: montos, OC, folio fiscal, empresa operadora y proyecto. Solo se escribe (y se anota en la bitácora) lo que de verdad cambia.
+    // Solo se escribe (y se anota en la bitácora) lo que de verdad cambia. Los datos que la persona manda y que cambian quedan en «Cambió: …».
     const cambios: string[] = [];
+    if (input.invoiceNumber !== undefined && input.invoiceNumber.trim() !== (current.invoiceNumber ?? '').trim()) cambios.push('folio');
+    if (input.invoiceCreatedAt !== undefined && dia(input.invoiceCreatedAt) !== dia(current.invoiceCreatedAt)) cambios.push('fecha de factura');
+    if (input.creditDays !== undefined && input.creditDays !== (current.creditDays ?? null)) cambios.push('días de crédito');
+    if (input.scheduledPaymentDate && dia(input.scheduledPaymentDate) !== dia(current.scheduledPaymentDate)) cambios.push('fecha programada de pago');
+    if (input.notes !== undefined && input.notes !== (current.notes ?? '')) cambios.push('notas');
     if (input.subtotal !== undefined) {
       const v = exigirMonto(input.subtotal, 'El monto sin IVA');
       if (v !== (current.subtotal ?? null)) { record.subtotal = v; cambios.push('monto sin IVA'); }
@@ -190,7 +235,6 @@ export default createEndpoint({
     if (input.scheduledPaymentDate === undefined || pideRecalculo) {
       const invoiceDate = input.invoiceCreatedAt ?? current.invoiceCreatedAt;
       const dias = creditDays ?? current.creditDays;
-      const dia = (v?: string | null) => (v ? String(v).split('T')[0] : undefined);
       const cambiaronInsumos = (input.invoiceCreatedAt !== undefined && dia(input.invoiceCreatedAt) !== dia(current.invoiceCreatedAt))
         || (creditDays !== undefined && creditDays !== current.creditDays);
       if (invoiceDate && dias != null && (pideRecalculo || cambiaronInsumos || !current.scheduledPaymentDate)) {
@@ -202,7 +246,9 @@ export default createEndpoint({
     if (phaseChanged) {
       record.phase = input.phase;
       if (input.phase === 'Pagada') {
-        if (!current.paidAt) record.paidAt = new Date().toISOString().split('T')[0];
+        // La fecha del depósito que puso la persona; sin ella, la de hoy (fecha UTC del servidor, como siempre) si todavía no tenía.
+        if (fechaDeCobro) record.paidAt = fechaDeCobro;
+        else if (!current.paidAt) record.paidAt = new Date().toISOString().split('T')[0];
         // Fase «Pagada» y estatus «Pagado» van juntos: con la fase en Pagada y el estatus en «Al día», una fecha de pago ya vencida la haría ver «Atrasada» estando cobrada.
         if (input.status === undefined && current.status !== 'Pagado') record.status = 'Pagado';
       } else {
@@ -218,6 +264,15 @@ export default createEndpoint({
       }
     }
 
+    // Corregir la fecha de cobro de una factura que ya estaba pagada (sin cambiar de paso): queda en la bitácora como cualquier otro dato.
+    if (fechaDeCobro && !phaseChanged) {
+      const antes = dia(current.paidAt);
+      if (fechaDeCobro !== antes) {
+        record.paidAt = fechaDeCobro;
+        cambios.push(antes ? `fecha de cobro (era ${fechaLegible(antes)}, ahora ${fechaLegible(fechaDeCobro)})` : `fecha de cobro (${fechaLegible(fechaDeCobro)})`);
+      }
+    }
+
     const statusChanged = input.status !== undefined && input.status !== current.status;
     if (statusChanged) record.status = input.status;
 
@@ -226,12 +281,13 @@ export default createEndpoint({
     }
 
     if (phaseChanged) {
+      const cobro = input.phase === 'Pagada' && fechaDeCobro ? `, cobrada el ${fechaLegible(fechaDeCobro)}` : '';
       await logAudit({
         collectionProcessId: input.id,
         action: input.phase === 'Pagada' ? 'Marcado como pagado' : 'Fase actualizada',
         userEmail: context.user!.email,
         userName,
-        comments: `${current.phase ?? '(sin fase)'} → ${input.phase}`,
+        comments: `${current.phase ?? '(sin fase)'} → ${input.phase}${cobro}`,
         projectCode: current.projectCode,
       });
     }
@@ -248,8 +304,10 @@ export default createEndpoint({
     if (cancelacion) {
       await logAudit({ collectionProcessId: input.id, action: cancelacion, userEmail: context.user!.email, userName, projectCode: current.projectCode });
     }
-    if (!phaseChanged && !statusChanged && Object.keys(record).some(k => k !== 'cancelledAt')) {
-      const notas = [razonSocialNueva ? `Razón social: ${razonSocialNueva}` : null, cambios.length > 0 ? `Cambió: ${cambios.join(', ')}` : null].filter(Boolean).join(' · ');
+    // «Editado» con lo que cambió. Si en el mismo guardado también cambió el paso o el estatus, esos ya tienen su renglón, pero lo demás que cambió
+    // (folio, montos, notas…) se anota aparte para que no se pierda.
+    const notas = [razonSocialNueva ? `Razón social: ${razonSocialNueva}` : null, cambios.length > 0 ? `Cambió: ${cambios.join(', ')}` : null].filter(Boolean).join('. ');
+    if ((!phaseChanged && !statusChanged && Object.keys(record).some(k => k !== 'cancelledAt')) || ((phaseChanged || statusChanged) && notas)) {
       await logAudit({
         collectionProcessId: input.id,
         action: 'Editado',

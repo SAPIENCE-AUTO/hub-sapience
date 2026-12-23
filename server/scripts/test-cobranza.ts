@@ -331,5 +331,155 @@ await prueba('reabrir un proceso pagado lo devuelve a «Al día» y le quita la 
   assert.equal((await fila(pagadoAMano)).status, 'Pagado', 'solo se reabre al salir de «Pagada»');
 });
 
+// ── El detalle de una factura (src/lib/cobranza/detalle.ts): pasos que se muestran, fechas y datos editables ──
+const DT = await import('../../src/lib/cobranza/detalle');
+
+await prueba('detalle: sin razón social salen solo los pasos básicos, con la fecha de cada paso hecho y «sigue» en el que toca', () => {
+  const pasos = DT.pasosVisibles({ phase: 'Factura enviada', invoiceCreatedAt: '2026-08-01', invoiceSentAt: '2026-08-03T17:00:00.000Z' });
+  assert.deepEqual(pasos, [
+    { paso: 'Factura creada', estado: 'hecho', fecha: '2026-08-01' },
+    { paso: 'Factura enviada', estado: 'hecho', fecha: '2026-08-03' },
+    { paso: 'Cobranza programada', estado: 'sigue' },
+    { paso: 'Pagada', estado: 'pendiente' },
+  ]);
+  assert.equal(DT.pasoQueSigue(pasos), 'Cobranza programada');
+});
+await prueba('detalle: los pasos que aplican (guardados o de la razón social) y los que ya tienen fecha aunque no apliquen', () => {
+  const guardados = DT.pasosVisibles({ phase: 'Factura enviada', applicablePhases: ['Por iniciar', 'Factura creada', 'Factura enviada', 'Subida al portal', 'Cobranza programada', 'Pagada'] });
+  assert.deepEqual(guardados.map(x => x.paso), ['Factura creada', 'Factura enviada', 'Subida al portal', 'Cobranza programada', 'Pagada']);
+  assert.equal(DT.pasoQueSigue(guardados), 'Subida al portal');
+  const porBanderas = DT.pasosVisibles({ phase: 'Factura creada' }, { requiresProforma: true, requiresGr: true });
+  assert.deepEqual(porBanderas.map(x => x.paso), ['Proforma creada', 'Proforma enviada', 'Factura creada', 'Factura enviada', 'GR / Migo', 'Cobranza programada', 'Pagada']);
+  const conFecha = DT.pasosVisibles({ phase: 'Cobranza programada', portalUploadedAt: '2026-08-05T10:00:00.000Z' });
+  assert.ok(conFecha.some(x => x.paso === 'Subida al portal' && x.estado === 'hecho' && x.fecha === '2026-08-05'), 'un paso que ya pasó se muestra aunque hoy no aplique');
+  const enOtroPaso = DT.pasosVisibles({ phase: 'GR / Migo', applicablePhases: ['Factura creada', 'Pagada'] });
+  assert.ok(enOtroPaso.some(x => x.paso === 'GR / Migo'), 'el paso en que va siempre sale');
+});
+await prueba('detalle: «Por iniciar» deja todo pendiente y sin «sigue»; «Pagada» deja todo hecho con la fecha de cobro; sin fase o «Atrasada», sin pasos', () => {
+  const porIniciar = DT.pasosVisibles({ phase: 'Por iniciar', invoiceCreatedAt: '2026-08-01' });
+  assert.ok(porIniciar.length > 0 && porIniciar.every(x => x.estado === 'pendiente' && !x.fecha));
+  assert.ok(!porIniciar.some(x => x.paso === 'Por iniciar'), '«Por iniciar» no es un paso que se complete');
+  assert.equal(DT.pasoQueSigue(porIniciar), undefined);
+  const pagada = DT.pasosVisibles({ phase: 'Pagada', invoiceCreatedAt: '2026-08-01', paidAt: '2026-09-10' });
+  assert.ok(pagada.every(x => x.estado === 'hecho'));
+  assert.equal(pagada.at(-1)?.fecha, '2026-09-10');
+  assert.equal(DT.pasoQueSigue(pagada), undefined);
+  assert.deepEqual(DT.pasosVisibles({ phase: 'Atrasada' }), []);
+  assert.deepEqual(DT.pasosVisibles({}), []);
+});
+await prueba('detalle: fechas para leer y qué impide usar una fecha de cobro', () => {
+  assert.equal(DT.fechaConAnio('2026-08-26'), '26 ago 2026');
+  assert.equal(DT.fechaConAnio('2026-01-05T18:00:00.000Z'), '5 ene 2026');
+  assert.equal(DT.fechaConAnio(undefined), '');
+  assert.equal(DT.fechaDePaso('2026-08-26', '2026-12-22'), '26 ago', 'de este año, sin año');
+  assert.equal(DT.fechaDePaso('2025-08-26', '2026-12-22'), '26 ago 2025');
+  assert.equal(DT.problemaFechaDeCobro('2026-12-22', '2026-12-22'), undefined, 'hoy se puede');
+  assert.equal(DT.problemaFechaDeCobro('2026-12-01', '2026-12-22'), undefined);
+  assert.match(DT.problemaFechaDeCobro('2026-12-23', '2026-12-22') ?? '', /después de hoy/);
+  assert.match(DT.problemaFechaDeCobro('', '2026-12-22') ?? '', /fecha en que llegó el depósito/);
+  assert.match(DT.problemaFechaDeCobro('2026-02-30', '2026-12-22') ?? '', /no es una fecha válida/);
+});
+const baseDetalle = DT.camposDeFactura({
+  phase: 'Factura enviada', invoiceNumber: 'F-1', invoiceCreatedAt: '2026-08-01T00:00:00.000Z', subtotal: 1000, collectionAmount: 1160, clientPo: 'OC-1',
+  creditDays: 30, scheduledPaymentDate: '2026-08-31', billingEntityId: 'e1', projectCode: ' P-1 ', notes: 'nota',
+});
+await prueba('detalle: los campos salen del servidor como texto y solo se manda lo que cambió', () => {
+  assert.deepEqual([baseDetalle.invoiceCreatedAt, baseDetalle.subtotal, baseDetalle.total, baseDetalle.proyecto, baseDetalle.paidAt, baseDetalle.valorEnDeal], ['2026-08-01', '1000', '1160', 'P-1', '', '']);
+  const sin = { otraMoneda: false, fechaProgramadaTocada: false };
+  assert.deepEqual(DT.armarGuardado(baseDetalle, baseDetalle, sin), {}, 'sin cambios no se manda nada');
+  const editado = { ...baseDetalle, invoiceNumber: 'F-2', creditDays: '45', notes: '', clientPo: '' };
+  assert.deepEqual(DT.armarGuardado(editado, baseDetalle, sin), { invoiceNumber: 'F-2', creditDays: 45, notes: '', clientPo: '' }, 'vacío borra la nota y la OC');
+  assert.deepEqual(DT.camposCambiados(editado, baseDetalle).map(k => DT.NOMBRE_DEL_CAMPO[k]), ['folio', 'OC del cliente', 'días de crédito', 'notas']);
+  assert.deepEqual(DT.armarGuardado({ ...baseDetalle, valorEnDeal: '500' }, baseDetalle, sin), {}, 'el valor en la moneda del deal solo existe con otra moneda');
+  assert.deepEqual(DT.armarGuardado({ ...baseDetalle, valorEnDeal: '' }, { ...baseDetalle, valorEnDeal: '500' }, { otraMoneda: true, fechaProgramadaTocada: false }), { dealSubtotal: 0 }, 'vacío lo borra');
+});
+await prueba('detalle: la fecha programada solo se manda si se tocó (vacía pide recalcularla) y la fecha de cobro va con «Pagada»', () => {
+  assert.deepEqual(DT.armarGuardado({ ...baseDetalle, creditDays: '60' }, baseDetalle, { otraMoneda: false, fechaProgramadaTocada: false }), { creditDays: 60 }, 'sin tocar la fecha, el servidor la recalcula con los días nuevos');
+  assert.deepEqual(DT.armarGuardado({ ...baseDetalle, scheduledPaymentDate: '' }, baseDetalle, { otraMoneda: false, fechaProgramadaTocada: true }), { scheduledPaymentDate: '' });
+  assert.deepEqual(DT.armarGuardado(baseDetalle, baseDetalle, { otraMoneda: false, fechaProgramadaTocada: true }), { scheduledPaymentDate: '2026-08-31' }, 'tocada y regresada a lo mismo: se manda tal cual, como un ajuste a mano');
+  assert.deepEqual(DT.armarGuardado({ ...baseDetalle, phase: 'Pagada', paidAt: '2026-09-02' }, baseDetalle, { otraMoneda: false, fechaProgramadaTocada: false }), { phase: 'Pagada', paidAt: '2026-09-02' });
+  const pagada = { ...baseDetalle, phase: 'Pagada', paidAt: '2026-09-02' };
+  assert.deepEqual(DT.armarGuardado({ ...pagada, paidAt: '2026-09-01' }, pagada, { otraMoneda: false, fechaProgramadaTocada: false }), { paidAt: '2026-09-01' }, 'corregir la fecha de una ya pagada');
+  assert.deepEqual(DT.armarGuardado({ ...pagada, notes: 'otra' }, pagada, { otraMoneda: false, fechaProgramadaTocada: false }), { notes: 'otra' }, 'si no cambió, la fecha de cobro no viaja');
+});
+await prueba('detalle: lo que no se puede guardar se dice, y al volver a leer se queda lo que la persona no ha guardado', () => {
+  const hoy = '2026-12-22';
+  assert.equal(DT.problemaAlGuardar(baseDetalle, baseDetalle, hoy), undefined);
+  assert.match(DT.problemaAlGuardar({ ...baseDetalle, invoiceNumber: ' ' }, baseDetalle, hoy) ?? '', /folio/);
+  assert.match(DT.problemaAlGuardar({ ...baseDetalle, total: '' }, baseDetalle, hoy) ?? '', /con IVA/);
+  assert.match(DT.problemaAlGuardar({ ...baseDetalle, phase: 'Pagada', paidAt: '2026-12-30' }, baseDetalle, hoy) ?? '', /después de hoy/);
+  assert.match(DT.problemaAlGuardar({ ...baseDetalle, phase: 'Pagada', paidAt: '' }, baseDetalle, hoy) ?? '', /depósito/);
+  const nueva = { ...baseDetalle, phase: 'Cobranza programada', creditDays: '45', scheduledPaymentDate: '2026-09-15' };
+  const mezcla = DT.mezclarCampos({ ...baseDetalle, notes: 'a medio escribir', phase: 'Pagada' }, baseDetalle, nueva);
+  assert.deepEqual([mezcla.notes, mezcla.creditDays, mezcla.scheduledPaymentDate, mezcla.phase], ['a medio escribir', '45', '2026-09-15', 'Pagada']);
+  assert.equal(DT.mezclarCampos({ ...baseDetalle, phase: 'Pagada' }, baseDetalle, nueva, ['phase']).phase, 'Cobranza programada', 'forzar toma lo del servidor');
+});
+
+// ── Fecha de cobro al guardar (saveCollectionProcess con paidAt) ──
+const hoyMexico = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+const enDias = (dias: number) => { const d = new Date(`${hoyMexico()}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + dias); return d.toISOString().slice(0, 10); };
+
+await prueba('fecha de cobro: «Marcar como pagada» con la fecha del depósito la guarda tal cual y la bitácora la dice', async () => {
+  const pid = await proceso('COB-1');
+  await ep.guardar.run({ id: pid, phase: 'Pagada', paidAt: '2026-12-01' }, dueno);
+  const f = await fila(pid);
+  assert.deepEqual([f.phase, f.status, f.paid_at], ['Pagada', 'Pagado', '2026-12-01']);
+  const b = await bitacora(pid);
+  assert.equal(b.length, 1);
+  assert.deepEqual([b[0].action, b[0].comments], ['Marcado como pagado', 'Factura enviada → Pagada, cobrada el 1 dic 2026']);
+});
+await prueba('fecha de cobro: sin fecha sigue como antes (la de hoy) y la de hoy en México se acepta aunque en UTC ya sea mañana', async () => {
+  const sinFecha = await proceso('COB-2');
+  await ep.guardar.run({ id: sinFecha, phase: 'Pagada' }, dueno);
+  assert.equal((await fila(sinFecha)).paid_at, new Date().toISOString().split('T')[0]);
+  const hoy = await proceso('COB-3');
+  await ep.guardar.run({ id: hoy, phase: 'Pagada', paidAt: hoyMexico() }, dueno);
+  assert.equal((await fila(hoy)).paid_at, hoyMexico());
+});
+await prueba('fecha de cobro: una fecha futura, vacía o mal escrita se rechaza con un mensaje claro y no se escribe nada', async () => {
+  const pid = await proceso('COB-4');
+  await rechaza(() => ep.guardar.run({ id: pid, phase: 'Pagada', paidAt: enDias(2) }, dueno), 'no puede ser después de hoy');
+  await rechaza(() => ep.guardar.run({ id: pid, phase: 'Pagada', paidAt: '' }, dueno), 'Falta la fecha de cobro');
+  await rechaza(() => ep.guardar.run({ id: pid, phase: 'Pagada', paidAt: '01/12/2026' }, dueno), 'no es una fecha válida');
+  await rechaza(() => ep.guardar.run({ id: pid, phase: 'Pagada', paidAt: '2026-02-30' }, dueno), 'no es una fecha válida');
+  const f = await fila(pid);
+  assert.deepEqual([f.phase, f.status, f.paid_at], ['Factura enviada', 'Al día', null]);
+  assert.equal((await bitacora(pid)).length, 0);
+});
+await prueba('fecha de cobro: en una factura ya pagada se corrige y queda en la bitácora con la de antes y la de ahora; la misma fecha no anota nada', async () => {
+  const pid = await proceso('COB-5');
+  await ep.guardar.run({ id: pid, phase: 'Pagada', paidAt: '2026-12-01' }, dueno);
+  await ep.guardar.run({ id: pid, paidAt: '2026-11-28' }, dueno);
+  const f = await fila(pid);
+  assert.deepEqual([f.phase, f.status, f.paid_at], ['Pagada', 'Pagado', '2026-11-28']);
+  const b = await bitacora(pid);
+  assert.deepEqual([b.at(-1).action, b.at(-1).comments], ['Editado', 'Cambió: fecha de cobro (era 1 dic 2026, ahora 28 nov 2026)']);
+  await ep.guardar.run({ id: pid, phase: 'Pagada', paidAt: '2026-11-28' }, dueno);
+  assert.equal((await bitacora(pid)).length, b.length, 'mandar la misma fecha no deja otro renglón');
+  await rechaza(() => ep.guardar.run({ id: pid, paidAt: enDias(1) }, dueno), 'no puede ser después de hoy');
+  assert.equal((await fila(pid)).paid_at, '2026-11-28');
+});
+await prueba('fecha de cobro: solo va en una factura pagada o que pasa a «Pagada»', async () => {
+  const pid = await proceso('COB-6');
+  await rechaza(() => ep.guardar.run({ id: pid, paidAt: '2026-12-01' }, dueno), 'solo va en una factura pagada');
+  await rechaza(() => ep.guardar.run({ id: pid, phase: 'Cobranza programada', paidAt: '2026-12-01' }, dueno), 'solo va en una factura pagada');
+  const f = await fila(pid);
+  assert.deepEqual([f.phase, f.paid_at], ['Factura enviada', null]);
+  await rechaza(() => ep.guardar.run({ id: pid, phase: 'Pagada', paidAt: '2026-12-01' }, otro), 'permisos');
+});
+await prueba('bitácora: folio, días de crédito, fecha programada y notas también dicen qué cambió, aunque en el mismo guardado cambie el paso', async () => {
+  const pid = await proceso('COB-7', { invoice_number: 'F-7', notes: 'vieja' });
+  await ep.guardar.run({ id: pid, invoiceNumber: 'F-7B', creditDays: 45, notes: 'nueva', scheduledPaymentDate: '2026-12-15' }, dueno);
+  const edit = (await bitacora(pid)).at(-1);
+  assert.equal(edit.action, 'Editado');
+  for (const campo of ['folio', 'días de crédito', 'fecha programada de pago', 'notas']) assert.ok(edit.comments.includes(campo), `la bitácora debía decir «${campo}»: ${edit.comments}`);
+  await ep.guardar.run({ id: pid, phase: 'Cobranza programada', notes: 'otra más' }, dueno);
+  const ultimos = (await bitacora(pid)).slice(-2).map((x: any) => [x.action, x.comments]);
+  assert.deepEqual(ultimos, [['Fase actualizada', 'Factura enviada → Cobranza programada'], ['Editado', 'Cambió: notas']]);
+  await ep.guardar.run({ id: pid, invoiceNumber: 'F-7B', creditDays: 45, notes: 'otra más' }, dueno);
+  const igual = (await bitacora(pid)).at(-1);
+  assert.ok(!igual.comments?.includes('Cambió'), 'mandar lo mismo no anota cambios');
+});
+
 console.log(`\n${n - fallas}/${n} pruebas pasan`);
 process.exit(fallas ? 1 : 0);

@@ -116,7 +116,7 @@ export function agruparPorDeal(deals: DealFacturable[], facturas: FacturaSuma[],
   return deals.map(d => resumenDeDeal(d, porDeal.get(d.id) ?? [], hoy));
 }
 
-export type FiltroDeals = 'todos' | 'falta_facturar' | 'con_atraso' | 'completos';
+export type FiltroDeals = 'todos' | 'falta_facturar' | 'terminados' | 'con_atraso' | 'completos';
 
 /** Facturado y cobrado por completo: no falta facturar ni cobrar nada (y hay algo facturado). */
 export const estaCompleto = (r: ResumenDeal): boolean => r.facturado > 0 && r.porFacturar === 0 && r.porCobrar === 0;
@@ -125,6 +125,8 @@ export function cumpleFiltroDeal(r: ResumenDeal, filtro: FiltroDeals): boolean {
   switch (filtro) {
     case 'todos': return true;
     case 'falta_facturar': return r.porFacturar > 0;
+    // Lo que ya se terminó y no se ha facturado completo: lo primero que hay que facturar.
+    case 'terminados': return r.terminado && r.porFacturar > 0;
     case 'con_atraso': return r.atrasado > 0;
     case 'completos': return estaCompleto(r);
   }

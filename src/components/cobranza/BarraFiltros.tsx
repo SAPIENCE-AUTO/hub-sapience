@@ -1,10 +1,9 @@
 import { useState } from 'react';
-import { Check, ChevronDown, X } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TEAL } from '@/lib/toolColors';
-import { fechaCorta } from '@/lib/cobranza/alegra';
-import { SIN_FILTROS, TEXTO_PERIODO, claveCliente, hayFiltros, rangoDelPeriodo, type FechaBase, type Filtros, type Periodo } from '@/lib/cobranza/filtros';
+import { TEXTO_PERIODO, claveCliente, type FechaBase, type Filtros, type Periodo } from '@/lib/cobranza/filtros';
 import type { Moneda } from '@/lib/cobranza/resumen';
 
 interface Props {
@@ -16,31 +15,21 @@ interface Props {
   empresas: { id: string; name: string }[];
   /** En «Por deal» no hay periodo ni empresa: «falta facturar» no tiene fecha. */
   porDeal: boolean;
-  hoy: string;
 }
 
 const CAJA = 'h-9 min-w-0 rounded-md border border-border bg-background px-2.5 text-sm';
 
-// Una sola barra para las cifras, la gráfica y la lista (docs/cobranza.md, «Filtros»).
-export default function BarraFiltros({ filtros, onFiltros, moneda, onMoneda, clientes, empresas, porDeal, hoy }: Props) {
+// Una sola barra para las cifras, la gráfica y la lista (docs/cobranza.md, «Filtros»). Lo que está puesto, con su ficha para quitarlo y «Quitar todo»,
+// se ve en el banner fijo de arriba (BannerCobranza), junto con lo que se apartó desde la tarjeta, la gráfica, la lista o la búsqueda.
+export default function BarraFiltros({ filtros, onFiltros, moneda, onMoneda, clientes, empresas, porDeal }: Props) {
   const [buscar, setBuscar] = useState('');
   const poner = (cambio: Partial<Filtros>) => onFiltros({ ...filtros, ...cambio });
   const elegidos = clientes.filter(c => filtros.clientes.includes(c.clave));
   const textoClientes = elegidos.length === 0 ? 'Todos los clientes' : elegidos.length === 1 ? elegidos[0].nombre : `${elegidos.length} clientes`;
   const alternar = (clave: string) => poner({ clientes: filtros.clientes.includes(clave) ? filtros.clientes.filter(c => c !== clave) : [...filtros.clientes, clave] });
-  const activo = porDeal ? filtros.clientes.length > 0 || !!moneda : hayFiltros(filtros, moneda);
-
-  const { desde, hasta } = rangoDelPeriodo(filtros, hoy);
-  const partes: string[] = [];
-  if (filtros.clientes.length) partes.push(elegidos.map(c => c.nombre).join(', '));
-  if (moneda) partes.push(moneda === 'USD' ? 'en dólares' : 'en pesos');
-  if (!porDeal) {
-    if (filtros.empresa) partes.push(empresas.find(e => e.id === filtros.empresa)?.name ?? 'una empresa');
-    if (desde || hasta) partes.push(`con fecha de ${filtros.fecha === 'pago' ? 'pago' : 'factura'}${desde ? ` desde el ${fechaCorta(desde)}` : ''}${hasta ? ` hasta el ${fechaCorta(hasta)}` : ''}`);
-  }
 
   return (
-    <div className="space-y-1.5">
+    <div>
       <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap" role="group" aria-label="Filtros de cobranza">
         {!porDeal && (
           <>
@@ -100,13 +89,7 @@ export default function BarraFiltros({ filtros, onFiltros, moneda, onMoneda, cli
           </select>
         )}
 
-        {activo && (
-          <button type="button" onClick={() => { onFiltros(SIN_FILTROS); onMoneda(null); }} className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-2" style={{ color: TEAL }}>
-            <X className="w-3 h-3" aria-hidden />Quitar filtros
-          </button>
-        )}
       </div>
-      {partes.length > 0 && <p className="text-xs text-muted-foreground">Viendo: {partes.join('; ')}.</p>}
     </div>
   );
 }
