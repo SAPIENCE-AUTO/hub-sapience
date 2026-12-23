@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from 'zite-auth-sdk';
 import { getInicioProyectos } from 'zite-endpoints-sdk';
-import { ArrowRight, CalendarClock, FolderOpen, Search } from 'lucide-react';
+import { ArrowRight, CalendarClock, CalendarDays, FolderOpen, LayoutGrid, Search } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useProject } from '../../context/ProjectContext';
+import MiAgenda from './MiAgenda';
 import { buscarProyectos, textoProximaSesion, textoUltimaVisita, visitaDeHoy, type ProyectoDelInicio } from '../../lib/inicio';
 
 // El home del Hub (docs/inicio.md): las tarjetas de tus proyectos en curso, el último que abriste primero, y un buscador
@@ -118,12 +119,52 @@ function Buscador() {
   );
 }
 
+export type VistaDelInicio = 'proyectos' | 'agenda';
+
+/** Las dos pestañas del Inicio. La elegida va en la dirección (?vista=agenda), así una liga puede abrir directo la agenda. */
+export function PestanasDelInicio({ vista, alCambiar, primera = 'Mis proyectos' }: { vista: VistaDelInicio; alCambiar: (v: VistaDelInicio) => void; primera?: string }) {
+  const opciones: { id: VistaDelInicio; texto: string; icono: typeof LayoutGrid }[] = [
+    { id: 'proyectos', texto: primera, icono: LayoutGrid },
+    { id: 'agenda', texto: 'Mi agenda', icono: CalendarDays },
+  ];
+  return (
+    <div role="tablist" className="inline-flex rounded-lg border border-border bg-muted/60 p-0.5">
+      {opciones.map(({ id, texto, icono: Icono }) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          aria-selected={vista === id}
+          onClick={() => alCambiar(id)}
+          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-semibold transition-colors ${
+            vista === id ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Icono className="h-4 w-4" /> {texto}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function useVistaDelInicio(): [VistaDelInicio, (v: VistaDelInicio) => void] {
+  const [params, setParams] = useSearchParams();
+  const vista: VistaDelInicio = params.get('vista') === 'agenda' ? 'agenda' : 'proyectos';
+  const cambiar = (v: VistaDelInicio) => {
+    const siguiente = new URLSearchParams(params);
+    if (v === 'agenda') siguiente.set('vista', 'agenda'); else siguiente.delete('vista');
+    setParams(siguiente, { replace: true });
+  };
+  return [vista, cambiar];
+}
+
 export default function InicioProyectos() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const { setSelectedProject } = useProject();
   const [proyectos, setProyectos] = useState<ProyectoDelInicio[] | null>(null);
   const [error, setError] = useState(false);
+  const [vista, cambiarVista] = useVistaDelInicio();
 
   useEffect(() => {
     if (!user?.id) return;
@@ -145,12 +186,20 @@ export default function InicioProyectos() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-black text-balance">{saludo()}{nombre ? `, ${nombre}` : ''}</h1>
-          <p className="mt-0.5 text-sm text-muted-foreground">Tus proyectos en curso, el último que abriste primero.</p>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            {vista === 'agenda'
+              ? 'Tu semana: juntas de Outlook y sesiones del Hub donde estás asignado.'
+              : 'Tus proyectos en curso, el último que abriste primero.'}
+          </p>
         </div>
         <Buscador />
       </div>
 
-      {proyectos === null ? (
+      <PestanasDelInicio vista={vista} alCambiar={cambiarVista} />
+
+      {vista === 'agenda' ? (
+        <MiAgenda />
+      ) : proyectos === null ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {[1, 2, 3, 4, 5, 6].map((i) => <Skeleton key={i} className="h-[156px] rounded-xl" />)}
         </div>
@@ -169,13 +218,15 @@ export default function InicioProyectos() {
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={() => navigate('/operacion/proyectos')}
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
-      >
-        Ver todos los proyectos <ArrowRight className="h-4 w-4" />
-      </button>
+      {vista === 'proyectos' && (
+        <button
+          type="button"
+          onClick={() => navigate('/operacion/proyectos')}
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
+        >
+          Ver todos los proyectos <ArrowRight className="h-4 w-4" />
+        </button>
+      )}
     </div>
   );
 }

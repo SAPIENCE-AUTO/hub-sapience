@@ -37,11 +37,44 @@ abre el proyecto. En el celular, una tarjeta por renglón; en la computadora, tr
 `getDashboardData` y las cajas viejas (`components/dashboard/`) siguen ahí porque el Dashboard de Reclutamiento usa
 varias; `getDashboardData` ya no lo llama nadie.
 
+## Mi agenda (segunda pestaña)
+
+Sergio, 23 dic 2026: «una pestaña con un calendario personal donde vengan los meetings de Outlook y los eventos agendados asignados a cada persona»,
+y «la sección de Notetaker debería desaparecer y más bien ahí, en los meetings que vienen de Outlook y donde aplique, que salgan los features que tenemos
+en Notetaker». Después: «quisiera también la vista de calendario, de la semana».
+
+- Pestañas «Mis proyectos | Mi agenda» arriba del Inicio; la elegida va en la dirección (`/dashboard?vista=agenda`). Reclutamiento tiene «Dashboard | Mi agenda».
+- Una semana a la vez (lunes a domingo, hora de México), con flechas y «Esta semana». Dos formas, «Lista» y «Semana»; se recuerda la última en cada
+  aparato y la primera vez es «Semana» en la computadora y «Lista» en el celular.
+  - **Lista:** por día; en la semana de hoy, los días que ya pasaron se pliegan en un botón para que «Hoy» quede arriba.
+  - **Semana:** como Outlook, los 7 días lado a lado, cada cita del alto de su duración, las que se enciman en columnas y la raya de la hora actual.
+    Al tocar una cita se abre la misma tarjeta de la lista.
+- **Qué sale:** todas las citas de Outlook de la persona (también presenciales, de todo el día y privadas, estas con candado; sin canceladas ni rechazadas)
+  y las sesiones del calendario de cualquier proyecto donde está invitada (su correo exacto en la lista de invitados que manda el Hub) o es «Responsable»
+  (columna de persona). Si la sesión del Hub también le llegó como invitación de Outlook (misma hora ±5 min y su nombre como asunto), sale una sola vez,
+  la de Outlook con la marca «Sesión PRY-…». Colores: azul Outlook, amarillo sesión del Hub, gris grabación suelta de un proyecto suyo.
+- **Lo del Notetaker en cada junta con liga de Teams o Zoom:** «Unirse» y «Agregar notetaker» antes; «En curso»; cómo va la grabación («Procesando»,
+  «Minuta lista», «Error al transcribir»), «Ver minuta» (la misma ventana de siempre) y «Vincular a proyecto/deal». Las grabaciones de compañeros de la
+  misma junta y el rescate de transcripciones atoradas funcionan igual, porque es la misma lógica: se sacó de `getMinutasOverview` a
+  `src/serverUtils/minutas/juntas.ts` y la usan los dos. Se refresca cada minuto mientras está abierta.
+- **Lo que no está en la agenda:** subir una grabación a mano sigue en la pestaña Minutas de cada proyecto (el Notetaker tampoco lo tenía); Talks sigue en
+  el calendario del proyecto.
+- Piezas: `src/lib/agenda.ts` (semana, días, juntar sin repetir, acomodo de la vista de semana; sin pantalla ni servidor),
+  `src/serverUtils/inicio/agenda.ts` (sesiones del Hub, una consulta, ~90 ms; la columna de persona se busca por la fila del evento, nunca recorriendo
+  `cell_values` por valor), `fetchCalendarEvents` en `src/serverUtils/graphMeetings.ts` (todas las citas; `fetchCalendarMeetings` del Notetaker no cambia),
+  `src/api/getMiAgenda.ts`, `src/components/inicio/MiAgenda.tsx` (lista y tarjeta) y `SemanaAgenda.tsx` (vista de semana).
+- **Pendiente:** cuando Sergio dé el visto bueno, quitar «Notetaker» del menú y mandar `/notetaker` a `/dashboard?vista=agenda`.
+
 ## Pruebas
 
 `server/scripts/test-inicio-proyectos.ts` (11): qué proyectos salen (en curso, tuyos o abiertos este mes; no terminados ni
 en stand by; las visitas de otros no cuentan), el orden, tu papel, la próxima sesión, la lista vacía, que el prefijo del
 registro de uso coincida, y los textos de fecha y del buscador.
+
+`server/scripts/test-mi-agenda.ts` (20): la semana y los días en hora de México (también al cruzar de año y de noche), que una sesión del Hub que llegó
+por Outlook salga una sola vez, las de todo el día, el acomodo lado a lado, quién ve qué sesión (correo exacto, «Responsable», celdas o tableros
+borrados), lo que se lee de Outlook, que el Notetaker siga igual, y el servicio completo con Microsoft caído. Las del Notetaker
+(`test-minutas-rango.ts`, `test-minutas-compartidas.ts`) siguen pasando con la lógica ya compartida.
 
 ## Pendiente
 

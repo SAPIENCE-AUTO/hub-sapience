@@ -6,7 +6,8 @@ import {
 } from 'zite-endpoints-sdk';
 import { useProject } from '../context/ProjectContext';
 import RecruitmentDashboard from '../components/dashboard/RecruitmentDashboard';
-import InicioProyectos from '../components/inicio/InicioProyectos';
+import InicioProyectos, { PestanasDelInicio, useVistaDelInicio } from '../components/inicio/InicioProyectos';
+import MiAgenda from '../components/inicio/MiAgenda';
 
 type RecruitData = GetRecruitmentDashboardOutputType;
 type InvoiceData = GetInvoiceWidgetDataOutputType;
@@ -40,7 +41,21 @@ function DashboardDeReclutamiento() {
     return () => clearTimeout(timer);
   }, [user?.id]);
 
+  // Reclutamiento también tiene «Mi agenda» (sus juntas de Outlook con lo del Notetaker y sus sesiones del Hub), en una pestaña junto a su Dashboard.
+  const [vista, cambiarVista] = useVistaDelInicio();
+  const pestanas = <PestanasDelInicio vista={vista} alCambiar={cambiarVista} primera="Dashboard" />;
+  if (vista === 'agenda') {
+    return (
+      <div className="mx-auto w-full max-w-6xl space-y-5 p-4 sm:p-6">
+        {pestanas}
+        <MiAgenda />
+      </div>
+    );
+  }
+
   return (
+    <>
+    <div className="px-6 pt-6">{pestanas}</div>
     <RecruitmentDashboard
       user={{
         email: user?.email,
@@ -55,6 +70,7 @@ function DashboardDeReclutamiento() {
       invoiceData={invoiceData}
       invoiceLoading={invoiceLoading}
     />
+    </>
   );
 }
 

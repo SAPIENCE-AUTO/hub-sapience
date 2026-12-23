@@ -342,6 +342,7 @@ export const getCotizaciones = (input?: any): Promise<any> => call('getCotizacio
 export const getCotizacionesAdmin = (input?: any): Promise<any> => call('getCotizacionesAdmin', input);
 export const getDashboardData = (input?: any): Promise<any> => call('getDashboardData', input);
 export const getInicioProyectos = (input?: any): Promise<any> => call('getInicioProyectos', input); // home: docs/inicio.md
+export const getMiAgenda = (input?: any): Promise<any> => call('getMiAgenda', input); // Inicio → «Mi agenda»: docs/inicio.md
 export const getDealDocuments = (input?: any): Promise<any> => call('getDealDocuments', input);
 export const getDealPilares = (input?: any): Promise<any> => call('getDealPilares', input);
 export const getDeals = (input?: any): Promise<any> => call('getDeals', input);
