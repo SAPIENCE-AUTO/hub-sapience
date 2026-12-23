@@ -58,32 +58,12 @@ export function limpiarMensajesMientrasFuera(): void {
 const DING_URL = '/sounds/ding.mp3';
 const VOLUMEN_DING = 0.7;
 
-let _dingAudio: HTMLAudioElement | null = null;
-let _dingRoto = false; // el archivo no cargó o no se puede decodificar: de aquí en adelante suena el respaldo
+// El mp3 se toca con Web Audio (un búfer decodificado) y NO con un elemento <audio>. En el iPhone, todo <audio> que suena se registra como «música»:
+// aparece en la pantalla bloqueada y en el Centro de control como si fuera una canción, con botones de pausa y adelantar (Sergio lo vio el
+// 23-dic-2026). Además iOS ignora el volumen de un <audio>, así que el «desbloqueo en silencio» de antes en realidad sonaba. Web Audio no se
+// anuncia como música y su volumen sí se respeta. El sonido es el mismo mp3.
 
-function getDingAudio(): HTMLAudioElement | null {
-  if (typeof window === 'undefined' || _dingRoto) return null;
-  if (!_dingAudio) {
-    try {
-      const audio = new Audio(DING_URL);
-      audio.volume = VOLUMEN_DING;
-      audio.preload = 'auto';
-      audio.addEventListener('error', () => { _dingRoto = true; _dingAudio = null; });
-      // Fire-and-forget load so the browser caches it
-      audio.load();
-      _dingAudio = audio;
-    } catch {
-      _dingAudio = null;
-      _dingRoto = true;
-    }
-  }
-  return _dingAudio;
-}
-
-// Kick off preload immediately when the module is imported
-getDingAudio();
-
-// Un solo contexto de Web Audio para todos los respaldos: crear uno nuevo por cada aviso (como se hacía) se acumula y el navegador deja de dar más.
+// Un solo contexto de Web Audio para todo: crear uno nuevo por cada aviso se acumula y el navegador deja de dar más.
 let _ctx: AudioContext | null = null;
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -94,24 +74,37 @@ function getAudioContext(): AudioContext | null {
   return _ctx;
 }
 
+let _ding: AudioBuffer | null = null;
+let _dingCargando: Promise<AudioBuffer | null> | null = null;
+let _dingRoto = false; // el archivo no cargó o no se puede decodificar: de aquí en adelante suena el respaldo
+
+/** Baja y decodifica el mp3 una sola vez. Safari viejo solo acepta decodeAudioData con funciones, por eso se envuelve a mano. */
+function cargarDing(): Promise<AudioBuffer | null> {
+  if (_ding) return Promise.resolve(_ding);
+  if (_dingRoto) return Promise.resolve(null);
+  if (_dingCargando) return _dingCargando;
+  const ctx = getAudioContext();
+  if (!ctx || typeof fetch === 'undefined') { _dingRoto = true; return Promise.resolve(null); }
+  _dingCargando = fetch(DING_URL)
+    .then(r => { if (!r.ok) throw new Error(`ding ${r.status}`); return r.arrayBuffer(); })
+    .then(datos => new Promise<AudioBuffer>((ok, mal) => { ctx.decodeAudioData(datos, ok, mal); }))
+    .then(buf => { _ding = buf; return buf; })
+    .catch(() => { _dingRoto = true; return null; })
+    .finally(() => { _dingCargando = null; });
+  return _dingCargando;
+}
+
+// Se baja al cargar el módulo para que el primer aviso suene sin esperar (el contexto nace suspendido; eso no impide decodificar).
+if (typeof window !== 'undefined') void cargarDing();
+
 // ── Audio unlock ─────────────────────────────────────────────────────────────
 /**
- * Call this once after a user interaction (click, keypress, etc.) to unlock
- * the browser's autoplay policy for the ding audio.
- * Plays the singleton at volume 0 and immediately pauses — enough to satisfy Chrome.
- * También crea y despierta el contexto de Web Audio del respaldo, que solo se puede hacer con un gesto real.
+ * Llamar después de un gesto real (clic, tecla): el navegador solo deja despertar el contexto de Web Audio con un gesto.
+ * Ya no se toca nada «en silencio» para desbloquear (en el iPhone ese truco sonaba y además aparecía como música).
  */
 export function unlockAudio(): void {
   getAudioContext()?.resume().catch(() => {});
-  const audio = getDingAudio();
-  if (!audio) return;
-  try {
-    const prev = audio.volume;
-    audio.volume = 0;
-    audio.play()
-      .then(() => { audio.pause(); audio.currentTime = 0; audio.volume = prev; })
-      .catch(() => { audio.volume = prev; });
-  } catch { /* ignore */ }
+  void cargarDing();
 }
 
 // ── Audio playback ───────────────────────────────────────────────────────────
@@ -130,39 +123,38 @@ function nota(ctx: AudioContext, t: number, o: { de: number; a: number; barrido:
   osc.stop(t + o.dura);
 }
 
-function tocarRespaldo(): void {
+function tocarRespaldo(ctx: AudioContext): void {
   try {
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     const t = ctx.currentTime;
     nota(ctx, t, { de: 830, a: 600, barrido: 0.08, dura: 0.15, volumen: 0.45 }); // tono principal
     nota(ctx, t, { de: 1200, a: 900, barrido: 0.06, dura: 0.10, volumen: 0.17 }); // armónico
   } catch { /* ignore */ }
 }
 
+function tocarDing(ctx: AudioContext, buf: AudioBuffer): void {
+  try {
+    const fuente = ctx.createBufferSource();
+    const volumen = ctx.createGain();
+    volumen.gain.value = VOLUMEN_DING;
+    fuente.buffer = buf;
+    fuente.connect(volumen);
+    volumen.connect(ctx.destination);
+    fuente.start();
+  } catch {
+    tocarRespaldo(ctx);
+  }
+}
+
 /**
- * Plays the notification ding using the preloaded singleton Audio.
- * If the audio is already playing, rewinds to the start.
- * Si el archivo no cargó o no se puede reproducir, suena el respaldo generado con Web Audio (antes aquí no sonaba nada y solo quedaba un aviso en la consola).
- * Si lo que pasa es que el navegador bloquea el audio hasta que la persona toque la página (NotAllowedError), NO se sustituye por el respaldo: sonaría un tono
- * distinto del que eligió la persona y, con el mismo bloqueo, tampoco sonaría; para eso queda el sonido de la notificación del escritorio.
+ * Toca el mp3 del aviso con Web Audio. Si el archivo no cargó o no se puede decodificar, suena el respaldo (un tono simple) para que el chat no se quede mudo.
+ * Si el navegador todavía no deja sonar (la persona no ha tocado la página), no suena nada: para eso queda el sonido de la notificación del sistema.
  */
 export function playChatDing(): void {
-  const audio = getDingAudio();
-  if (!audio) { tocarRespaldo(); return; }
-  try {
-    audio.currentTime = 0;
-    const reproduccion = audio.play();
-    if (reproduccion && typeof reproduccion.catch === 'function') {
-      reproduccion.catch((err: unknown) => {
-        if ((err as { name?: string } | null)?.name === 'NotAllowedError') return;
-        tocarRespaldo();
-      });
-    }
-  } catch {
-    tocarRespaldo();
-  }
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  if (_ding) { tocarDing(ctx, _ding); return; }
+  void cargarDing().then(buf => { if (buf) tocarDing(ctx, buf); else tocarRespaldo(ctx); });
 }
 
 // ── Browser notification ─────────────────────────────────────────────────────

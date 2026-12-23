@@ -168,6 +168,39 @@ await prueba('en un grupo, el aviso lleva el nombre del grupo y abre esa convers
   assert.equal(mandados[0].aviso.canalDelChat, conv);
 });
 
+await prueba('en un chat directo (1 a 1) avisa a la otra persona aunque no la mencionen, con el texto del mensaje', async () => {
+  const conv = (await pg.query<{ id: string }>(
+    `insert into chat_conversations (conversation_name, type, members) values (null, 'DM', $1) returning id`,
+    [JSON.stringify(['ana@ejemplo.test', 'beto@ejemplo.test'])],
+  )).rows[0].id;
+  mandados = [];
+  await sendMessage.run({ channel: conv, content: '¿Tienes un minuto?' } as any, comoAna);
+  await esperar();
+  assert.ok(mandados.length > 0, 'no avisó en el directo');
+  assert.ok(!mandados.some((m) => m.endpoint.includes('ana-cel')), 'avisó a quien escribió');
+  assert.ok(mandados.some((m) => m.endpoint.includes('beto-cel')), 'no le llegó a Beto');
+  assert.equal(mandados[0].aviso.titulo, 'Ana López');
+  assert.equal(mandados[0].aviso.cuerpo, '¿Tienes un minuto?');
+  assert.equal(mandados[0].aviso.canalDelChat, conv);
+  // Con mención en el directo: un solo aviso por aparato, con «Te mencionó».
+  mandados = [];
+  await sendMessage.run({ channel: conv, content: '@Beto Ruiz mira esto' } as any, comoAna);
+  await esperar();
+  assert.equal(new Set(mandados.map((m) => m.endpoint)).size, mandados.length, 'avisó dos veces al mismo aparato');
+  assert.equal(mandados[0].aviso.cuerpo, 'Te mencionó: @Beto Ruiz mira esto');
+});
+
+await prueba('en un grupo sin mención no avisa al celular', async () => {
+  const conv = (await pg.query<{ id: string }>(
+    `insert into chat_conversations (conversation_name, type, members) values ('Equipo Dos', 'Group', $1) returning id`,
+    [JSON.stringify(['ana@ejemplo.test', 'beto@ejemplo.test'])],
+  )).rows[0].id;
+  mandados = [];
+  await sendMessage.run({ channel: conv, content: 'Hola equipo' } as any, comoAna);
+  await esperar();
+  assert.equal(mandados.length, 0);
+});
+
 await prueba('un aparato que ya no existe (410) se borra; otro error solo se cuenta', async () => {
   respuesta = (s) => (s.endpoint.includes('compartido') ? 410 : s.endpoint.includes('beto-cel') ? 500 : 201);
   registros.length = 0;

@@ -1,8 +1,15 @@
 # Avisos al celular (y a la computadora)
 
-Cuando alguien te menciona en el chat del Hub, te llega una notificación al celular o a la computadora **aunque tengas
-el Hub cerrado**. Por ahora solo avisan las menciones del chat (Sergio, 23 de diciembre de 2026: «de momento debería
-mandar notificación en las menciones del chat»). Los demás avisos se agregan sobre esta misma base.
+Cuando alguien te menciona en el chat del Hub, o te escribe en un chat directo (1 a 1), te llega una notificación al
+celular o a la computadora **aunque tengas el Hub cerrado**. Por ahora solo avisa el chat: las menciones (Sergio, 23 de
+diciembre de 2026: «de momento debería mandar notificación en las menciones del chat») y, desde el mismo día, los
+mensajes 1 a 1 aunque no te mencionen (Luis le escribió 1 a 1 y le llegó a Chrome pero no al celular). En los canales de
+proyecto y en los grupos solo avisa la mención, para que el celular no suene con cada mensaje. Los demás avisos se
+agregan sobre esta misma base.
+
+**Sonido del chat en el iPhone:** el mp3 se toca con Web Audio, no con un `<audio>`. Con `<audio>` el iPhone lo
+mostraba como una canción en la pantalla bloqueada y el Centro de control, e ignoraba el volumen
+(`src/lib/chatNotifications.ts`).
 
 Va encima del Hub instalable (`docs/app-instalable.md`): el service worker (`public/sw.js`) es el que recibe los avisos.
 
@@ -65,9 +72,9 @@ llaves obliga a cada aparato a volver a suscribirse; el Hub lo hace solo la pró
 
 ## Pruebas
 
-`server/scripts/test-avisos.ts` (19): las llaves que el Hub crea una sola vez y nunca entrega la privada, guardar el aparato con el correo de la sesión y pasarlo de persona, solo https,
+`server/scripts/test-avisos.ts` (21): las llaves que el Hub crea una sola vez y nunca entrega la privada, guardar el aparato con el correo de la sesión y pasarlo de persona, solo https,
 sin tablas no se manda nada, la mención avisa a quien mencionaron en todos sus aparatos (y no a quien escribe ni a quien
-no mencionaron), título de grupo, aparatos vencidos se borran, la dirección no sale en registros, «Probar», el service
+no mencionaron), en un directo avisa a la otra persona sin mención (un solo aviso si además la mencionan), en un grupo sin mención no avisa, título de grupo, aparatos vencidos se borran, la dirección no sale en registros, «Probar», el service
 worker (Hub cerrado, Hub a la vista, iPhone, tocar el aviso) y que el botón pida la suscripción directo en el toque.
 
 ## Pendiente

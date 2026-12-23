@@ -276,22 +276,31 @@ export default createEndpoint({
 
       console.log('[sendMessage][user-notify]', { channel: input.channel, recipients: recipientEmails.length, mentions: mentionCount });
 
-      // Aviso al celular (o a la computadora) de quien mencionaron, aunque tenga el Hub cerrado (docs/avisos.md). Mismo título y texto que la
-      // notificación del escritorio. No se espera: el mensaje ya quedó guardado y avisar nunca debe frenar ni tumbar el envío.
-      if (mencionados.length > 0) {
+      // Aviso al celular (o a la computadora), aunque tenga el Hub cerrado (docs/avisos.md), a quien mencionaron y, en un chat directo (1 a 1), a la otra
+      // persona aunque no la mencionen (Sergio, 23-dic-2026: Luis le escribió 1 a 1 y no le llegó al celular). Los canales y los grupos siguen avisando
+      // solo con mención. Mismo título y texto que la notificación del escritorio. No se espera: el mensaje ya quedó guardado y avisar nunca debe
+      // frenar ni tumbar el envío.
+      const mencionadosMin = new Set(mencionados.map((e) => e.toLowerCase()));
+      const directos = resolvedAsConv && resolvedConvType === 'DM'
+        ? recipientEmails.filter((e) => !mencionadosMin.has(e.toLowerCase()))
+        : [];
+      const avisarAlCelular = (correos: string[], conMencion: boolean) => {
+        if (correos.length === 0) return;
         const { titulo, cuerpo } = construirNotificacion({
           channel: input.channel,
           senderName,
-          hasMention: true,
+          hasMention: conMencion,
           contentPreview,
           isConversation: resolvedAsConv,
           conversationType: resolvedConvType,
           conversationName: resolvedConvName,
         });
-        void avisarA(mencionados, { titulo, cuerpo, etiqueta: `chat-${input.channel}`, canalDelChat: input.channel })
-          .then((r) => console.log('[sendMessage][avisos]', { mencionados: mencionados.length, ...r }))
+        void avisarA(correos, { titulo, cuerpo, etiqueta: `chat-${input.channel}`, canalDelChat: input.channel })
+          .then((r) => console.log('[sendMessage][avisos]', { [conMencion ? 'mencionados' : 'directo']: correos.length, ...r }))
           .catch(() => { /* avisarA no truena; por si acaso */ });
-      }
+      };
+      avisarAlCelular(mencionados, true);
+      avisarAlCelular(directos, false);
     } catch (err) {
       console.error('[sendMessage][user-notify failed]', {
         message: err instanceof Error ? err.message : String(err),
