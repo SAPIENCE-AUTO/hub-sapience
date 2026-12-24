@@ -11,6 +11,16 @@ import {
   CreditCard, BarChart3, PieChart, LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, Settings, Upload, Menu, ListTodo, Sparkles, Video, Target, HandCoins, Users, Layers,
 } from 'lucide-react';
 import { SharpliIcon } from './SharpliIcon';
+// Íconos de dos tonos (Phosphor, ya viene en react-icons) para el menú: uno distinto para cada página y un color por bloque, para ubicar
+// cada bloque sin leer (Sergio, 24-dic-2026: «los íconos de cada bloque del hub algunos se repiten... podrían ser más lindos»).
+import {
+  PiHouseDuotone, PiChatsCircleDuotone, PiUserCircleDuotone, PiListChecksDuotone, PiGaugeDuotone, PiTargetDuotone,
+  PiHandshakeDuotone, PiBriefcaseDuotone, PiChartBarDuotone, PiPresentationChartDuotone, PiCalculatorDuotone, PiAddressBookDuotone,
+  PiColumnsDuotone, PiSparkleDuotone, PiCompassDuotone, PiKanbanDuotone, PiUserFocusDuotone, PiMicrophoneDuotone,
+  PiBuildingsDuotone, PiShoppingCartDuotone, PiTruckDuotone, PiCreditCardDuotone, PiHandCoinsDuotone, PiBankDuotone,
+  PiInvoiceDuotone, PiCoinsDuotone, PiReceiptDuotone, PiWalletDuotone, PiChartPieSliceDuotone, PiChartLineUpDuotone,
+  PiSquaresFourDuotone, PiTableDuotone, PiGearSixDuotone, PiCloudArrowUpDuotone,
+} from 'react-icons/pi';
 import hubMark from '../assets/hub-mark.svg';
 import { useProject } from '../context/ProjectContext';
 import { useAuth } from 'zite-auth-sdk';
@@ -70,7 +80,10 @@ function layoutAvatarGradient(email?: string): React.CSSProperties {
 }
 
 type Project = GetProjectsOutputType['projects'][0];
-type LucideIcon = React.ComponentType<{ className?: string }>;
+type LucideIcon = React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+
+/** Oro del Hub para Inicio y Chat, arriba del menú. */
+export const COLOR_INICIO = '#E3B23C';
 
 export interface NavItem {
   to: string;
@@ -91,6 +104,9 @@ export interface NavSection {
   id: string;
   label: string;
   icon: LucideIcon;
+  /** Color del bloque (íconos y título): `color` sobre el menú oscuro; `colorEnClaro`, más fuerte, sobre fondo blanco (menú del celular). */
+  color: string;
+  colorEnClaro: string;
   roles: string[];
   items: NavItem[];
 }
@@ -101,87 +117,104 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     id: 'personal',
     label: 'Personal',
-    icon: ListTodo,
+    icon: PiUserCircleDuotone,
+    color: '#B9C6D8',
+    colorEnClaro: '#5B6B80',
     roles: ALL_ROLES,
     items: [
-      { to: '/mis-pendientes', icon: ListTodo, label: 'Mis Pendientes', emails: ['sergio@sapience.com.mx'] },
+      { to: '/mis-pendientes', icon: PiListChecksDuotone, label: 'Mis Pendientes', emails: ['sergio@sapience.com.mx'] },
     ],
   },
   {
     id: 'indicadores',
     label: 'Indicadores',
-    icon: Target,
+    icon: PiGaugeDuotone,
+    color: '#F2A65A',
+    colorEnClaro: '#C2620E',
     roles: ALL_ROLES,
     items: [
       // Solo Sergio (oct 2026): metas e indicadores de cada área; hoy solo Reclutamiento. El candado real está en el servidor.
-      { to: '/indicadores', icon: Target, label: 'Metas por área', emails: ['sergio@sapience.com.mx'] },
+      { to: '/indicadores', icon: PiTargetDuotone, label: 'Metas por área', emails: ['sergio@sapience.com.mx'] },
     ],
   },
   {
     id: 'comercial',
     label: 'Comercial',
-    icon: TrendingUp,
+    icon: PiHandshakeDuotone,
+    color: '#E3B23C',
+    colorEnClaro: '#A67A06',
     roles: ALL_ROLES,
     items: [
-      { to: '/comercial/crm',          icon: Briefcase,       label: 'CRM / Deals' },
-      { to: '/comercial/dashboard',    icon: BarChart3,       label: 'Dashboard comercial' },
-      { to: '/comercial/tablero',      icon: LayoutDashboard, label: 'Tablero comercial', emails: TABLERO_EMAILS },
-      { to: '/comercial/cotizaciones', icon: FileSpreadsheet, label: 'Cotizaciones' },
+      { to: '/comercial/crm',          icon: PiBriefcaseDuotone, label: 'CRM / Deals' },
+      { to: '/comercial/dashboard',    icon: PiChartBarDuotone, label: 'Dashboard comercial' },
+      { to: '/comercial/tablero',      icon: PiPresentationChartDuotone, label: 'Tablero comercial', emails: TABLERO_EMAILS },
+      { to: '/comercial/cotizaciones', icon: PiCalculatorDuotone, label: 'Cotizaciones' },
       // Razones sociales, condiciones de cobro y contactos de cada cliente; Cobranza lee de aquí. Mismo criterio de acceso que Cobranza (el candado real está en el servidor).
-      { to: '/comercial/clientes',     icon: Users,           label: 'Clientes', roles: ['Owner'], purchaseLevels: ['Finanzas'], emails: [...COBRANZA_TAMBIEN_PARA] },
+      { to: '/comercial/clientes',     icon: PiAddressBookDuotone, label: 'Clientes', roles: ['Owner'], purchaseLevels: ['Finanzas'], emails: [...COBRANZA_TAMBIEN_PARA] },
       // Pilares (unidades de negocio): cada deal repartido entre Cualitativo, Cuantitativo, Digital… para ver la rentabilidad de cada uno. Solo Owner o Socio (el candado real está en el servidor).
-      { to: '/comercial/pilares',      icon: Layers,          label: 'Pilares', roles: ['Owner', 'Socio'] },
-      { to: '/comercial/analisis-ia',  icon: Sparkles,        label: 'Análisis IA', roles: ['Owner'] },
+      { to: '/comercial/pilares',      icon: PiColumnsDuotone, label: 'Pilares', roles: ['Owner', 'Socio'] },
+      { to: '/comercial/analisis-ia',  icon: PiSparkleDuotone, label: 'Análisis IA', roles: ['Owner'] },
     ],
   },
   {
     id: 'operacion',
     label: 'Operación',
-    icon: Building2,
+    icon: PiCompassDuotone,
+    color: '#5CC8BA',
+    colorEnClaro: '#11867A',
     roles: ALL_ROLES,
     items: [
-      { to: '/operacion/proyectos', icon: FolderKanban, label: 'Proyectos' },
+      { to: '/operacion/proyectos', icon: PiKanbanDuotone, label: 'Proyectos' },
       // Reservorio del equipo de reclutamiento: dónde se ha preguntado por una marca o tema y qué contestó la gente. Por ahora solo Sergio; se abre a todos con BUSCADOR_SOLO_PARA = null (lib/busqueda/acceso.ts).
-      { to: '/operacion/buscar-gente', icon: Search, label: 'Buscar gente', ...(BUSCADOR_SOLO_PARA ? { emails: BUSCADOR_SOLO_PARA } : {}) },
-      { to: '/notetaker', icon: Video, label: 'Notetaker' },
+      { to: '/operacion/buscar-gente', icon: PiUserFocusDuotone, label: 'Buscar gente', ...(BUSCADOR_SOLO_PARA ? { emails: BUSCADOR_SOLO_PARA } : {}) },
+      { to: '/notetaker', icon: PiMicrophoneDuotone, label: 'Notetaker' },
       { to: '/sharpli', icon: SharpliIcon, label: 'Sharpli' },
     ],
   },
   {
     id: 'admin',
     label: 'Administración',
-    icon: ReceiptText,
+    icon: PiBuildingsDuotone,
+    color: '#9DB2F5',
+    colorEnClaro: '#3D5BC9',
     roles: ALL_ROLES,
     items: [
-      { to: '/admin/ordenes',     icon: ShoppingCart, label: 'Órdenes de compra' },
-      { to: '/admin/proveedores', icon: Truck,        label: 'Proveedores' },
-      { to: '/admin/pagos',       icon: CreditCard,   label: 'Pagos a proveedores' },
-      { to: '/admin/pagos-management', icon: HandCoins, label: 'Pagos de management', emails: ['sergio@sapience.com.mx'] },
-      { to: '/admin/facturas-proveedores', icon: ReceiptText, label: 'Facturas de proveedores' },
-      { to: '/admin/cobranza',    icon: FileText,     label: 'Cobranza', roles: ['Owner'], purchaseLevels: ['Finanzas'], emails: [...COBRANZA_TAMBIEN_PARA] },
-      { to: '/admin/gastos',      icon: ReceiptText,  label: 'Comprobación de gastos' },
+      { to: '/admin/ordenes',     icon: PiShoppingCartDuotone, label: 'Órdenes de compra' },
+      { to: '/admin/proveedores', icon: PiTruckDuotone, label: 'Proveedores' },
+      { to: '/admin/pagos',       icon: PiCreditCardDuotone, label: 'Pagos a proveedores' },
+      { to: '/admin/pagos-management', icon: PiHandCoinsDuotone, label: 'Pagos de management', emails: ['sergio@sapience.com.mx'] },
+      { to: '/admin/facturas-proveedores', icon: PiInvoiceDuotone, label: 'Facturas de proveedores' },
+      { to: '/admin/cobranza',    icon: PiCoinsDuotone, label: 'Cobranza', roles: ['Owner'], purchaseLevels: ['Finanzas'], emails: [...COBRANZA_TAMBIEN_PARA] },
+      { to: '/admin/gastos',      icon: PiReceiptDuotone, label: 'Comprobación de gastos' },
     ],
   },
   {
     id: 'finanzas',
     label: 'Finanzas',
-    icon: DollarSign,
+    icon: PiWalletDuotone,
+    color: '#6FD39A',
+    colorEnClaro: '#1E8E55',
     roles: ALL_ROLES,
     items: [
-      { to: '/finanzas/costos',    icon: PieChart,    label: 'Costos por proyecto' },
-      { to: '/finanzas/dashboard', icon: BarChart3,   label: 'Dashboard financiero' },
+      { to: '/finanzas/costos',    icon: PiChartPieSliceDuotone, label: 'Costos por proyecto' },
+      { to: '/finanzas/dashboard', icon: PiChartLineUpDuotone, label: 'Dashboard financiero' },
     ],
   },
   {
     id: 'otros',
     label: 'Otros',
-    icon: LayoutGrid,
+    icon: PiSquaresFourDuotone,
+    color: '#B9C6D8',
+    colorEnClaro: '#5B6B80',
     roles: ALL_ROLES,
     items: [
-      { to: '/tableros', icon: LayoutGrid, label: 'Tableros flexibles' },
+      { to: '/tableros', icon: PiTableDuotone, label: 'Tableros flexibles' },
     ],
   },
 ];
+
+/** El bloque de cada página del menú (para pintar su ícono en el menú cerrado, donde no se ven los bloques). */
+const COLOR_DE_RUTA = new Map(NAV_SECTIONS.flatMap(s => s.items.map(i => [i.to, s] as const)));
 
 // ── Chat badge helpers ────────────────────────────────────────────────────────
 // DM conversations have UUID-format IDs (not project codes like "BRIDGE")
@@ -303,8 +336,8 @@ function SidebarSection({
         onClick={onToggle}
         className="w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-sidebar-foreground/50 hover:text-sidebar-foreground/80 transition-colors group"
       >
-        <Icon className="w-3.5 h-3.5 flex-shrink-0" />
-        <span className="text-[10px] font-bold uppercase tracking-widest flex-1 text-left">
+        <Icon className="w-4 h-4 flex-shrink-0" style={{ color: section.color }} />
+        <span className="text-[10px] font-bold uppercase tracking-widest flex-1 text-left" style={{ color: section.color }}>
           {section.label}
         </span>
         {!isOpen && sectionBadgeCount > 0 && (
@@ -335,12 +368,17 @@ function SidebarSection({
                   }`
                 }
               >
-                <ItemIcon className="w-3.5 h-3.5 flex-shrink-0" />
-                <span className="truncate flex-1">{item.label}</span>
-                {badgeCount > 0 && (
-                  <span className="ml-auto min-w-[18px] h-[18px] rounded-full bg-destructive text-destructive-foreground text-[9px] font-bold flex items-center justify-center px-1">
-                    {badgeCount > 9 ? '9+' : badgeCount}
-                  </span>
+                {({ isActive }) => (
+                  <>
+                    {/* El ícono lleva el color de su bloque; el de la página abierta queda blanco, como su texto. */}
+                    <ItemIcon className="w-4 h-4 flex-shrink-0" style={isActive ? undefined : { color: section.color }} />
+                    <span className="truncate flex-1">{item.label}</span>
+                    {badgeCount > 0 && (
+                      <span className="ml-auto min-w-[18px] h-[18px] rounded-full bg-destructive text-destructive-foreground text-[9px] font-bold flex items-center justify-center px-1">
+                        {badgeCount > 9 ? '9+' : badgeCount}
+                      </span>
+                    )}
+                  </>
                 )}
               </NavLink>
             );
@@ -857,7 +895,7 @@ export default function Layout() {
       const item = section.items.find(i => location.pathname.startsWith(i.to));
       if (item) return item.label;
     }
-    if (location.pathname === '/dashboard') return 'Dashboard';
+    if (location.pathname === '/dashboard') return 'Inicio';
     if (location.pathname === '/configuracion') return 'Configuración';
     return 'OpsHub';
   };
@@ -992,8 +1030,8 @@ export default function Layout() {
                       }`
                     }
                   >
-                    <LayoutDashboard className="w-4 h-4 flex-shrink-0" />
-                    <span>Dashboard</span>
+                    <PiHouseDuotone className="w-[18px] h-[18px] flex-shrink-0" style={{ color: COLOR_INICIO }} />
+                    <span>Inicio</span>
                   </NavLink>
                 )}
 
@@ -1006,7 +1044,7 @@ export default function Layout() {
                         : 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
                     }`}
                   >
-                    <MessageSquare className="w-4 h-4 flex-shrink-0" />
+                    <PiChatsCircleDuotone className="w-[18px] h-[18px] flex-shrink-0" style={{ color: COLOR_INICIO }} />
                     <span>Chat</span>
                     {unreadTotal > 0 && (
                       <span className={`ml-auto min-w-[18px] h-[18px] rounded-full text-[9px] font-bold flex items-center justify-center px-1 ${hasMentionOrDM ? 'bg-destructive text-destructive-foreground' : 'bg-muted-foreground/50 text-background'}`}>
@@ -1044,7 +1082,7 @@ export default function Layout() {
                         }`
                       }
                     >
-                      <Settings className="w-4 h-4 flex-shrink-0" />
+                      <PiGearSixDuotone className="w-[18px] h-[18px] flex-shrink-0" />
                       <span>Configuración</span>
                     </NavLink>
                   </>
@@ -1060,7 +1098,7 @@ export default function Layout() {
                       }`
                     }
                   >
-                    <Upload className="w-4 h-4 flex-shrink-0" />
+                    <PiCloudArrowUpDuotone className="w-[18px] h-[18px] flex-shrink-0" />
                     <span>Importar datos</span>
                   </NavLink>
                 )}
@@ -1083,10 +1121,10 @@ export default function Layout() {
                           }`
                         }
                       >
-                        <LayoutDashboard className="w-4 h-4" />
+                        <PiHouseDuotone className="w-[18px] h-[18px]" style={{ color: COLOR_INICIO }} />
                       </NavLink>
                     </TooltipTrigger>
-                    <TooltipContent side="right">Dashboard</TooltipContent>
+                    <TooltipContent side="right">Inicio</TooltipContent>
                   </Tooltip>
                 )}
 
@@ -1101,7 +1139,7 @@ export default function Layout() {
                             : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
                         }`}
                       >
-                        <MessageSquare className="w-4 h-4" />
+                        <PiChatsCircleDuotone className="w-[18px] h-[18px]" style={{ color: COLOR_INICIO }} />
                         {unreadTotal > 0 && (
                           <span className={`absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] rounded-full text-[8px] font-bold flex items-center justify-center px-0.5 ${hasMentionOrDM ? 'bg-destructive text-destructive-foreground' : 'bg-muted-foreground/50 text-background'}`}>
                             {unreadTotal > 9 ? '9+' : unreadTotal}
@@ -1131,11 +1169,15 @@ export default function Layout() {
                             }`
                           }
                         >
-                          <Icon className="w-4 h-4" />
-                          {itemBadge > 0 && (
-                            <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] rounded-full bg-destructive text-destructive-foreground text-[8px] font-bold flex items-center justify-center px-0.5">
-                              {itemBadge > 9 ? '9+' : itemBadge}
-                            </span>
+                          {({ isActive }) => (
+                            <>
+                              <Icon className="w-[18px] h-[18px]" style={isActive ? undefined : { color: COLOR_DE_RUTA.get(item.to)?.color }} />
+                              {itemBadge > 0 && (
+                                <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] rounded-full bg-destructive text-destructive-foreground text-[8px] font-bold flex items-center justify-center px-0.5">
+                                  {itemBadge > 9 ? '9+' : itemBadge}
+                                </span>
+                              )}
+                            </>
                           )}
                         </NavLink>
                       </TooltipTrigger>
@@ -1159,7 +1201,7 @@ export default function Layout() {
                             }`
                           }
                         >
-                          <Settings className="w-4 h-4" />
+                          <PiGearSixDuotone className="w-[18px] h-[18px]" />
                         </NavLink>
                       </TooltipTrigger>
                       <TooltipContent side="right">Configuración</TooltipContent>
@@ -1179,7 +1221,7 @@ export default function Layout() {
                           }`
                         }
                       >
-                        <Upload className="w-4 h-4" />
+                        <PiCloudArrowUpDuotone className="w-[18px] h-[18px]" />
                       </NavLink>
                     </TooltipTrigger>
                     <TooltipContent side="right">Importar datos</TooltipContent>
@@ -1367,8 +1409,8 @@ export default function Layout() {
                   return (
                     <div key={section.id} className="mb-0.5">
                       <div className="flex items-center gap-2 px-3 py-1.5 text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
-                        <SIcon className="w-3.5 h-3.5" />
-                        {section.label}
+                        <SIcon className="w-4 h-4" style={{ color: section.colorEnClaro }} />
+                        <span style={{ color: section.colorEnClaro }}>{section.label}</span>
                       </div>
                       <div className="space-y-0.5">
                         {visibleItems.map(item => {
@@ -1377,10 +1419,14 @@ export default function Layout() {
                           return (
                             <NavLink key={item.to} to={item.to} onClick={() => setMoreSheetOpen(false)}
                               className={({ isActive }) => `flex items-center gap-3 pl-8 pr-3 py-2 rounded-lg text-sm transition-colors ${isActive ? 'bg-primary/10 text-primary font-medium' : 'text-foreground/80 hover:bg-muted'}`}>
-                              <IIcon className="w-4 h-4 flex-shrink-0" />
-                              <span className="flex-1">{item.label}</span>
-                              {badge > 0 && (
-                                <span className="min-w-[18px] h-[18px] rounded-full bg-destructive text-destructive-foreground text-[9px] font-bold flex items-center justify-center px-1">{badge}</span>
+                              {({ isActive }) => (
+                                <>
+                                  <IIcon className="w-[18px] h-[18px] flex-shrink-0" style={isActive ? undefined : { color: section.colorEnClaro }} />
+                                  <span className="flex-1">{item.label}</span>
+                                  {badge > 0 && (
+                                    <span className="min-w-[18px] h-[18px] rounded-full bg-destructive text-destructive-foreground text-[9px] font-bold flex items-center justify-center px-1">{badge}</span>
+                                  )}
+                                </>
                               )}
                             </NavLink>
                           );
@@ -1395,7 +1441,7 @@ export default function Layout() {
                     <div className="border-t border-border my-2" />
                     <NavLink to="/configuracion" onClick={() => setMoreSheetOpen(false)}
                       className={({ isActive }) => `flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors ${isActive ? 'bg-primary/10 text-primary font-medium' : 'text-foreground/80 hover:bg-muted'}`}>
-                      <Settings className="w-4 h-4 flex-shrink-0" />
+                      <PiGearSixDuotone className="w-[18px] h-[18px] flex-shrink-0" />
                       <span>Configuración</span>
                     </NavLink>
                   </>
@@ -1403,7 +1449,7 @@ export default function Layout() {
                 {(user.role === 'Owner' || user.role === 'Socio') && (
                   <NavLink to="/admin/importar" onClick={() => setMoreSheetOpen(false)}
                     className={({ isActive }) => `flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors ${isActive ? 'bg-primary/10 text-primary font-medium' : 'text-foreground/80 hover:bg-muted'}`}>
-                    <Upload className="w-4 h-4 flex-shrink-0" />
+                    <PiCloudArrowUpDuotone className="w-[18px] h-[18px] flex-shrink-0" />
                     <span>Importar datos</span>
                   </NavLink>
                 )}
@@ -1434,8 +1480,8 @@ export default function Layout() {
                 onClick={() => setChatOpen(false)}
                 className={({ isActive }) => `flex flex-col items-center gap-0.5 px-2 py-2.5 flex-1 min-w-0 transition-colors ${isActive ? 'text-primary' : 'text-muted-foreground'}`}
               >
-                <LayoutDashboard className="w-5 h-5" />
-                <span className="text-[10px] font-medium">Dashboard</span>
+                <PiHouseDuotone className="w-6 h-6" />
+                <span className="text-[10px] font-medium">Inicio</span>
               </NavLink>
             )}
             {checkPageVisible('/chat') && (
@@ -1444,7 +1490,7 @@ export default function Layout() {
                 className={`flex flex-col items-center gap-0.5 px-2 py-2.5 flex-1 min-w-0 relative transition-colors ${chatOpen ? 'text-primary' : 'text-muted-foreground'}`}
               >
                 <div className="relative">
-                  <MessageSquare className="w-5 h-5" />
+                  <PiChatsCircleDuotone className="w-6 h-6" />
                   {unreadTotal > 0 && (
                     <span className={`absolute -top-1 -right-2 min-w-[14px] h-[14px] rounded-full text-[8px] font-bold flex items-center justify-center px-0.5 ${hasMentionOrDM ? 'bg-destructive text-destructive-foreground' : 'bg-muted-foreground/60 text-background'}`}>
                       {unreadTotal > 9 ? '9+' : unreadTotal}
@@ -1459,7 +1505,7 @@ export default function Layout() {
                 onClick={() => setChatOpen(false)}
                 className={({ isActive }) => `flex flex-col items-center gap-0.5 px-2 py-2.5 flex-1 min-w-0 transition-colors ${isActive ? 'text-primary' : 'text-muted-foreground'}`}
               >
-                <FolderKanban className="w-5 h-5" />
+                <PiKanbanDuotone className="w-6 h-6" />
                 <span className="text-[10px] font-medium">Proyectos</span>
               </NavLink>
             )}
@@ -1467,7 +1513,7 @@ export default function Layout() {
               onClick={() => { setChatOpen(false); setMoreSheetOpen(true); }}
               className={`flex flex-col items-center gap-0.5 px-2 py-2.5 flex-1 min-w-0 transition-colors ${moreSheetOpen ? 'text-primary' : 'text-muted-foreground'}`}
             >
-              <LayoutGrid className="w-5 h-5" />
+              <PiSquaresFourDuotone className="w-6 h-6" />
               <span className="text-[10px] font-medium">Más</span>
             </button>
           </div>

@@ -15,7 +15,7 @@ export const PAGE_SECTIONS_DEF: PageSectionDef[] = [
     id: 'general',
     label: 'General',
     pages: [
-      { key: 'Dashboard',  label: 'Dashboard', route: '/dashboard' },
+      { key: 'Dashboard',  label: 'Inicio', route: '/dashboard' },
       { key: 'Chat',       label: 'Chat',      route: '/chat' },
     ],
   },

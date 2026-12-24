@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { LayoutDashboard, MessageSquare, Settings, Upload } from 'lucide-react';
+import { Settings } from 'lucide-react';
+import { PiHouseDuotone, PiChatsCircleDuotone, PiGearSixDuotone, PiCloudArrowUpDuotone } from 'react-icons/pi';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getAppSettings } from 'zite-endpoints-sdk';
-import { NAV_SECTIONS, canSeeSection, canSeeItem, type UserWithAccess, type NavItem } from './Layout';
+import { NAV_SECTIONS, COLOR_INICIO, canSeeSection, canSeeItem, type UserWithAccess, type NavItem } from './Layout';
 import { isPageVisible } from '../lib/pageVisibility';
 
 type PreviewUser = UserWithAccess & {
@@ -17,11 +18,11 @@ interface Props {
   onClose: () => void;
 }
 
-function Row({ item, indent }: { item: Pick<NavItem, 'icon' | 'label'>; indent?: boolean }) {
+function Row({ item, indent, color }: { item: Pick<NavItem, 'icon' | 'label'>; indent?: boolean; color?: string }) {
   const Icon = item.icon;
   return (
     <div className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-sidebar-foreground/80 ${indent ? 'pl-7' : ''}`}>
-      <Icon className="h-4 w-4 flex-shrink-0" />
+      <Icon className="h-[18px] w-[18px] flex-shrink-0" style={color ? { color } : undefined} />
       <span>{item.label}</span>
     </div>
   );
@@ -58,8 +59,8 @@ export default function NavPreviewDialog({ user, open, onClose }: Props) {
         </DialogHeader>
 
         <div className="max-h-[60vh] space-y-0.5 overflow-y-auto bg-sidebar px-2 py-3">
-          {checkVisible('/dashboard') && <Row item={{ icon: LayoutDashboard, label: 'Dashboard' }} />}
-          {checkVisible('/chat') && <Row item={{ icon: MessageSquare, label: 'Chat' }} />}
+          {checkVisible('/dashboard') && <Row item={{ icon: PiHouseDuotone, label: 'Inicio' }} color={COLOR_INICIO} />}
+          {checkVisible('/chat') && <Row item={{ icon: PiChatsCircleDuotone, label: 'Chat' }} color={COLOR_INICIO} />}
 
           <div className="my-2 border-t border-sidebar-border" />
 
@@ -68,10 +69,10 @@ export default function NavPreviewDialog({ user, open, onClose }: Props) {
             if (items.length === 0) return null;
             return (
               <div key={section.id} className="mb-1">
-                <div className="flex items-center gap-2 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-sidebar-foreground/50">
-                  <section.icon className="h-3.5 w-3.5" /> {section.label}
+                <div className="flex items-center gap-2 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide" style={{ color: section.color }}>
+                  <section.icon className="h-4 w-4" style={{ color: section.color }} /> {section.label}
                 </div>
-                {items.map(item => <Row key={item.to} item={item} indent />)}
+                {items.map(item => <Row key={item.to} item={item} indent color={section.color} />)}
               </div>
             );
           })}
@@ -79,10 +80,10 @@ export default function NavPreviewDialog({ user, open, onClose }: Props) {
           {canSeeSettings && (
             <>
               <div className="my-2 border-t border-sidebar-border" />
-              <Row item={{ icon: Settings, label: 'Configuración' }} />
+              <Row item={{ icon: PiGearSixDuotone, label: 'Configuración' }} />
             </>
           )}
-          {canSeeImport && <Row item={{ icon: Upload, label: 'Importar datos' }} />}
+          {canSeeImport && <Row item={{ icon: PiCloudArrowUpDuotone, label: 'Importar datos' }} />}
         </div>
 
         <p className="border-t px-4 py-3 text-[11px] leading-snug text-muted-foreground">
