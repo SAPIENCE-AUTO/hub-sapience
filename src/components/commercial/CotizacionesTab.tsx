@@ -126,8 +126,8 @@ export default function CotizacionesTab({ dealId, dealCurrency, dealClientPrice,
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <span className="text-sm text-muted-foreground">
-          {cotizaciones.length} cotizacion{cotizaciones.length !== 1 ? 'es' : ''}
-          {included.length > 0 && ` · ${included.length} incluida${included.length !== 1 ? 's' : ''}`}
+          {cotizaciones.length} {cotizaciones.length !== 1 ? 'cotizaciones' : 'cotización'}
+          {included.length > 0 && `, ${included.length} incluida${included.length !== 1 ? 's' : ''}`}
         </span>
         <Button size="sm" onClick={openNew} className="gap-1.5"><Plus className="w-4 h-4" /> Nueva cotización</Button>
       </div>
@@ -151,7 +151,7 @@ export default function CotizacionesTab({ dealId, dealCurrency, dealClientPrice,
           <div className="px-4 py-3 space-y-3 border-t border-primary/20">
             <div className="flex items-center justify-between">
               <span className="text-sm font-medium text-muted-foreground">
-                Costo total incluido ({included.length} cotizacion{included.length !== 1 ? 'es' : ''})
+                Costo total incluido ({included.length} {included.length !== 1 ? 'cotizaciones' : 'cotización'})
               </span>
               <span className="text-base font-bold" style={{ color: 'hsl(var(--primary))' }}>
                 {fmtMoneyFull(includedTotal, defaultSym)}
@@ -243,7 +243,8 @@ export default function CotizacionesTab({ dealId, dealCurrency, dealClientPrice,
               }`}
               onClick={() => openView(c)}
             >
-              <div className="flex items-start justify-between gap-2">
+              {/* En el celular los botones van en su propia fila, debajo del nombre y los montos, para que no se encimen. */}
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     {isApproved && <CheckCircle2 className="w-4 h-4 flex-shrink-0" style={{ color: 'hsl(var(--chart-2))' }} />}
@@ -259,28 +260,30 @@ export default function CotizacionesTab({ dealId, dealCurrency, dealClientPrice,
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 flex-shrink-0" onClick={e => e.stopPropagation()}>
-                  <div className="flex items-center gap-1.5 mr-1">
+                <div className="flex items-center justify-between sm:justify-end gap-2 flex-shrink-0 border-t border-black/5 dark:border-white/10 pt-2 sm:border-0 sm:pt-0" onClick={e => e.stopPropagation()}>
+                  <label className="flex items-center gap-1.5 mr-1">
                     <span className="text-xs text-muted-foreground">Incluida</span>
                     <Switch
                       checked={isIncluded}
                       onCheckedChange={v => handleToggleIncluded(c, v)}
                     />
-                  </div>
-                  {!isApproved && (
-                    <Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={() => handleApprove(c)}>
-                      <CheckCircle2 className="w-3 h-3" /> Aprobar
+                  </label>
+                  <div className="flex items-center gap-1 sm:gap-2">
+                    {!isApproved && (
+                      <Button size="sm" variant="outline" className="h-9 sm:h-7 text-xs gap-1" onClick={() => handleApprove(c)}>
+                        <CheckCircle2 className="w-3 h-3" /> Aprobar
+                      </Button>
+                    )}
+                    <Button size="icon" variant="ghost" className="h-9 w-9 sm:h-7 sm:w-7" onClick={() => openEdit(c)} aria-label="Editar cotización">
+                      <Pencil className="w-4 h-4 sm:w-3 sm:h-3" />
                     </Button>
-                  )}
-                  <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openEdit(c)}>
-                    <Pencil className="w-3 h-3" />
-                  </Button>
-                  <Button size="icon" variant="ghost" className="h-7 w-7" disabled={duplicatingId === c.id} onClick={e => { e.stopPropagation(); handleDuplicate(c.id); }}>
-                    {duplicatingId === c.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Copy className="w-3 h-3" />}
-                  </Button>
-                  <Button size="icon" variant="ghost" className="h-7 w-7 text-destructive" onClick={() => setDeletingId(c.id)}>
-                    <Trash2 className="w-3 h-3" />
-                  </Button>
+                    <Button size="icon" variant="ghost" className="h-9 w-9 sm:h-7 sm:w-7" disabled={duplicatingId === c.id} onClick={e => { e.stopPropagation(); handleDuplicate(c.id); }} aria-label="Duplicar cotización">
+                      {duplicatingId === c.id ? <Loader2 className="w-4 h-4 sm:w-3 sm:h-3 animate-spin" /> : <Copy className="w-4 h-4 sm:w-3 sm:h-3" />}
+                    </Button>
+                    <Button size="icon" variant="ghost" className="h-9 w-9 sm:h-7 sm:w-7 text-destructive" onClick={() => setDeletingId(c.id)} aria-label="Eliminar cotización">
+                      <Trash2 className="w-4 h-4 sm:w-3 sm:h-3" />
+                    </Button>
+                  </div>
                 </div>
               </div>
             </div>

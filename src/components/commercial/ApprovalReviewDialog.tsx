@@ -62,8 +62,10 @@ function RubroAccordionItem({
               onCheckedChange={() => onToggleAll(allSelected)}
             />
           </div>
+          {/* En el celular los responsables van debajo del nombre del rubro. */}
+          <div className="min-w-0 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 text-left">
           <span className="font-semibold text-sm truncate">{rubro.rubroName}</span>
-          <div className="flex items-center gap-1 flex-wrap flex-shrink-0">
+          <div className="flex items-center gap-1 flex-wrap sm:flex-shrink-0">
             {rubro.users.length > 0 ? rubro.users.map(u => (
               <Badge key={u.id} variant="secondary" className="text-[10px] gap-1 py-0 px-1.5">
                 <User className="w-2.5 h-2.5" />{u.name}
@@ -72,6 +74,7 @@ function RubroAccordionItem({
               <span className="text-[10px] text-muted-foreground italic">Sin responsable</span>
             )}
           </div>
+          </div>
           <span className="ml-auto text-xs font-semibold tabular-nums flex-shrink-0 text-primary">
             {fmtAmt(subtotal, currency)}
           </span>
@@ -79,12 +82,13 @@ function RubroAccordionItem({
       </AccordionTrigger>
       <AccordionContent className="px-4 pb-3 pt-0">
         <div className="space-y-0.5">
-          <div className="grid grid-cols-[20px_1fr_44px_44px_90px_90px] gap-2 text-[10px] font-semibold text-muted-foreground uppercase tracking-wide pb-1.5 pt-1 border-b border-border px-1">
+          {/* En el celular solo caben sub-rubro y total; la cuenta (UDC × Comp. × P. unit.) va chiquita debajo del sub-rubro. */}
+          <div className="grid grid-cols-[20px_1fr_auto] sm:grid-cols-[20px_1fr_44px_44px_90px_90px] gap-2 text-[10px] font-semibold text-muted-foreground uppercase tracking-wide pb-1.5 pt-1 border-b border-border px-1">
             <span />
             <span>Sub-rubro</span>
-            <span className="text-right">UDC</span>
-            <span className="text-right">Comp.</span>
-            <span className="text-right">P. unit.</span>
+            <span className="hidden sm:block text-right">UDC</span>
+            <span className="hidden sm:block text-right">Comp.</span>
+            <span className="hidden sm:block text-right">P. unit.</span>
             <span className="text-right">Total</span>
           </div>
           {(() => {
@@ -109,7 +113,7 @@ function RubroAccordionItem({
                     <div
                       key={li.id}
                       onClick={() => onToggleItem(li.id)}
-                      className={`grid grid-cols-[20px_1fr_44px_44px_90px_90px] gap-2 items-center py-1.5 px-1 rounded-md cursor-pointer transition-colors select-none ${
+                      className={`grid grid-cols-[20px_1fr_auto] sm:grid-cols-[20px_1fr_44px_44px_90px_90px] gap-2 items-center py-1.5 px-1 rounded-md cursor-pointer transition-colors select-none ${
                         isChecked ? 'hover:bg-muted/40' : 'opacity-40 hover:opacity-60'
                       }`}
                     >
@@ -118,10 +122,13 @@ function RubroAccordionItem({
                         onClick={e => e.stopPropagation()}
                         onCheckedChange={() => onToggleItem(li.id)}
                       />
-                      <span className="text-sm truncate">{li.subRubro || '—'}</span>
-                      <span className="text-xs text-right tabular-nums text-muted-foreground">{li.cantidad}</span>
-                      <span className="text-xs text-right tabular-nums text-muted-foreground">{li.componentes}</span>
-                      <span className="text-xs text-right tabular-nums text-muted-foreground">{fmtAmt(li.unitCost, currency)}</span>
+                      <div className="min-w-0">
+                        <span className="block text-sm truncate">{li.subRubro || '—'}</span>
+                        <span className="block sm:hidden text-[11px] tabular-nums text-muted-foreground">{li.cantidad} × {li.componentes} × {fmtAmt(li.unitCost, currency)}</span>
+                      </div>
+                      <span className="hidden sm:block text-xs text-right tabular-nums text-muted-foreground">{li.cantidad}</span>
+                      <span className="hidden sm:block text-xs text-right tabular-nums text-muted-foreground">{li.componentes}</span>
+                      <span className="hidden sm:block text-xs text-right tabular-nums text-muted-foreground">{fmtAmt(li.unitCost, currency)}</span>
                       <span className={`text-xs text-right tabular-nums font-medium ${isChecked ? 'text-foreground' : 'text-muted-foreground'}`}>
                         {fmtAmt(li.total, currency)}
                       </span>
@@ -226,9 +233,10 @@ export default function ApprovalReviewDialog({ open, onClose, deal, onApproved }
 
   return (
     <Dialog open={open} onOpenChange={v => { if (!v && !approving) onClose(); }}>
-      <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden">
-        <DialogHeader className="px-6 py-4 border-b flex-shrink-0">
-          <DialogTitle className="flex items-center gap-2 text-base">
+      {/* En el celular (parado o de lado) la ventana ocupa toda la pantalla. */}
+      <DialogContent className="sm:max-w-2xl h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden rounded-none sm:rounded-lg [@media(max-height:500px)]:h-[100dvh] [@media(max-height:500px)]:max-h-[100dvh] [@media(max-height:500px)]:rounded-none">
+        <DialogHeader className="px-4 sm:px-6 py-4 border-b flex-shrink-0 text-left">
+          <DialogTitle className="flex items-center gap-2 text-base pr-8 leading-snug">
             <CheckCircle2 className="w-4 h-4 text-primary" />
             Aprobar deal: {deal.dealName || 'Sin nombre'}
           </DialogTitle>
@@ -238,7 +246,7 @@ export default function ApprovalReviewDialog({ open, onClose, deal, onApproved }
         </DialogHeader>
 
         <div className="flex-1 min-h-0 overflow-y-auto">
-          <div className="px-6 py-4 space-y-2">
+          <div className="px-4 sm:px-6 py-4 space-y-2">
             {loading ? (
               <div className="space-y-3">
                 {[1, 2, 3].map(i => <Skeleton key={i} className="h-14 w-full rounded-lg" />)}
@@ -267,7 +275,7 @@ export default function ApprovalReviewDialog({ open, onClose, deal, onApproved }
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t flex-shrink-0 bg-muted/20 space-y-3">
+        <div className="px-4 sm:px-6 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4 border-t flex-shrink-0 bg-muted/20 space-y-3">
           <div className="flex items-start gap-2">
             <Checkbox
               id="create-project-checkbox"
@@ -286,7 +294,7 @@ export default function ApprovalReviewDialog({ open, onClose, deal, onApproved }
               </p>
             </div>
           </div>
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
             <div className="min-w-0">
               {totalItems > 0 && (
                 <p className="text-xs text-muted-foreground">
@@ -298,8 +306,8 @@ export default function ApprovalReviewDialog({ open, onClose, deal, onApproved }
               </p>
             </div>
             <div className="flex gap-2 flex-shrink-0">
-              <Button variant="ghost" onClick={onClose} disabled={approving}>Cancelar</Button>
-              <Button onClick={handleApprove} disabled={approving || loading} className="gap-1.5">
+              <Button variant="ghost" onClick={onClose} disabled={approving} className="flex-1 sm:flex-none">Cancelar</Button>
+              <Button onClick={handleApprove} disabled={approving || loading} className="gap-1.5 flex-1 sm:flex-none">
                 {approving
                   ? <><Loader2 className="w-4 h-4 animate-spin" /> Aprobando...</>
                   : <><CheckCircle2 className="w-4 h-4" /> Aprobar</>

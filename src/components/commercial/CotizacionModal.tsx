@@ -112,10 +112,11 @@ export default function CotizacionModal({ cotizacion, dealId, isOpen, viewOnly =
 
   return (
     <Dialog open={isOpen} onOpenChange={o => !o && onClose()}>
-      <DialogContent className="max-w-4xl max-h-[90vh] flex flex-col gap-0 p-0">
-        <DialogHeader className="px-6 py-4 border-b flex-shrink-0">
-          <div className="flex items-center gap-3">
-            <DialogTitle>
+      {/* En el celular (parado o de lado) la ventana ocupa toda la pantalla; en pantalla ancha sigue como ventana al centro. */}
+      <DialogContent className="max-w-4xl h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[90vh] flex flex-col gap-0 p-0 rounded-none sm:rounded-lg [@media(max-height:500px)]:h-[100dvh] [@media(max-height:500px)]:max-h-[100dvh] [@media(max-height:500px)]:rounded-none">
+        <DialogHeader className="px-4 sm:px-6 py-4 border-b flex-shrink-0 text-left">
+          <div className="flex items-center gap-3 pr-8 min-w-0">
+            <DialogTitle className="leading-snug">
               {isViewMode
                 ? (form.cotizacionName || 'Sin nombre')
                 : (cotizacion ? 'Editar cotización' : 'Nueva cotización')}
@@ -128,19 +129,19 @@ export default function CotizacionModal({ cotizacion, dealId, isOpen, viewOnly =
           </div>
         </DialogHeader>
 
-        <div className="overflow-y-auto flex-1 px-6 py-4 space-y-4">
+        <div className="overflow-y-auto flex-1 min-h-0 px-4 sm:px-6 py-4 space-y-4">
           {isViewMode ? (
             /* View mode header */
             <div className="flex items-center gap-4 text-sm text-muted-foreground">
               <span>Moneda: <strong className="text-foreground">{form.currency}</strong></span>
               {form.notes && (
-                <span className="flex-1 truncate">Notas: <em>{form.notes}</em></span>
+                <span className="hidden sm:block flex-1 truncate">Notas: <em>{form.notes}</em></span>
               )}
             </div>
           ) : (
-            /* Edit mode header fields */
-            <div className="grid grid-cols-3 gap-3">
-              <div className="space-y-1"><Label>Nombre</Label>
+            /* Edit mode header fields: en el celular, el nombre arriba a todo lo ancho y status y moneda debajo */
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div className="space-y-1 col-span-2 sm:col-span-1"><Label>Nombre</Label>
                 <Input value={form.cotizacionName} onChange={e => setForm(f => ({ ...f, cotizacionName: e.target.value }))} placeholder="Cotización v1" />
               </div>
               <div className="space-y-1"><Label>Status</Label>
@@ -199,18 +200,18 @@ export default function CotizacionModal({ cotizacion, dealId, isOpen, viewOnly =
           </div>
         </div>
 
-        <DialogFooter className="px-6 py-4 border-t flex-shrink-0">
+        <DialogFooter className="px-4 sm:px-6 pt-3 sm:pt-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4 border-t flex-shrink-0 flex-row justify-end gap-2 sm:space-x-0">
           {isViewMode ? (
             <>
-              <Button variant="outline" onClick={onClose}>Cerrar</Button>
-              <Button onClick={() => setIsViewMode(false)} className="gap-1.5">
+              <Button variant="outline" onClick={onClose} className="flex-1 sm:flex-none">Cerrar</Button>
+              <Button onClick={() => setIsViewMode(false)} className="gap-1.5 flex-1 sm:flex-none">
                 <Pencil className="w-4 h-4" /> Editar
               </Button>
             </>
           ) : (
             <>
-              <Button variant="outline" onClick={onClose}>Cancelar</Button>
-              <Button onClick={handleSave} disabled={saving}>{saving ? 'Guardando...' : 'Guardar cotización'}</Button>
+              <Button variant="outline" onClick={onClose} className="flex-1 sm:flex-none">Cancelar</Button>
+              <Button onClick={handleSave} disabled={saving} className="flex-1 sm:flex-none">{saving ? 'Guardando...' : 'Guardar cotización'}</Button>
             </>
           )}
         </DialogFooter>
