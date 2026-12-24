@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, CalendarCheck, Check, ChevronDown, Che
 import { fmtCurrency } from '@/lib/format';
 import { EXITO, GOLD, GRIS, PELIGRO, TEAL } from '@/lib/toolColors';
 import { lineaDePasos } from '@/lib/cobranza/lineaDePasos';
-import { AYUDA_GRUPO, TEXTO_GRUPO, agruparFacturas, fechaDeFila, type Grupo } from '@/lib/cobranza/grupos';
+import { AYUDA_GRUPO, TEXTO_GRUPO, agruparFacturas, fechaConfirmada, fechaDeFila, type Grupo } from '@/lib/cobranza/grupos';
 import { type ColumnaOrden, type Orden, type ProcesoResumen } from '@/lib/cobranza/resumen';
 import { fechaCorta } from './tramos';
 
@@ -19,15 +19,17 @@ export interface ProcesoFila extends ProcesoResumen {
 }
 
 // Una línea de puntos del mismo ancho siempre, un punto por paso del proceso de ese cliente (src/lib/cobranza/lineaDePasos.ts).
-// Debajo, el paso en que va y lo que sigue; en lo cobrado, solo la línea con la palomita (el grupo ya dice «Cobradas»).
+// Debajo, a quién le toca («Nos toca» en azul relleno, «Cliente» en gris) y qué hacer en una o dos palabras. El nombre del paso va
+// al pasar el mouse por los puntos. En lo cobrado, solo la línea con la palomita (el grupo ya dice «Cobradas»).
 function LineaPasos({ p, grupo }: { p: ProcesoFila; grupo: Grupo }) {
-  const l = lineaDePasos(p, { pagada: grupo === 'cobradas', atrasada: grupo === 'atrasadas' });
+  const l = lineaDePasos(p, { pagada: grupo === 'cobradas', atrasada: grupo === 'atrasadas', fechaConfirmada: fechaConfirmada(p) });
   const ultimo = l.pasos.length - 1;
   const avance = ultimo > 0 ? (l.estado === 'pagada' ? 1 : l.actual / ultimo) : 0;
   const ACENTO = l.estado === 'atrasada' ? PELIGRO : '#C9A227';
   return (
     <div className="min-w-0">
-      <div className="relative flex items-center justify-between w-[150px] h-4" title={`Paso ${l.actual + 1} de ${l.pasos.length}`} aria-hidden>
+      <span className="sr-only">Va en: {l.paso}. </span>
+      <div className="relative flex items-center justify-between w-[150px] h-4" title={l.estado === 'pagada' ? 'Pagada' : `Va en: ${l.paso} (paso ${l.actual + 1} de ${l.pasos.length})`} aria-hidden>
         <span className="absolute inset-x-1 top-1/2 -translate-y-1/2 h-0.5 rounded bg-border" />
         <span className="absolute left-1 top-1/2 -translate-y-1/2 h-0.5 rounded" style={{ width: `calc((100% - 8px) * ${avance})`, backgroundColor: TEAL }} />
         {l.pasos.map((paso, i) => {
@@ -41,11 +43,12 @@ function LineaPasos({ p, grupo }: { p: ProcesoFila; grupo: Grupo }) {
           return <span key={paso} className="relative w-2 h-2 rounded-full border-[1.5px]" style={lleno ? { backgroundColor: TEAL, borderColor: TEAL } : { backgroundColor: 'hsl(var(--background))', borderColor: 'hsl(var(--muted-foreground) / 0.45)' }} />;
         })}
       </div>
-      {(l.titulo || l.sigue) && (
-        <p className="text-xs mt-1 lg:truncate">
-          {l.titulo
-            ? <><span className="font-medium">{l.titulo}</span>{l.sigue && <span className="text-muted-foreground"> → {l.sigue}</span>}</>
-            : <span className="text-muted-foreground">Sigue: {l.sigue}</span>}
+      {l.turno && l.accion && (
+        <p className="flex items-center gap-1.5 mt-1 text-xs min-w-0">
+          {l.turno === 'nosotros'
+            ? <span className="shrink-0 rounded px-1.5 py-px text-[11px] font-semibold leading-4 text-white" style={{ backgroundColor: TEAL }}>Nos toca</span>
+            : <span className="shrink-0 rounded border px-1.5 text-[11px] font-medium leading-4 text-muted-foreground" style={{ borderColor: 'hsl(var(--muted-foreground) / 0.4)' }}>Cliente</span>}
+          <span className={`truncate ${l.turno === 'nosotros' ? 'font-medium' : 'text-muted-foreground'}`}>{l.accion}</span>
         </p>
       )}
     </div>

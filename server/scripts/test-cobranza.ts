@@ -499,21 +499,36 @@ await prueba('acceso: Owner, Finanzas o la lista de personas; nadie más, ni en 
   assert.throws(() => exigirAccesoClientes(ctx({ role: 'Socio', purchaseLevel: 'Socios', email: 'otra@ejemplo.test' })));
 });
 
-await prueba('línea de pasos: paso actual y qué sigue, atrasada en rojo, pagada al final, «Atrasada» sin paso propio', async () => {
+await prueba('línea de pasos: a quién le toca y qué hacer en una o dos palabras; atrasada nos toca cobrar; pagada sin texto', async () => {
   const { lineaDePasos } = await import('../../src/lib/cobranza/lineaDePasos');
   const cinco = ['Por iniciar', 'Factura creada', 'Factura enviada', 'Cobranza programada', 'Pagada'];
+  const t = (l: { turno: string | null; accion: string | null }) => [l.turno, l.accion];
   const a = lineaDePasos({ phase: 'Factura enviada', applicablePhases: cinco }, { pagada: false, atrasada: false });
-  assert.deepEqual([a.pasos.length, a.actual, a.estado, a.titulo, a.sigue], [5, 2, 'en_curso', 'Factura enviada', 'que programen el pago']);
+  assert.deepEqual([a.pasos.length, a.actual, a.estado, a.paso, ...t(a)], [5, 2, 'en_curso', 'Factura enviada', 'cliente', 'Dar fecha']);
+  // Sin lista guardada van los 9 pasos: de «Factura enviada» sigue subir al portal, y luego el cliente da entrada.
   const nueve = lineaDePasos({ phase: 'Factura enviada' }, { pagada: false, atrasada: false });
-  assert.deepEqual([nueve.pasos.length, nueve.actual, nueve.sigue], [9, 4, 'subir al portal']);
-  const tarde = lineaDePasos({ phase: 'Cobranza programada', applicablePhases: cinco }, { pagada: false, atrasada: true });
-  assert.deepEqual([tarde.estado, tarde.titulo, tarde.actual, tarde.sigue], ['atrasada', 'Cobranza programada', 3, 'que paguen'], 'atrasada dice el paso real; «Atrasada» lo dice el grupo');
-  const faseAtrasada = lineaDePasos({ phase: 'Atrasada', applicablePhases: cinco }, { pagada: false, atrasada: false });
-  assert.deepEqual([faseAtrasada.estado, faseAtrasada.actual, faseAtrasada.titulo], ['atrasada', 3, 'Cobranza programada']);
+  assert.deepEqual([nueve.pasos.length, nueve.actual, ...t(nueve)], [9, 4, 'nosotros', 'Subir al portal']);
+  assert.deepEqual(t(lineaDePasos({ phase: 'Subida al portal' }, { pagada: false, atrasada: false })), ['cliente', 'Dar entrada']);
+  assert.deepEqual(t(lineaDePasos({ phase: 'Proforma creada' }, { pagada: false, atrasada: false })), ['nosotros', 'Mandar proforma']);
+  assert.deepEqual(t(lineaDePasos({ phase: 'Proforma enviada' }, { pagada: false, atrasada: false })), ['nosotros', 'Facturar']);
+  assert.deepEqual(t(lineaDePasos({ phase: 'Factura creada' }, { pagada: false, atrasada: false })), ['nosotros', 'Mandar factura']);
+  const prog = lineaDePasos({ phase: 'Cobranza programada', applicablePhases: cinco }, { pagada: false, atrasada: false });
+  assert.deepEqual(t(prog), ['cliente', 'Pagar'], 'la fecha ya la dice la columna «Cobro»');
+  // Atrasada: si esperábamos al cliente, ya nos toca a nosotros; con fecha confirmada se cobra, sin ella se pide.
+  const tarde = lineaDePasos({ phase: 'Cobranza programada', applicablePhases: cinco }, { pagada: false, atrasada: true, fechaConfirmada: true });
+  assert.deepEqual([tarde.estado, tarde.paso, tarde.actual, ...t(tarde)], ['atrasada', 'Cobranza programada', 3, 'nosotros', 'Cobrar']);
+  const tardeSinFecha = lineaDePasos({ phase: 'Factura enviada', applicablePhases: cinco }, { pagada: false, atrasada: true });
+  assert.deepEqual(t(tardeSinFecha), ['nosotros', 'Pedir fecha']);
+  // Atrasada pero lo que sigue es nuestro (no se ha mandado la factura): se dice eso, no «Cobrar».
+  assert.deepEqual(t(lineaDePasos({ phase: 'Factura creada', applicablePhases: cinco }, { pagada: false, atrasada: true })), ['nosotros', 'Mandar factura']);
+  const faseAtrasada = lineaDePasos({ phase: 'Atrasada', applicablePhases: cinco }, { pagada: false, atrasada: false, fechaConfirmada: true });
+  assert.deepEqual([faseAtrasada.estado, faseAtrasada.actual, faseAtrasada.paso, ...t(faseAtrasada)], ['atrasada', 3, 'Cobranza programada', 'nosotros', 'Cobrar']);
   const pagada = lineaDePasos({ phase: 'Pagada', applicablePhases: cinco }, { pagada: true, atrasada: false });
-  assert.deepEqual([pagada.estado, pagada.titulo, pagada.actual, pagada.sigue], ['pagada', null, 4, null]);
+  assert.deepEqual([pagada.estado, pagada.actual, ...t(pagada)], ['pagada', 4, null, null]);
+  // Sin fase y sin lista: arranca en «Por iniciar» y lo que toca es facturar (la proforma es opcional).
   const sinFase = lineaDePasos({}, { pagada: false, atrasada: false });
-  assert.deepEqual([sinFase.actual, sinFase.titulo, sinFase.sigue], [0, null, 'crear la proforma'], 'sin lista guardada van los 9 pasos: primero la proforma');
+  assert.deepEqual([sinFase.actual, sinFase.paso, ...t(sinFase)], [0, 'Por iniciar', 'nosotros', 'Facturar']);
+  assert.deepEqual(t(lineaDePasos({ phase: 'Por iniciar', applicablePhases: cinco }, { pagada: false, atrasada: false })), ['nosotros', 'Facturar']);
 });
 
 await prueba('grupos de la lista: fecha confirmada solo si el cliente programó; sin programar no enseña fecha; pasada del crédito = atrasada', async () => {
