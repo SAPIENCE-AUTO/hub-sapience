@@ -1,10 +1,12 @@
-import { useState, useMemo, Fragment } from 'react';
+import { useState, useMemo, Fragment, type ReactNode } from 'react';
 import { GetDealsOutputType } from 'zite-endpoints-sdk';
 import { Button } from '@/components/ui/button';
-import { Pencil, ChevronUp, ChevronDown, ChevronRight, ChevronsUpDown, Clock, CalendarCheck, CheckCircle2 } from 'lucide-react';
+import { Pencil, ChevronUp, ChevronDown, ChevronRight, ChevronsUpDown, Clock, CalendarCheck, CheckCircle2, FolderClosed, FolderOpen, Plus } from 'lucide-react';
 import { PHASE_COLOR_MAP, getCurrencySymbol, fmtMoney } from './dealUtils';
 import { cn } from '@/lib/utils';
 import ApprovalReviewDialog from './ApprovalReviewDialog';
+import { BarraBolsa, ORO, TEAL, textoQueda } from './bolsas/BolsaTarjeta';
+import { ROLES_BOLSA, agruparEnCarpetas, type Bolsa, type ItemTabla, type MiembroBolsa } from '@/lib/bolsas';
 
 type Deal = GetDealsOutputType['deals'][0];
 
@@ -84,17 +86,24 @@ function ColHeader({ label, field, sortField, sortDir, onSort, disabled }: {
   );
 }
 
-function DealRow({ deal, onDealClick, onApprove }: {
+function DealRow({ deal, onDealClick, onApprove, enBolsa, extra }: {
   deal: Deal;
   onDealClick: (deal: Deal) => void;
   onApprove: (deal: Deal) => void;
+  /** Fila dentro de la carpeta de una bolsa: va sangrada y con el borde de la carpeta. */
+  enBolsa?: boolean;
+  /** Algo más debajo del nombre (las facturas de una compra). */
+  extra?: ReactNode;
 }) {
   const color = PHASE_COLOR_MAP[deal.phase ?? ''] ?? 'hsl(var(--muted-foreground))';
   const sym = getCurrencySymbol(deal.currency);
   const canApprove = APPROVE_PHASES.includes(deal.phase ?? '');
   return (
-    <tr className="hover:bg-muted/30 cursor-pointer" onClick={() => onDealClick(deal)}>
-      <td className="px-3 py-2.5 font-medium whitespace-nowrap">{deal.dealName || '—'}</td>
+    <tr className={cn('hover:bg-muted/30 cursor-pointer', enBolsa && 'bg-[#0F3D4D]/[0.03]')} onClick={() => onDealClick(deal)}>
+      <td className={cn('px-3 py-2.5 font-medium whitespace-nowrap', enBolsa && 'pl-9 border-l-4')} style={enBolsa ? { borderLeftColor: TEAL } : undefined}>
+        {deal.dealName || '—'}
+        {extra}
+      </td>
       <td className="px-3 py-2.5 text-muted-foreground whitespace-nowrap">{deal.client || '—'}</td>
       <td className="px-3 py-2.5">
         <span className="px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap" style={{ backgroundColor: color + '25', color }}>
@@ -161,14 +170,110 @@ interface DealTableProps {
   deals: Deal[];
   onDealClick: (deal: Deal) => void;
   onDealApproved?: (updated: Deal) => void;
+  /** Bolsas de dinero: sus deals salen juntos dentro de una carpeta (nunca sueltos ni repetidos). */
+  bolsas?: Bolsa[];
+  /** Todos los deals (sin filtrar): para abrir cualquier deal de una carpeta aunque no pase los filtros. */
+  todos?: Deal[];
+  /** Con una búsqueda escrita, las carpetas que coinciden salen abiertas. */
+  abrirCarpetas?: boolean;
+  onNuevoProyectoEnBolsa?: (bolsa: Bolsa) => void;
 }
 
-export default function DealTable({ deals, onDealClick, onDealApproved }: DealTableProps) {
+/** Los folios de una compra, con si ya se cobraron, debajo de su nombre. */
+function FacturasDeCompra({ m }: { m: MiembroBolsa }) {
+  if (!m.facturas.length) return <span className="block text-[11px] font-normal text-muted-foreground">Sin factura todavía</span>;
+  return (
+    <span className="flex flex-wrap gap-1 mt-0.5">
+      {m.facturas.map((f, i) => (
+        <span key={`${f.folio}-${i}`} className={cn('rounded-full px-1.5 py-px text-[11px] font-medium', f.cobrada ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700')}>
+          {f.folio || 'Factura'} {f.cobrada ? 'cobrada' : 'por cobrar'}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function CarpetaBolsa({ bolsa, abierta, onToggle, porId, onDealClick, onApprove, onNuevoProyecto }: {
+  bolsa: Bolsa;
+  abierta: boolean;
+  onToggle: () => void;
+  porId: Map<string, Deal>;
+  onDealClick: (deal: Deal) => void;
+  onApprove: (deal: Deal) => void;
+  onNuevoProyecto?: (bolsa: Bolsa) => void;
+}) {
+  const compras = bolsa.miembros.filter(m => m.rol === 'llena');
+  const proyectos = bolsa.miembros.filter(m => m.rol === 'usa');
+  const Icono = abierta ? FolderOpen : FolderClosed;
+  const seccion = (titulo: string, n: number) => (
+    <tr>
+      <td colSpan={10} className="pl-9 pr-3 pt-2.5 pb-1 border-l-4 bg-[#0F3D4D]/[0.03]" style={{ borderLeftColor: TEAL }}>
+        <span className="sticky left-9 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{titulo} ({n})</span>
+      </td>
+    </tr>
+  );
+  const fila = (m: MiembroBolsa) => {
+    const d = porId.get(m.dealId);
+    if (!d) return null;
+    return <DealRow key={m.dealId} deal={d} onDealClick={onDealClick} onApprove={onApprove} enBolsa extra={m.rol === 'llena' ? <FacturasDeCompra m={m} /> : undefined} />;
+  };
+  return (
+    <>
+      <tr className="cursor-pointer" onClick={onToggle}>
+        <td colSpan={10} className="p-0">
+          <div className="text-white" style={{ backgroundColor: TEAL }}>
+            <div className="sticky left-0 w-[calc(100vw-3rem)] sm:w-max sm:max-w-[calc(100vw-3rem)] flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5">
+              {abierta ? <ChevronDown className="w-4 h-4 shrink-0 text-white/70" /> : <ChevronRight className="w-4 h-4 shrink-0 text-white/70" />}
+              <Icono className="w-4 h-4 shrink-0" style={{ color: ORO }} />
+              <span className="font-semibold truncate">{bolsa.nombre}</span>
+              <span className="text-xs text-white/60 whitespace-nowrap">
+                {[bolsa.cliente, `${bolsa.miembros.length} ${bolsa.miembros.length === 1 ? 'deal' : 'deals'}`].filter(Boolean).join(', ')}
+              </span>
+              <BarraBolsa bolsa={bolsa} oscura className="w-24 sm:w-32 shrink-0" />
+              <span className={cn('text-sm font-bold tabular-nums whitespace-nowrap', bolsa.sobregirada && 'text-red-200')}>{textoQueda(bolsa)}</span>
+            </div>
+          </div>
+        </td>
+      </tr>
+      {abierta && (
+        <>
+          {seccion(ROLES_BOLSA.llena.seccion, compras.length)}
+          {compras.map(fila)}
+          {seccion(ROLES_BOLSA.usa.seccion, proyectos.length)}
+          {proyectos.map(fila)}
+          {onNuevoProyecto && (
+            <tr>
+              <td colSpan={10} className="pl-9 pr-3 py-2 border-l-4 bg-[#0F3D4D]/[0.03]" style={{ borderLeftColor: TEAL }}>
+                <button
+                  type="button"
+                  onClick={() => onNuevoProyecto(bolsa)}
+                  className="sticky left-9 inline-flex items-center gap-1.5 text-sm font-medium text-[#0F3D4D] hover:underline dark:text-[#E3B23C]"
+                >
+                  <Plus className="w-4 h-4" /> Nuevo proyecto con esta bolsa
+                </button>
+              </td>
+            </tr>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+export default function DealTable({ deals, onDealClick, onDealApproved, bolsas = [], todos, abrirCarpetas = false, onNuevoProyectoEnBolsa }: DealTableProps) {
   const [sortField, setSortField] = useState<SortField>('approvalDate');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [sortMode, setSortMode] = useState<SortMode>('createdAt');
   const [collapsedYears, setCollapsedYears] = useState<Set<string>>(new Set());
   const [approvingDeal, setApprovingDeal] = useState<Deal | null>(null);
+  const [carpetasAbiertas, setCarpetasAbiertas] = useState<Set<string>>(new Set());
+  const toggleCarpeta = (id: string) => setCarpetasAbiertas(prev => {
+    const next = new Set(prev);
+    next.has(id) ? next.delete(id) : next.add(id);
+    return next;
+  });
+  const bolsaPorId = useMemo(() => new Map(bolsas.map(b => [b.id, b])), [bolsas]);
+  const porId = useMemo(() => new Map((todos ?? deals).map(d => [d.id, d])), [todos, deals]);
 
   const toggleYear = (year: string) => {
     setCollapsedYears(prev => {
@@ -199,21 +304,44 @@ export default function DealTable({ deals, onDealClick, onDealApproved }: DealTa
     return sortDeals(deals, sortField, sortDir);
   }, [deals, sortField, sortDir, sortMode]);
 
-  // Group by year, most recent first, "Sin fecha" last
+  // Los deals de una bolsa van juntos en su carpeta, en el lugar de su primer deal de la lista.
+  const items = useMemo(() => agruparEnCarpetas(sorted, new Set(bolsaPorId.keys())), [sorted, bolsaPorId]);
+
+  // Group by year, most recent first, "Sin fecha" last (una carpeta va en el año de su primer deal)
   const groups = useMemo(() => {
-    const map = new Map<string, Deal[]>();
-    for (const deal of sorted) {
-      const y = getYear(deal);
+    const map = new Map<string, ItemTabla<Deal>[]>();
+    for (const item of items) {
+      const y = getYear(item.tipo === 'deal' ? item.deal : item.coinciden[0]);
       if (!map.has(y)) map.set(y, []);
-      map.get(y)!.push(deal);
+      map.get(y)!.push(item);
     }
     const years = [...map.keys()].sort((a, b) => {
       if (a === 'Sin fecha') return 1;
       if (b === 'Sin fecha') return -1;
       return parseInt(b) - parseInt(a);
     });
-    return years.map(y => ({ year: y, deals: map.get(y)! }));
-  }, [sorted]);
+    return years.map(y => {
+      const grupo = map.get(y)!;
+      return { year: y, items: grupo, count: grupo.reduce((n, it) => n + (it.tipo === 'deal' ? 1 : it.coinciden.length), 0) };
+    });
+  }, [items]);
+
+  const pintar = (item: ItemTabla<Deal>) => {
+    if (item.tipo === 'deal') return <DealRow key={item.deal.id} deal={item.deal} onDealClick={onDealClick} onApprove={setApprovingDeal} />;
+    const bolsa = bolsaPorId.get(item.bolsaId)!;
+    return (
+      <CarpetaBolsa
+        key={`bolsa-${item.bolsaId}`}
+        bolsa={bolsa}
+        abierta={abrirCarpetas || carpetasAbiertas.has(item.bolsaId)}
+        onToggle={() => toggleCarpeta(item.bolsaId)}
+        porId={porId}
+        onDealClick={onDealClick}
+        onApprove={setApprovingDeal}
+        onNuevoProyecto={onNuevoProyectoEnBolsa}
+      />
+    );
+  };
 
   const colProps = { sortField, sortDir, onSort: handleSort, disabled: sortMode === 'createdAt' };
 
@@ -274,20 +402,16 @@ export default function DealTable({ deals, onDealClick, onDealApproved }: DealTa
               <tr><td colSpan={10} className="px-4 py-12 text-center text-muted-foreground">Sin deals. Crea el primero.</td></tr>
             )}
             {sortMode === 'createdAt'
-              ? sorted.map(deal => (
-                <DealRow key={deal.id} deal={deal} onDealClick={onDealClick} onApprove={setApprovingDeal} />
-              ))
-              : groups.map(({ year, deals: groupDeals }) => (
+              ? items.map(pintar)
+              : groups.map(({ year, items: groupItems, count }) => (
                 <Fragment key={year}>
                   <YearGroupHeader
                     year={year}
-                    count={groupDeals.length}
+                    count={count}
                     collapsed={collapsedYears.has(year)}
                     onToggle={() => toggleYear(year)}
                   />
-                  {!collapsedYears.has(year) && groupDeals.map(deal => (
-                    <DealRow key={deal.id} deal={deal} onDealClick={onDealClick} onApprove={setApprovingDeal} />
-                  ))}
+                  {!collapsedYears.has(year) && groupItems.map(pintar)}
                 </Fragment>
               ))
             }

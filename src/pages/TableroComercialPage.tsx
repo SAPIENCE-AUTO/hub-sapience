@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from 'zite-auth-sdk';
+import { cuentaComoVenta } from '@/lib/bolsas';
 import { deleteCommercialView, getCommercialViews, getDeals, getTeamMembers, saveCommercialView } from 'zite-endpoints-sdk';
 import { LayoutDashboard, Pencil, Plus, RefreshCcw } from 'lucide-react';
 import { toast } from 'sonner';
@@ -61,7 +62,8 @@ export default function TableroComercialPage() {
     if (!silencioso) setActualizando(true);
     try {
       const r = await getDeals({});
-      setDeals(r.deals as Deal[]);
+      // Venta por proyecto: la compra que llena una bolsa de dinero no cuenta (se cuenta cada proyecto que se paga con ella).
+      setDeals((r.deals as Deal[]).filter(cuentaComoVenta));
       setFallo(false);
       if (!silencioso) toast.success('Datos actualizados');
     } catch {
@@ -78,7 +80,7 @@ export default function TableroComercialPage() {
     (async () => {
       const [d, v, m] = await Promise.allSettled([getDeals({}), getCommercialViews({}), getTeamMembers({})]);
       if (!vivo) return;
-      if (d.status === 'fulfilled') setDeals(d.value.deals as Deal[]); else setFallo(true);
+      if (d.status === 'fulfilled') setDeals((d.value.deals as Deal[]).filter(cuentaComoVenta)); else setFallo(true);
       if (m.status === 'fulfilled') setMiembros(new Map(m.value.members.map((x: { id: string; firstName?: string; lastName?: string }) => [x.id, [x.firstName, x.lastName].filter(Boolean).join(' ') || x.id])));
       if (v.status === 'fulfilled') {
         const todas = v.value.views as (VistaGuardada & VistaAnterior & { dateReference: string; filtersJson: string })[];

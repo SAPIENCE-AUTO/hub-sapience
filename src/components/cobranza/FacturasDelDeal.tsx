@@ -143,12 +143,17 @@ export default function FacturasDelDeal({ dealId, projectCode, onChanged }: Prop
           <Cifra etiqueta="Por cobrar" valor={fmtCurrency(resumen.porCobrar, moneda)} nota={resumen.atrasado > 0 ? <span className="text-destructive font-medium">{fmtCurrency(resumen.atrasado, moneda)} atrasado</span> : undefined} />
           <Cifra
             etiqueta="Falta facturar"
-            valor={resumen.sinPrecio ? '—' : fmtCurrency(resumen.porFacturar, moneda)}
+            valor={resumen.sinPrecio || deal.pagadoConBolsa ? '—' : fmtCurrency(resumen.porFacturar, moneda)}
             nota={resumen.terminado && resumen.porFacturar > 0 ? <Pastilla tono="alerta">Terminado</Pastilla> : undefined}
           />
         </div>
         <BarraAvance barra={resumen.barra} moneda={moneda} />
         <LeyendaBarra />
+        {deal.pagadoConBolsa && (
+          <p className="text-xs text-muted-foreground">
+            Se paga con la bolsa <span className="font-medium text-foreground">«{deal.pagadoConBolsa}»</span>: no lleva factura propia, porque ya se cobró con las facturas de las compras que la llenan.
+          </p>
+        )}
         {resumen.sobrefacturado && <p className="text-xs text-amber-700 dark:text-amber-400">Lo facturado ya pasa el precio del deal.</p>}
         {resumen.mezclaMonedas && <p className="text-xs text-amber-700 dark:text-amber-400">Hay facturas en otra moneda que el deal que no se suman aquí: anota en cada una su valor en la moneda del deal.</p>}
       </div>

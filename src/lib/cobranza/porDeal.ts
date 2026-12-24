@@ -28,6 +28,8 @@ export interface DealFacturable {
   phase?: string;
   approvalDate?: string;
   projects: ProyectoDelDeal[];
+  /** Proyecto que se paga con una bolsa de dinero (el nombre de la bolsa): no lleva factura propia, así que no le falta nada por facturar. */
+  pagadoConBolsa?: string;
 }
 
 /** Lo que hace falta de una factura (proceso de cobranza) para sumarla. */
@@ -86,7 +88,8 @@ export function resumenDeDeal(deal: DealFacturable, facturas: FacturaSuma[], hoy
   const porCobrar = redondear(facturado - cobrado);
   const precio = deal.price ?? 0;
   const sinPrecio = !(precio > 0);
-  const falta = sinPrecio ? 0 : redondear(precio - facturado);
+  // Un proyecto pagado con una bolsa ya se cobró con las facturas de las compras que la llenan: no le falta nada.
+  const falta = sinPrecio || deal.pagadoConBolsa ? 0 : redondear(precio - facturado);
   const porFacturar = falta >= TOLERANCIA ? falta : 0;
   return {
     deal,

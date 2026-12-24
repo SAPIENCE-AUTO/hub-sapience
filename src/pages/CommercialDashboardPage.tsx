@@ -13,6 +13,8 @@ import CommercialDashboardFilters from '@/components/commercial-dashboard/Commer
 import DashboardWidgetGrid from '@/components/commercial-dashboard/DashboardWidgetGrid';
 import SavedViewsDropdown from '@/components/commercial-dashboard/SavedViewsDropdown';
 import { esVistaTablero } from '@/lib/tablero/vistas';
+// Venta por proyecto: la compra que llena una bolsa de dinero no cuenta (se cuenta cada proyecto que se paga con ella).
+import { cuentaComoVenta } from '@/lib/bolsas';
 
 type Deal = GetDealsOutputType['deals'][0];
 type ViewOut = GetCommercialViewsOutputType['views'][0];
@@ -69,7 +71,7 @@ export default function CommercialDashboardPage() {
       const res = await backfillExchangeRates({});
       if (res.updated > 0) {
         const refreshed = await getDeals({});
-        setDeals(refreshed.deals);
+        setDeals(refreshed.deals.filter(cuentaComoVenta));
         if (!silent) toast.success(`✓ Tipos de cambio actualizados (${res.updated} deals)`);
       } else if (!silent) {
         toast.info('Todos los deals ya tienen tipo de cambio');
@@ -91,7 +93,7 @@ export default function CommercialDashboardPage() {
     setRefreshing(true);
     try {
       const d = await getDeals({});
-      setDeals(d.deals);
+      setDeals(d.deals.filter(cuentaComoVenta));
       if (!silent) toast.success('Datos actualizados');
     } catch { if (!silent) toast.error('Error al actualizar los datos'); }
     finally { setRefreshing(false); }
@@ -101,7 +103,7 @@ export default function CommercialDashboardPage() {
     setLoading(true);
     try {
       const [d, v] = await Promise.all([getDeals({}), getCommercialViews({})]);
-      setDeals(d.deals);
+      setDeals(d.deals.filter(cuentaComoVenta));
       // Las vistas del tablero nuevo (viewId «t2_…») viven en la misma tabla pero tienen otro formato: aquí no se muestran ni se tocan.
       const parsed = v.views.filter(x => !esVistaTablero(x.viewId)).map(toSavedView);
       setViews(parsed);

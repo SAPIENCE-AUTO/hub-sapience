@@ -1,12 +1,12 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useAuth } from 'zite-auth-sdk';
-import { getDeals, GetDealsOutputType, saveDeal } from 'zite-endpoints-sdk';
+import { getBolsas, getDeals, GetDealsOutputType, saveDeal, setDealBolsa } from 'zite-endpoints-sdk';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
-import { LayoutGrid, Table2, Plus, TrendingUp, Search, X, ChevronDown, CalendarRange, Check, FileSpreadsheet, Loader2 } from 'lucide-react';
+import { LayoutGrid, Table2, Plus, TrendingUp, Search, X, ChevronDown, CalendarRange, Check, FileSpreadsheet, Loader2, FolderPlus, Wallet } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from 'sonner';
 import DealKanban from '../components/commercial/DealKanban';
@@ -18,6 +18,9 @@ import { toMXN } from '../lib/commercial-dashboard/metrics';
 import { getEffectiveDate } from '../lib/commercial-dashboard/filters';
 import type { DateReference } from '../lib/commercial-dashboard/types';
 import { OPCIONES_FILTRO_COTIZACION, pasaFiltroCotizacion, type FiltroCotizacion } from '../lib/comercial/cotizacionDelDeal';
+import BolsaDialog from '../components/commercial/bolsas/BolsaDialog';
+import BolsasVista from '../components/commercial/bolsas/BolsasVista';
+import type { Bolsa } from '../lib/bolsas';
 
 // Exclusivo para Sergio, a su pedido explícito — no es un rol, es una
 // excepción puntual para esta sola persona (mismo patrón que
@@ -37,8 +40,18 @@ export default function CommercialPage() {
   const [exporting, setExporting] = useState(false);
   const [deals, setDeals] = useState<Deal[]>([]);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<'kanban' | 'table'>('table');
+  const [view, setView] = useState<'kanban' | 'table' | 'bolsas'>('table');
   const [selectedDeal, setSelectedDeal] = useState<Deal | null>(null);
+
+  // Bolsas de dinero (docs/bolsas.md): se leen aparte; si fallan o faltan las tablas, los deals salen como siempre.
+  const [bolsas, setBolsas] = useState<Bolsa[]>([]);
+  const [bolsasActivas, setBolsasActivas] = useState(true);
+  const [bolsaDialog, setBolsaDialog] = useState<{ bolsa: Bolsa | null } | null>(null);
+  // «Nuevo proyecto con esta bolsa»: el deal nuevo se mete a la bolsa en cuanto se guarda por primera vez.
+  const [bolsaPendiente, setBolsaPendiente] = useState<Bolsa | null>(null);
+  const cargarBolsas = () => getBolsas({})
+    .then((r: { disponible: boolean; bolsas: Bolsa[] }) => { setBolsas(r.bolsas); setBolsasActivas(r.disponible); })
+    .catch(() => { setBolsas([]); setBolsasActivas(false); });
 
   // Filters
   const [search, setSearch] = useState('');
@@ -66,9 +79,19 @@ export default function CommercialPage() {
 
   const load = async () => {
     setLoading(true);
-    try { const d = await getDeals({}); setDeals(d.deals); }
+    try { const [d] = await Promise.all([getDeals({}), cargarBolsas()]); setDeals(d.deals); }
     catch { toast.error('Error al cargar deals'); }
     finally { setLoading(false); }
+  };
+
+  const nuevoProyectoEnBolsa = (b: Bolsa) => {
+    const currency = b.moneda === 'USD' ? 'USD 🇺🇸' : b.moneda === 'EUR' ? 'EUR 🇪🇺' : 'MXN 🇲🇽';
+    setBolsaPendiente(b);
+    setSelectedDeal({ ...emptyDeal, client: b.cliente ?? undefined, currency });
+  };
+  const abrirDealPorId = (id: string) => {
+    const d = deals.find(x => x.id === id);
+    if (d) setSelectedDeal(d);
   };
 
   useEffect(() => { load(); }, []);
@@ -79,6 +102,26 @@ export default function CommercialPage() {
   };
 
   const handleDealUpdated = (updated: Deal) => {
+    // El primer guardado de un deal nacido con «Nuevo proyecto con esta bolsa»: se le ponen el cliente y la moneda de la bolsa y se mete a ella.
+    if (bolsaPendiente && updated.id && !deals.some(d => d.id === updated.id)) {
+      const b = bolsaPendiente;
+      setBolsaPendiente(null);
+      const currency = b.moneda === 'USD' ? 'USD 🇺🇸' : b.moneda === 'EUR' ? 'EUR 🇪🇺' : 'MXN 🇲🇽';
+      void (async () => {
+        try {
+          await saveDeal({ id: updated.id, currency, ...(b.cliente && !updated.client ? { client: b.cliente } : {}) });
+          const r = await setDealBolsa({ dealId: updated.id, bolsaId: b.id, rol: 'usa' });
+          const conBolsa = { ...updated, currency, client: updated.client || b.cliente || undefined, bolsaId: b.id, bolsaNombre: b.nombre, bolsaRol: 'usa' as const };
+          setDeals(prev => prev.map(d => (d.id === updated.id ? conBolsa : d)));
+          setSelectedDeal(prev => (prev && prev.id === updated.id ? { ...prev, ...conBolsa } : prev));
+          toast.success(`Se paga con la bolsa «${b.nombre}»`);
+          if (r.aviso) toast.warning(r.aviso, { duration: 8000 });
+          void cargarBolsas();
+        } catch (e) {
+          toast.error(e instanceof Error ? e.message : 'No se pudo meter a la bolsa; hazlo desde el bloque «Bolsa» del deal');
+        }
+      })();
+    }
     setDeals(prev => {
       const idx = prev.findIndex(d => d.id === updated.id);
       if (idx >= 0) return prev.map((d, i) => i === idx ? updated : d);
@@ -165,12 +208,13 @@ export default function CommercialPage() {
   return (
     <div className="p-6 space-y-5">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      {/* En el celular los botones bajan a su propio renglón (lado a lado no cabían y la página se recorría de lado). */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-lg font-bold flex items-center gap-2"><TrendingUp className="w-5 h-5 text-primary" /> Comercial / Deals</h2>
           <p className="text-sm text-muted-foreground">{filteredDeals.length} de {deals.length} deals</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex border rounded-lg overflow-hidden">
             <Button variant={view === 'kanban' ? 'secondary' : 'ghost'} size="sm" className="rounded-none gap-1.5" onClick={() => setView('kanban')}>
               <LayoutGrid className="w-4 h-4" /> Kanban
@@ -178,6 +222,11 @@ export default function CommercialPage() {
             <Button variant={view === 'table' ? 'secondary' : 'ghost'} size="sm" className="rounded-none gap-1.5" onClick={() => setView('table')}>
               <Table2 className="w-4 h-4" /> Tabla
             </Button>
+            {bolsasActivas && (
+              <Button variant={view === 'bolsas' ? 'secondary' : 'ghost'} size="sm" className="rounded-none gap-1.5" onClick={() => setView('bolsas')}>
+                <Wallet className="w-4 h-4" /> Bolsas
+              </Button>
+            )}
           </div>
           {canExportExcel && (
             <Popover open={exportPopoverOpen} onOpenChange={setExportPopoverOpen}>
@@ -200,14 +249,19 @@ export default function CommercialPage() {
               </PopoverContent>
             </Popover>
           )}
-          <Button onClick={() => setSelectedDeal({ ...emptyDeal })} className="gap-2">
+          {bolsasActivas && (
+            <Button variant="outline" onClick={() => setBolsaDialog({ bolsa: null })} className="gap-2">
+              <FolderPlus className="w-4 h-4" /> Nueva bolsa
+            </Button>
+          )}
+          <Button onClick={() => { setBolsaPendiente(null); setSelectedDeal({ ...emptyDeal }); }} className="gap-2">
             <Plus className="w-4 h-4" /> Nuevo Deal
           </Button>
         </div>
       </div>
 
-      {/* Filter bar */}
-      <div className="flex flex-wrap gap-2 items-center">
+      {/* Filter bar (no aplica a la vista «Bolsas», que muestra todas) */}
+      <div className={`flex flex-wrap gap-2 items-center ${view === 'bolsas' ? 'hidden' : ''}`}>
         {/* Search */}
         <div className="relative min-w-[200px] flex-1 max-w-xs">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
@@ -399,7 +453,7 @@ export default function CommercialPage() {
       </div>
 
       {/* Pipeline phases overview */}
-      {!loading && (
+      {!loading && view !== 'bolsas' && (
         <div className="flex gap-2 flex-wrap">
           {Object.entries(
             filteredDeals.reduce((acc, d) => ({ ...acc, [d.phase ?? 'Prospecto']: (acc[d.phase ?? 'Prospecto'] ?? 0) + 1 }), {} as Record<string, number>)
@@ -416,22 +470,54 @@ export default function CommercialPage() {
       {/* Main view */}
       {loading ? (
         <div className="grid grid-cols-6 gap-3">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-64 rounded-xl" />)}</div>
+      ) : view === 'bolsas' ? (
+        <BolsasVista
+          bolsas={bolsas}
+          disponible={bolsasActivas}
+          onAbrirDeal={abrirDealPorId}
+          onNuevoProyecto={nuevoProyectoEnBolsa}
+          onNuevaBolsa={() => setBolsaDialog({ bolsa: null })}
+          onEditar={b => setBolsaDialog({ bolsa: b })}
+          onBorrada={load}
+        />
       ) : view === 'kanban' ? (
         <DealKanban deals={filteredDeals} onDealClick={setSelectedDeal} onStatusChange={handleStatusChange}
           onNewDeal={phase => setSelectedDeal({ ...emptyDeal, phase })} />
       ) : (
-        <DealTable deals={filteredDeals} onDealClick={setSelectedDeal} onDealApproved={handleDealUpdated} />
+        <DealTable
+          deals={filteredDeals}
+          onDealClick={setSelectedDeal}
+          onDealApproved={handleDealUpdated}
+          bolsas={bolsas}
+          todos={deals}
+          abrirCarpetas={!!search.trim()}
+          onNuevoProyectoEnBolsa={nuevoProyectoEnBolsa}
+        />
       )}
 
       {selectedDeal !== null && (
         <DealDetailSheet deal={selectedDeal} isOpen={true} onClose={() => {
             setSelectedDeal(null);
+            setBolsaPendiente(null);
+            // Un precio o una fase que cambió mueve lo que queda en su bolsa.
+            void cargarBolsas();
             // Con el filtro «Cotización» puesto, al cerrar un deal se vuelven a contar sus cotizaciones sin parpadeo:
             // si le acabas de agregar una, sale de la lista de «Sin cotización».
             if (filterCotizacion) getDeals({}).then(d => setDeals(d.deals)).catch(() => {});
           }}
           onDealUpdated={handleDealUpdated} onDeleted={() => { load(); setSelectedDeal(null); }}
           existingClients={uniqueClients} />
+      )}
+
+      {bolsaDialog && (
+        <BolsaDialog
+          abierta
+          onCerrar={() => setBolsaDialog(null)}
+          deals={deals}
+          bolsa={bolsaDialog.bolsa}
+          clienteSugerido={filterClient || undefined}
+          onGuardada={() => { void load(); setView(v => (v === 'kanban' ? 'table' : v)); }}
+        />
       )}
     </div>
   );

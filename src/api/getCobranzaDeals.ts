@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { createEndpoint, pool } from '../../server/compat';
 import { APROBADOS_DESDE } from '../lib/cobranza/porDeal';
 import { exigirAccesoCobranza } from '../serverUtils/cobranza/facturas';
+import { bolsasPorDeal } from '../serverUtils/bolsas/servicio';
 
 const DealOut = z.object({
   id: z.string(),
@@ -14,6 +15,8 @@ const DealOut = z.object({
   phase: z.string().optional(),
   approvalDate: z.string().optional(),
   projects: z.array(z.object({ projectCode: z.string(), status: z.string().optional(), endDate: z.string().optional() })),
+  /** Si es un proyecto que se paga con una bolsa de dinero, el nombre de la bolsa: no lleva factura propia, así que nunca «falta facturarlo». */
+  pagadoConBolsa: z.string().optional(),
 });
 
 export default createEndpoint({
@@ -52,10 +55,11 @@ export default createEndpoint({
                 or exists (select 1 from collection_processes c where c.deal_id = d.id and c.cancelled_at is null))`;
     }
 
-    const [dealsRes, empresasRes] = await Promise.all([
+    const [dealsRes, empresasRes, bolsas] = await Promise.all([
       pool.query(
         `select d.id, d.deal_name, d.client, d.client_id, split_part(coalesce(nullif(trim(d.currency), ''), 'MXN'), ' ', 1) as currency,
                 d.client_price, d.phase, d.approval_date,
+                exists (select 1 from collection_processes c where c.deal_id = d.id and c.cancelled_at is null) as tiene_facturas,
                 coalesce((select json_agg(json_build_object('projectCode', trim(p.project_code), 'status', p.status, 'endDate', p.end_date) order by p.project_code)
                           from projects p where p.deal_vinculado_id = d.id or p.deal_asignado_id = d.id), '[]'::json) as projects
          from deals d
@@ -64,10 +68,21 @@ export default createEndpoint({
         params,
       ),
       pool.query(`select id, company_name from billing_entities where company_name is not null order by company_name`),
+      bolsasPorDeal('getCobranzaDeals'),
     ]);
+    const pagadoConBolsa = (id: string) => {
+      const b = bolsas?.get(id);
+      return b?.bolsaRol === 'usa' ? b.bolsaNombre : undefined;
+    };
+    // En la lista general, un proyecto que se paga con una bolsa y no tiene facturas no es algo por facturar: no entra. Si se pide ese deal
+    // en particular (su pestaña de Facturación o la de Cobranza de su proyecto), sí viene, marcado, para decir de qué bolsa se pagó.
+    const enLista = (r: Record<string, any>) => {
+      if (input.dealId || input.projectCode || input.todos) return true;
+      return !(pagadoConBolsa(r.id) && !r.tiene_facturas);
+    };
 
     return {
-      deals: dealsRes.rows.map((r: Record<string, any>) => ({
+      deals: dealsRes.rows.filter(enLista).map((r: Record<string, any>) => ({
         id: r.id as string,
         name: (r.deal_name ?? undefined) as string | undefined,
         client: (r.client ?? undefined) as string | undefined,
@@ -81,6 +96,7 @@ export default createEndpoint({
           status: p.status ?? undefined,
           endDate: p.endDate ?? undefined,
         })),
+        ...(pagadoConBolsa(r.id) ? { pagadoConBolsa: pagadoConBolsa(r.id) } : {}),
       })),
       billingEntities: empresasRes.rows.map((e: Record<string, any>) => ({ id: e.id as string, name: e.company_name as string })),
       desde: APROBADOS_DESDE,

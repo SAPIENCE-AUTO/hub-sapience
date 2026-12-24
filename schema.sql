@@ -603,6 +603,18 @@ create table pilares (
 );
 create trigger pilares_set_updated before update on pilares for each row execute function set_updated_at();
 
+-- ─── Bolsas ────────────────────────────────────────────────────
+create table bolsas (
+  id                            uuid primary key default gen_random_uuid(),
+  nombre                        text,
+  notas                         text,
+  created_by                    text,
+  created_at                    timestamptz not null default now(),
+  updated_at                    timestamptz not null default now(),
+  constraint bolsas_nombre_chk check ("nombre" is not null and trim("nombre") <> '')
+);
+create trigger bolsas_set_updated before update on bolsas for each row execute function set_updated_at();
+
 -- ─── CRM Items ─────────────────────────────────────────────────
 create table crm_items (
   id                            uuid primary key default gen_random_uuid(),
@@ -1055,6 +1067,18 @@ create table deal_pilares (
 );
 create trigger deal_pilares_set_updated before update on deal_pilares for each row execute function set_updated_at();
 
+-- ─── BolsaDeals ────────────────────────────────────────────────
+create table bolsa_deals (
+  id                            uuid primary key default gen_random_uuid(),
+  bolsa_id                      uuid not null references bolsas(id) on delete cascade,
+  deal_id                       uuid not null references deals(id) on delete cascade,
+  rol                           text,
+  created_at                    timestamptz not null default now(),
+  updated_at                    timestamptz not null default now(),
+  constraint bolsa_deals_rol_chk check ("rol" in ('llena', 'usa'))
+);
+create trigger bolsa_deals_set_updated before update on bolsa_deals for each row execute function set_updated_at();
+
 -- ─── Cotizacion Line Items ─────────────────────────────────────
 create table cotizacion_line_items (
   id                            uuid primary key default gen_random_uuid(),
@@ -1242,6 +1266,10 @@ create index on client_contacts (client_id);
 create unique index pilares_name_uniq on pilares (lower(trim(name)));
 create unique index deal_pilares_deal_pilar_uniq on deal_pilares (deal_id, pilar_id);
 create index on deal_pilares (pilar_id);
+-- bolsas: un nombre no se repite (sin importar mayúsculas ni espacios de los lados) y un deal está a lo más en una bolsa.
+create unique index bolsas_nombre_uniq on bolsas (lower(trim(nombre)));
+create unique index bolsa_deals_deal_uniq on bolsa_deals (deal_id);
+create index on bolsa_deals (bolsa_id);
 create index on collection_processes (client_entity_id);
 -- facturas por deal (nov 2026): se listan por deal, y un folio fiscal (UUID del
 -- CFDI) identifica UNA sola factura — parcial, para que las que aún no lo tienen

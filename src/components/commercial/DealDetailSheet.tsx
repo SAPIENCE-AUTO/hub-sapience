@@ -246,6 +246,11 @@ export default function DealDetailSheet({ deal, isOpen, onClose, onDealUpdated, 
                 {!isNew && localDeal.client && (
                   <p className="text-sm text-white/60 mt-0.5">{localDeal.client}</p>
                 )}
+                {!isNew && localDeal.bolsaNombre && (
+                  <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-[#E3B23C]/20 px-2.5 py-0.5 text-xs font-medium text-[#F3D27A]">
+                    {localDeal.bolsaRol === 'llena' ? 'Llena la bolsa' : 'Se paga con la bolsa'} «{localDeal.bolsaNombre}»
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 empty:hidden sm:flex-nowrap sm:flex-shrink-0">

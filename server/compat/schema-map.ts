@@ -1030,6 +1030,28 @@ export const SCHEMA: Record<string, TableDef> = {
       updatedAt: { col: 'updated_at', kind: 'datetime' }
     },
   },
+  Bolsas: {
+    table: 'bolsas',
+    fields: {
+      id: { col: 'id', kind: 'text' },
+      nombre: { col: 'nombre', kind: 'text' },
+      notas: { col: 'notas', kind: 'text' },
+      createdBy: { col: 'created_by', kind: 'text' },
+      createdAt: { col: 'created_at', kind: 'datetime' },
+      updatedAt: { col: 'updated_at', kind: 'datetime' }
+    },
+  },
+  BolsaDeals: {
+    table: 'bolsa_deals',
+    fields: {
+      id: { col: 'id', kind: 'text' },
+      bolsa: { col: 'bolsa_id', kind: 'link', target: 'bolsas' },
+      deal: { col: 'deal_id', kind: 'link', target: 'deals' },
+      rol: { col: 'rol', kind: 'text' },
+      createdAt: { col: 'created_at', kind: 'datetime' },
+      updatedAt: { col: 'updated_at', kind: 'datetime' }
+    },
+  },
 };
 
 export const MODEL_NAMES = Object.keys(SCHEMA) as (keyof typeof SCHEMA)[];

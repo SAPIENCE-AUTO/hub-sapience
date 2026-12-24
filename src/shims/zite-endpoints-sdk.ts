@@ -345,6 +345,11 @@ export const getInicioProyectos = (input?: any): Promise<any> => call('getInicio
 export const getMiAgenda = (input?: any): Promise<any> => call('getMiAgenda', input); // Inicio → «Mi agenda»: docs/inicio.md
 export const getDealDocuments = (input?: any): Promise<any> => call('getDealDocuments', input);
 export const getDealPilares = (input?: any): Promise<any> => call('getDealPilares', input);
+// Bolsas de dinero (compras que la llenan y proyectos que se pagan con ella): docs/bolsas.md
+export const getBolsas = (input?: any): Promise<any> => call('getBolsas', input);
+export const saveBolsa = (input?: any): Promise<any> => call('saveBolsa', input);
+export const setDealBolsa = (input?: any): Promise<any> => call('setDealBolsa', input);
+export const deleteBolsa = (input?: any): Promise<any> => call('deleteBolsa', input);
 export const getDeals = (input?: any): Promise<any> => call('getDeals', input);
 export const getDocBlock = (input?: any): Promise<any> => call('getDocBlock', input);
 export const getDocBlocks = (input?: any): Promise<any> => call('getDocBlocks', input);

@@ -913,3 +913,21 @@ export interface DealPilaresRecordType {
   createdAt?: string;
   updatedAt?: string;
 }
+
+export interface BolsasRecordType {
+  id: string;
+  nombre?: string;
+  notas?: string;
+  createdBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface BolsaDealsRecordType {
+  id: string;
+  bolsa?: string[];
+  deal?: string[];
+  rol?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}

@@ -11,6 +11,7 @@ import { Trash2, CheckCircle2, Check } from 'lucide-react';
 import { toast } from 'sonner';
 import ComboboxCreatable from '@/components/ComboboxCreatable';
 import DealPilares from '@/components/pilares/DealPilares';
+import BolsaDelDeal from '@/components/commercial/bolsas/BolsaDelDeal';
 
 type Deal = GetDealsOutputType['deals'][0];
 type UserItem = GetUsersOutputType['users'][0];
@@ -188,6 +189,16 @@ export default function DealGeneralTab({ deal, onSaved, onDeleted, existingClien
             />
           )}
         </div>
+        {/* Bolsa de dinero: si el deal es una compra que llena una bolsa o un proyecto que se paga con ella (docs/bolsas.md). */}
+        {!isNew && (
+          <div className="col-span-2 space-y-1.5">
+            <Label>Bolsa</Label>
+            <BolsaDelDeal
+              deal={deal}
+              onCambio={c => onSaved({ ...deal, bolsaId: c.bolsaId, bolsaNombre: c.bolsaNombre, bolsaRol: c.bolsaRol })}
+            />
+          </div>
+        )}
         {/* Responsable: se pide en edición, no en creación — nace asignado a
             quien lo crea (arriba, owner default = user actual) y se puede
             reasignar después sin que estorbe en el alta. */}

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { createEndpoint, Deals, pool } from '../../server/compat';
+import { bolsasPorDeal } from '../serverUtils/bolsas/servicio';
 
 const DealOut = z.object({
   id: z.string(),
@@ -29,6 +30,11 @@ const DealOut = z.object({
   // src/lib/comercial/cotizacionDelDeal.ts). Si la consulta falla no se mandan y el filtro no excluye nada.
   cotizaciones: z.number().optional(),
   cotizacionesIncluidas: z.number().optional(),
+  // Bolsa de dinero del deal (src/lib/bolsas.ts): 'llena' = una compra del cliente que lleva las facturas; 'usa' = un proyecto que se paga con
+  // ella. Si las tablas de bolsas faltan, no se mandan y todo sigue como antes.
+  bolsaId: z.string().optional(),
+  bolsaNombre: z.string().optional(),
+  bolsaRol: z.enum(['llena', 'usa']).optional(),
 });
 
 async function conteoDeCotizaciones(): Promise<Map<string, { n: number; incluidas: number }> | null> {
@@ -58,9 +64,10 @@ export default createEndpoint({
     // el mismo patrón exacto que sí causó un bug real en Facturas de
     // proveedor esta sesión. Se corrige preventivamente antes de que Deals
     // crezca lo suficiente para que sí importe.
-    const [result, conteo] = await Promise.all([
+    const [result, conteo, bolsas] = await Promise.all([
       Deals.findAll({ limit: 10_000, sorts: [{ field: 'createdAt', direction: 'desc' }] }),
       conteoDeCotizaciones(),
+      bolsasPorDeal('getDeals'),
     ]);
     return {
       deals: result.records.map((d, i) => ({
@@ -87,6 +94,7 @@ export default createEndpoint({
         statusPropuesta: d.statusPropuesta,
         hechaPor: d.hechaPor,
         ...(conteo ? { cotizaciones: conteo.get(d.id)?.n ?? 0, cotizacionesIncluidas: conteo.get(d.id)?.incluidas ?? 0 } : {}),
+        ...(bolsas?.get(d.id) ?? {}),
       })),
     };
   },

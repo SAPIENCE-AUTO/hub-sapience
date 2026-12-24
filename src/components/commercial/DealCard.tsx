@@ -35,6 +35,16 @@ export default function DealCard({ deal, onClick, onDragStart }: Props) {
         <div className="text-xs px-1.5 py-0.5 bg-muted rounded truncate">{deal.tematica}</div>
       )}
 
+      {/* En el Kanban no hay carpetas: cada deal de una bolsa de dinero lleva su etiqueta. */}
+      {deal.bolsaNombre && (
+        <div
+          className="text-[11px] px-1.5 py-0.5 rounded truncate font-medium bg-[#0F3D4D] text-white"
+          title={deal.bolsaRol === 'llena' ? 'Compra que llena la bolsa' : 'Proyecto que se paga con la bolsa'}
+        >
+          <span className="text-[#E3B23C]">{deal.bolsaRol === 'llena' ? 'Llena' : 'Bolsa'}</span> {deal.bolsaNombre}
+        </div>
+      )}
+
       <div className="flex items-center justify-between">
         {amount != null ? (
           <div className="flex items-center gap-0.5 text-xs font-semibold" style={{ color }}>

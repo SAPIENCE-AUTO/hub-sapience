@@ -19,6 +19,8 @@ const COLUMNS: { key: keyof Deal; label: string; type?: 'date' }[] = [
   { key: 'retenciones', label: 'Retenciones' },
   { key: 'exchangeRate', label: 'Tipo de cambio' },
   { key: 'empresaOperadora', label: 'Empresa operadora' },
+  { key: 'bolsaNombre', label: 'Bolsa' },
+  { key: 'bolsaRol', label: 'En la bolsa' },
   { key: 'puntoDeContacto', label: 'Punto de contacto' },
   { key: 'fechaDeBrief', label: 'Fecha de brief', type: 'date' },
   { key: 'proposalDate', label: 'Fecha de propuesta', type: 'date' },
@@ -48,6 +50,7 @@ function cellValue(deal: Deal, key: keyof Deal, type: 'date' | undefined): strin
     if (d) return d;
   }
   if (Array.isArray(v)) return v.join(', ');
+  if (key === 'bolsaRol') return v === 'llena' ? 'La llena (compra)' : v === 'usa' ? 'Se paga con ella' : String(v);
   if (typeof v === 'number') return v;
   return String(v);
 }

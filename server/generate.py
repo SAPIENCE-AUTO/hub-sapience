@@ -663,6 +663,45 @@ EXTRA_TABLES = {
         many={},
         name='DealPilares',
     ),
+    # Bolsas de dinero (dic 2026): un cliente aprueba y paga una cantidad (una o varias compras, cada una un deal con su ODC y su factura) y
+    # luego se le cargan proyectos que no llevan factura propia (Danone, SCALE de Mondelez). Bolsas = el grupo con nombre; BolsaDeals = qué deal
+    # está en qué bolsa y con qué papel: 'llena' (una compra del cliente: lleva las facturas) o 'usa' (un proyecto que se paga con ella). Un deal
+    # está a lo más en una bolsa. A los deals no se les agrega ninguna columna: si estas tablas faltan, todo lo demás sigue funcionando. Los
+    # montos salen del precio de cada deal; aquí no se guarda ninguno. El CREATE real vive en server/scripts/add-bolsas-tables.ts (no se ejecuta solo).
+    'Bolsas': dict(
+        table='bolsas',
+        cols=[
+            dict(prop='id', col='id', pg='uuid', kind='text', extra='pk'),
+            dict(prop='nombre', col='nombre', pg='text', kind='text', extra=None),
+            dict(prop='notas', col='notas', pg='text', kind='text', extra=None),
+            dict(prop='createdBy', col='created_by', pg='text', kind='text', extra=None),
+            dict(prop='createdAt', col='created_at', pg='timestamptz', kind='datetime', extra='now'),
+            dict(prop='updatedAt', col='updated_at', pg='timestamptz', kind='datetime', extra='now'),
+        ],
+        checks=[
+            "  constraint bolsas_nombre_chk check (\"nombre\" is not null and trim(\"nombre\") <> '')",
+        ],
+        notes=[],
+        many={},
+        name='Bolsas',
+    ),
+    'BolsaDeals': dict(
+        table='bolsa_deals',
+        cols=[
+            dict(prop='id', col='id', pg='uuid', kind='text', extra='pk'),
+            dict(prop='bolsa', col='bolsa_id', pg='uuid', kind='link', extra=dict(target='bolsas', notnull=True, ondelete='cascade')),
+            dict(prop='deal', col='deal_id', pg='uuid', kind='link', extra=dict(target='deals', notnull=True, ondelete='cascade')),
+            dict(prop='rol', col='rol', pg='text', kind='text', extra=None),
+            dict(prop='createdAt', col='created_at', pg='timestamptz', kind='datetime', extra='now'),
+            dict(prop='updatedAt', col='updated_at', pg='timestamptz', kind='datetime', extra='now'),
+        ],
+        checks=[
+            "  constraint bolsa_deals_rol_chk check (\"rol\" in ('llena', 'usa'))",
+        ],
+        notes=[],
+        many={},
+        name='BolsaDeals',
+    ),
 }
 canon.update(EXTRA_TABLES)
 
@@ -809,6 +848,10 @@ create index on client_contacts (client_id);
 create unique index pilares_name_uniq on pilares (lower(trim(name)));
 create unique index deal_pilares_deal_pilar_uniq on deal_pilares (deal_id, pilar_id);
 create index on deal_pilares (pilar_id);
+-- bolsas: un nombre no se repite (sin importar mayúsculas ni espacios de los lados) y un deal está a lo más en una bolsa.
+create unique index bolsas_nombre_uniq on bolsas (lower(trim(nombre)));
+create unique index bolsa_deals_deal_uniq on bolsa_deals (deal_id);
+create index on bolsa_deals (bolsa_id);
 create index on collection_processes (client_entity_id);
 -- facturas por deal (nov 2026): se listan por deal, y un folio fiscal (UUID del
 -- CFDI) identifica UNA sola factura — parcial, para que las que aún no lo tienen
