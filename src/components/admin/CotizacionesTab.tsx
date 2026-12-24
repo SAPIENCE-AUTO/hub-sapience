@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { memo, useState, useEffect, useMemo, useCallback, useDeferredValue, useRef } from 'react';
 import { getCotizacionesAdmin, saveCotizacion, importCotizacionesFromCsv } from 'zite-endpoints-sdk';
 import type { GetCotizacionesAdminOutputType } from 'zite-endpoints-sdk';
 import { uploadFile } from 'zite-file-upload-sdk';
@@ -8,9 +8,12 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
+import { useConsulta } from '@/hooks/usePantallaCompacta';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from 'sonner';
-import { Link2, RefreshCw, Search, ExternalLink, UploadCloud, FileSpreadsheet, X } from 'lucide-react';
+import { Link2, RefreshCw, Search, ExternalLink, UploadCloud, FileSpreadsheet, X, Loader2 } from 'lucide-react';
 
 type Cotizacion = GetCotizacionesAdminOutputType['cotizaciones'][0];
 type Deal = GetCotizacionesAdminOutputType['dealsList'][0];
@@ -19,33 +22,25 @@ const fmt = (v: number | null) =>
   v == null ? '—' : new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 0 }).format(v);
 
 // ── Row ───────────────────────────────────────────────────────────────────────
-// En pantalla ancha es un renglón de la tabla; en el celular, una tarjeta con lo mismo (Sergio pidió dejar Cotizaciones lista para
-// el celular, 23-dic-2026). La lógica de vincular e incluir es la misma en las dos.
+// En pantalla ancha es un renglón de la tabla; en el celular, una tarjeta con lo mismo. Se dibuja solo una de las dos.
+// Para que la página no se trabe (Sergio, 23-dic-2026: «está medio lento... se traba»): ningún renglón lleva su propio selector
+// de deals (cada selector armaba los 484 deals aunque estuviera cerrado); el botón «Vincular a deal» abre UNA ventanita con
+// buscador para toda la página. Los renglones no se vuelven a dibujar si su cotización no cambió (memo).
 
-function CotizRow({ cotiz, deals, onLinked, onToggleIncluded, vista = 'fila' }: {
+const CotizRow = memo(function CotizRow({ cotiz, vista, onVincular, onToggleIncluded }: {
   cotiz: Cotizacion;
-  deals: Deal[];
-  onLinked: (cotizId: string, dealId: string) => void;
+  vista: 'fila' | 'tarjeta';
+  onVincular: (cotiz: Cotizacion) => void;
   onToggleIncluded: (id: string, val: boolean) => Promise<void>;
-  vista?: 'fila' | 'tarjeta';
 }) {
-  const [selectedDealId, setSelectedDealId] = useState('');
-  const [linking, setLinking] = useState(false);
   const [toggling, setToggling] = useState(false);
 
-  const handleLink = async () => {
-    if (!selectedDealId) return;
-    setLinking(true);
-    try {
-      await saveCotizacion({ id: cotiz.id, deal: [selectedDealId] });
-      toast.success('Cotización vinculada');
-      onLinked(cotiz.id, selectedDealId);
-    } catch {
-      toast.error('Error al vincular');
-    } finally {
-      setLinking(false);
-    }
-  };
+  // Las que esta persona no puede ver (src/lib/cotizacionAccess.ts) se pintan como un renglón gris, sin datos.
+  if (cotiz.restricted) {
+    return vista === 'tarjeta'
+      ? <div className="p-3"><Skeleton className="h-14 w-full" /></div>
+      : <tr className="border-b border-border"><td colSpan={7} className="px-4 py-3"><Skeleton className="h-5 w-full" /></td></tr>;
+  }
 
   const nombre = cotiz.cotizacionName || <span className="text-muted-foreground italic">Sin nombre</span>;
   const status = (
@@ -65,28 +60,10 @@ function CotizRow({ cotiz, deals, onLinked, onToggleIncluded, vista = 'fila' }: 
       }}
     />
   );
-  const vincular = (alto: string, anchoSelect: string) => (
-    <>
-      <Select value={selectedDealId} onValueChange={setSelectedDealId}>
-        <SelectTrigger className={`${alto} text-xs ${anchoSelect}`}>
-          <SelectValue placeholder="Elegir deal..." />
-        </SelectTrigger>
-        <SelectContent>
-          {deals.map(d => (
-            <SelectItem key={d.id} value={d.id}>{d.dealName}</SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <Button
-        size="sm" variant="outline"
-        className={`${alto} text-xs gap-1 shrink-0`}
-        disabled={!selectedDealId || linking}
-        onClick={handleLink}
-      >
-        <Link2 className="w-3 h-3" />
-        {linking ? 'Vinculando...' : 'Vincular'}
-      </Button>
-    </>
+  const vincular = (alto: string) => (
+    <Button size="sm" variant="outline" className={`${alto} text-xs gap-1 shrink-0`} onClick={() => onVincular(cotiz)}>
+      <Link2 className="w-3 h-3" /> Vincular a deal
+    </Button>
   );
 
   if (vista === 'tarjeta') {
@@ -109,9 +86,9 @@ function CotizRow({ cotiz, deals, onLinked, onToggleIncluded, vista = 'fila' }: 
         {cotiz.dealName ? (
           <p className="text-xs text-muted-foreground">Deal: <span className="text-sm text-foreground">{cotiz.dealName}</span></p>
         ) : (
-          <div className="space-y-1.5">
+          <div className="flex items-center gap-2">
             <Badge variant="secondary" className="text-xs">Sin deal</Badge>
-            <div className="flex items-center gap-2">{vincular('h-9', 'flex-1 min-w-0')}</div>
+            {vincular('h-9')}
           </div>
         )}
       </div>
@@ -130,13 +107,76 @@ function CotizRow({ cotiz, deals, onLinked, onToggleIncluded, vista = 'fila' }: 
         ) : (
           <div className="flex items-center gap-2 flex-wrap">
             <Badge variant="secondary" className="text-xs shrink-0">Sin deal</Badge>
-            {vincular('h-7', 'w-44')}
+            {vincular('h-7')}
           </div>
         )}
       </td>
       <td className="px-4 py-3">{status}</td>
       <td className="px-4 py-3">{incluida}</td>
     </tr>
+  );
+});
+
+// ── Vincular a deal: una sola ventanita con buscador para toda la página ─────────
+
+function VincularDeal({ cotiz, deals, onClose, onLinked }: {
+  cotiz: Cotizacion | null;
+  deals: Deal[];
+  onClose: () => void;
+  onLinked: (cotizId: string, dealId: string) => void;
+}) {
+  const [guardando, setGuardando] = useState(false);
+  // Mientras la ventanita se cierra, sigue diciendo el nombre de la cotización (no «sin nombre»).
+  const ultima = useRef<Cotizacion | null>(null);
+  if (cotiz) ultima.current = cotiz;
+
+  const elegir = async (dealId: string) => {
+    if (!cotiz || guardando) return;
+    setGuardando(true);
+    try {
+      await saveCotizacion({ id: cotiz.id, deal: [dealId] });
+      toast.success('Cotización vinculada');
+      onLinked(cotiz.id, dealId);
+      onClose();
+    } catch {
+      toast.error('Error al vincular');
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  return (
+    <Dialog open={!!cotiz} onOpenChange={o => { if (!o && !guardando) onClose(); }}>
+      {/* En el celular va arriba, para que el teclado no la tape. */}
+      <DialogContent className="p-0 gap-0 overflow-hidden w-[calc(100%-2rem)] rounded-lg top-4 translate-y-0 sm:top-[50%] sm:translate-y-[-50%] data-[state=open]:slide-in-from-top-0 sm:data-[state=open]:slide-in-from-top-[48%]">
+        <DialogHeader className="px-4 pt-4 pb-3 text-left">
+          <DialogTitle className="text-base pr-8">Vincular a un deal</DialogTitle>
+          <DialogDescription className="truncate">{ultima.current?.cotizacionName || 'Cotización sin nombre'}</DialogDescription>
+        </DialogHeader>
+        <Command className="border-t">
+          <CommandInput placeholder="Escribe parte del nombre del deal..." className="text-base sm:text-sm" disabled={guardando} />
+          <CommandList className="max-h-[50vh] sm:max-h-[320px]">
+            <CommandEmpty>Ningún deal se llama así.</CommandEmpty>
+            {deals.map(d => (
+              <CommandItem
+                key={d.id}
+                value={`${d.dealName || 'Sin nombre'} ${d.id}`}
+                disabled={guardando}
+                onSelect={() => elegir(d.id)}
+                className="py-2.5"
+              >
+                {d.dealName || <span className="italic text-muted-foreground">Sin nombre</span>}
+              </CommandItem>
+            ))}
+          </CommandList>
+        </Command>
+        {guardando && (
+          <div className="flex items-center gap-2 px-4 py-2.5 border-t text-xs text-muted-foreground">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Vinculando...
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -260,12 +300,20 @@ function ImportPanel({ onDone }: { onDone: () => void }) {
 
 // ── Main tab ──────────────────────────────────────────────────────────────────
 
+const POR_TANDA = 100;
+
 export default function CotizacionesTab() {
   const [data, setData] = useState<GetCotizacionesAdminOutputType | null>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'all' | 'sin-deal' | 'con-deal'>('all');
   const [search, setSearch] = useState('');
   const [showImport, setShowImport] = useState(false);
+  const [vinculando, setVinculando] = useState<Cotizacion | null>(null);
+  const [cuantas, setCuantas] = useState(POR_TANDA);
+  // Tarjetas en el celular y la tableta, tabla en la computadora: se dibuja solo una.
+  const ancho = useConsulta('(min-width: 1024px)');
+  // La caja de búsqueda responde al momento; la lista se pone al día en cuanto hay un respiro, sin congelar lo que escribes.
+  const busqueda = useDeferredValue(search);
 
   const load = async () => {
     setLoading(true);
@@ -278,47 +326,78 @@ export default function CotizacionesTab() {
 
   useEffect(() => { load(); }, []);
 
-  const handleToggleIncluded = async (id: string, val: boolean) => {
+  const handleToggleIncluded = useCallback(async (id: string, val: boolean) => {
     await saveCotizacion({ id, included: val });
     setData(prev => prev ? {
       ...prev,
       cotizaciones: prev.cotizaciones.map(c => c.id === id ? { ...c, included: val } : c),
     } : prev);
-  };
+  }, []);
 
-  const handleLinked = (cotizId: string, dealId: string) => {
-    const deal = data?.dealsList.find(d => d.id === dealId);
-    setData(prev => prev ? {
-      ...prev,
-      cotizaciones: prev.cotizaciones.map(c =>
-        c.id === cotizId ? { ...c, dealId, dealName: deal?.dealName ?? '' } : c
-      ),
-    } : prev);
-  };
+  const handleLinked = useCallback((cotizId: string, dealId: string) => {
+    setData(prev => {
+      if (!prev) return prev;
+      const deal = prev.dealsList.find(d => d.id === dealId);
+      return {
+        ...prev,
+        cotizaciones: prev.cotizaciones.map(c =>
+          c.id === cotizId ? { ...c, dealId, dealName: deal?.dealName ?? '' } : c
+        ),
+      };
+    });
+  }, []);
+
+  const abrirVincular = useCallback((c: Cotizacion) => setVinculando(c), []);
+  const cerrarVincular = useCallback(() => setVinculando(null), []);
 
   const filtered = useMemo(() => {
     if (!data) return [];
     let list = data.cotizaciones;
-    if (tab === 'sin-deal') list = list.filter(c => !c.dealId);
+    if (tab === 'sin-deal') list = list.filter(c => !c.dealId && !c.restricted);
     if (tab === 'con-deal') list = list.filter(c => !!c.dealId);
-    if (search.trim()) {
-      const q = search.toLowerCase();
+    if (busqueda.trim()) {
+      const q = busqueda.toLowerCase();
       list = list.filter(c =>
         c.cotizacionName?.toLowerCase().includes(q) ||
         c.dealName?.toLowerCase().includes(q)
       );
     }
     return list;
-  }, [data, tab, search]);
+  }, [data, tab, busqueda]);
 
-  const sinDealCount = data?.cotizaciones.filter(c => !c.dealId).length ?? 0;
+  // Al cambiar de pestaña o de búsqueda se vuelve a empezar con las primeras 100.
+  useEffect(() => { setCuantas(POR_TANDA); }, [tab, busqueda]);
+
+  const mostradas = filtered.slice(0, cuantas);
+  const faltan = filtered.length - mostradas.length;
+  const sinDealCount = data?.cotizaciones.filter(c => !c.dealId && !c.restricted).length ?? 0;
+  const actualizando = search !== busqueda;
+
+  const vacio = (
+    <>
+      <ExternalLink className="w-8 h-8 mx-auto mb-2 opacity-20" />
+      No hay cotizaciones que mostrar
+    </>
+  );
+  const pie = !loading && filtered.length > 0 && (
+    <div className="flex items-center justify-between gap-3 px-4 py-2 bg-muted/30 border-t border-border text-xs text-muted-foreground">
+      <span>
+        {faltan > 0 ? `Mostrando ${mostradas.length} de ${filtered.length} cotizaciones` : `${filtered.length} ${filtered.length !== 1 ? 'cotizaciones' : 'cotización'}`}
+      </span>
+      {faltan > 0 && (
+        <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setCuantas(n => n + POR_TANDA)}>
+          Ver {Math.min(POR_TANDA, faltan)} más
+        </Button>
+      )}
+    </div>
+  );
 
   return (
     <div className="space-y-5">
       {/* Toolbar */}
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <p className="hidden sm:block text-sm text-muted-foreground">
-          Gestión y vinculación de cotizaciones a deals
+          Gestión y vinculación de cotizaciones a deals; las más recientes primero
         </p>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => setShowImport(v => !v)} className="gap-2">
@@ -351,91 +430,71 @@ export default function CotizacionesTab() {
         <div className="relative w-full sm:w-auto sm:flex-1 sm:min-w-52 sm:max-w-72">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
           <Input
-            className="pl-8 h-9 text-sm"
+            className="pl-8 h-9 text-base sm:text-sm"
             placeholder="Buscar cotización o deal..."
             value={search}
             onChange={e => setSearch(e.target.value)}
           />
+          {actualizando && <Loader2 className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 animate-spin text-muted-foreground" />}
         </div>
       </div>
 
-      {/* Celular: tarjetas */}
-      <div className="lg:hidden rounded-lg border border-border overflow-hidden bg-card divide-y divide-border">
-        {loading ? (
-          [...Array(5)].map((_, i) => <div key={i} className="p-3"><Skeleton className="h-16 w-full" /></div>)
-        ) : filtered.length === 0 ? (
-          <div className="px-4 py-12 text-center text-muted-foreground text-sm">
-            <ExternalLink className="w-8 h-8 mx-auto mb-2 opacity-20" />
-            No hay cotizaciones que mostrar
+      {!ancho ? (
+        /* Celular y tableta: tarjetas */
+        <div className={`rounded-lg border border-border overflow-hidden bg-card ${actualizando ? 'opacity-70' : ''}`}>
+          <div className="divide-y divide-border">
+            {loading ? (
+              [...Array(5)].map((_, i) => <div key={i} className="p-3"><Skeleton className="h-16 w-full" /></div>)
+            ) : filtered.length === 0 ? (
+              <div className="px-4 py-12 text-center text-muted-foreground text-sm">{vacio}</div>
+            ) : (
+              mostradas.map(c => (
+                <CotizRow key={c.id} vista="tarjeta" cotiz={c} onVincular={abrirVincular} onToggleIncluded={handleToggleIncluded} />
+              ))
+            )}
           </div>
-        ) : (
-          filtered.map(c => (
-            <CotizRow
-              key={c.id}
-              vista="tarjeta"
-              cotiz={c}
-              deals={data?.dealsList ?? []}
-              onLinked={handleLinked}
-              onToggleIncluded={handleToggleIncluded}
-            />
-          ))
-        )}
-        {!loading && filtered.length > 0 && (
-          <div className="px-4 py-2 bg-muted/30 text-xs text-muted-foreground">
-            {filtered.length} {filtered.length !== 1 ? 'cotizaciones' : 'cotización'}
-          </div>
-        )}
-      </div>
-
-      {/* Pantalla ancha: tabla */}
-      <div className="hidden lg:block rounded-lg border border-border overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm min-w-[820px]">
-            <thead className="bg-muted/50 text-muted-foreground border-b border-border">
-              <tr>
-                <th className="px-4 py-3 text-left font-medium">Nombre</th>
-                <th className="px-4 py-3 text-left font-medium">Moneda</th>
-                <th className="px-4 py-3 text-right font-medium">Costo Total</th>
-                <th className="px-4 py-3 text-right font-medium">P. Cliente</th>
-                <th className="px-4 py-3 text-left font-medium">Deal vinculado</th>
-                <th className="px-4 py-3 text-left font-medium">Status</th>
-                <th className="px-4 py-3 text-left font-medium">Incluida</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border bg-card">
-              {loading ? (
-                [...Array(8)].map((_, i) => (
-                  <tr key={i}>
-                    <td colSpan={7} className="px-4 py-3"><Skeleton className="h-5 w-full" /></td>
-                  </tr>
-                ))
-              ) : filtered.length === 0 ? (
+          {pie}
+        </div>
+      ) : (
+        /* Computadora: tabla */
+        <div className={`rounded-lg border border-border overflow-hidden ${actualizando ? 'opacity-70' : ''}`}>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm min-w-[820px]">
+              <thead className="bg-muted/50 text-muted-foreground border-b border-border">
                 <tr>
-                  <td colSpan={7} className="px-4 py-16 text-center text-muted-foreground text-sm">
-                    <ExternalLink className="w-8 h-8 mx-auto mb-2 opacity-20" />
-                    No hay cotizaciones que mostrar
-                  </td>
+                  <th className="px-4 py-3 text-left font-medium">Nombre</th>
+                  <th className="px-4 py-3 text-left font-medium">Moneda</th>
+                  <th className="px-4 py-3 text-right font-medium">Costo Total</th>
+                  <th className="px-4 py-3 text-right font-medium">P. Cliente</th>
+                  <th className="px-4 py-3 text-left font-medium">Deal vinculado</th>
+                  <th className="px-4 py-3 text-left font-medium">Status</th>
+                  <th className="px-4 py-3 text-left font-medium">Incluida</th>
                 </tr>
-              ) : (
-                filtered.map(c => (
-                  <CotizRow
-                    key={c.id}
-                    cotiz={c}
-                    deals={data?.dealsList ?? []}
-                    onLinked={handleLinked}
-                    onToggleIncluded={handleToggleIncluded}
-                  />
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-        {!loading && filtered.length > 0 && (
-          <div className="px-4 py-2 bg-muted/30 border-t border-border text-xs text-muted-foreground">
-            {filtered.length} cotizaciones
+              </thead>
+              <tbody className="divide-y divide-border bg-card">
+                {loading ? (
+                  [...Array(8)].map((_, i) => (
+                    <tr key={i}>
+                      <td colSpan={7} className="px-4 py-3"><Skeleton className="h-5 w-full" /></td>
+                    </tr>
+                  ))
+                ) : filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-16 text-center text-muted-foreground text-sm">{vacio}</td>
+                  </tr>
+                ) : (
+                  mostradas.map(c => (
+                    <CotizRow key={c.id} vista="fila" cotiz={c} onVincular={abrirVincular} onToggleIncluded={handleToggleIncluded} />
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
-        )}
-      </div>
+          {pie}
+        </div>
+      )}
+
+      <VincularDeal cotiz={vinculando} deals={data?.dealsList ?? []} onClose={cerrarVincular} onLinked={handleLinked} />
     </div>
   );
 }

@@ -23,8 +23,10 @@ export default createEndpoint({
   }),
   execute: async ({ context }) => {
     const [{ records: cotizRecords }, { records: dealRecords }] = await Promise.all([
-      Cotizaciones.findAll({ limit: 2000 }),
-      Deals.findAll({ fields: ['dealName'], limit: 2000 }),
+      // Las más recientes primero (sin sorts, findAll no ordena y salían revueltas), y los deals también, para que al
+      // vincular salgan arriba los de ahora.
+      Cotizaciones.findAll({ limit: 5000, sorts: [{ field: 'createdAt', direction: 'desc' }] }),
+      Deals.findAll({ fields: ['dealName'], limit: 5000, sorts: [{ field: 'createdAt', direction: 'desc' }] }),
     ]);
 
     const dealsById: Record<string, string> = {};
