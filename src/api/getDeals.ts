@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { createEndpoint, Deals } from '../../server/compat';
+import { createEndpoint, Deals, pool } from '../../server/compat';
 
 const DealOut = z.object({
   id: z.string(),
@@ -25,7 +25,24 @@ const DealOut = z.object({
   statusPropuesta: z.string().optional(),
   hechaPor: z.string().optional(),
   rowIndex: z.number().optional(),
+  // Cuántas cotizaciones tiene el deal y cuántas están marcadas «Incluida» (filtro «Cotización» del CRM,
+  // src/lib/comercial/cotizacionDelDeal.ts). Si la consulta falla no se mandan y el filtro no excluye nada.
+  cotizaciones: z.number().optional(),
+  cotizacionesIncluidas: z.number().optional(),
 });
+
+async function conteoDeCotizaciones(): Promise<Map<string, { n: number; incluidas: number }> | null> {
+  try {
+    const r = await pool.query<{ deal_id: string; n: number; incluidas: number }>(
+      `select deal_id::text as deal_id, count(*)::int as n, (count(*) filter (where included))::int as incluidas
+         from cotizaciones where deal_id is not null group by deal_id`,
+    );
+    return new Map(r.rows.map(x => [x.deal_id, { n: x.n, incluidas: x.incluidas }]));
+  } catch (err) {
+    console.error('getDeals: no se pudieron contar las cotizaciones por deal; la lista sale sin ese dato.', err);
+    return null;
+  }
+}
 
 export default createEndpoint({
   authenticated: true,
@@ -41,7 +58,10 @@ export default createEndpoint({
     // el mismo patrón exacto que sí causó un bug real en Facturas de
     // proveedor esta sesión. Se corrige preventivamente antes de que Deals
     // crezca lo suficiente para que sí importe.
-    const result = await Deals.findAll({ limit: 10_000, sorts: [{ field: 'createdAt', direction: 'desc' }] });
+    const [result, conteo] = await Promise.all([
+      Deals.findAll({ limit: 10_000, sorts: [{ field: 'createdAt', direction: 'desc' }] }),
+      conteoDeCotizaciones(),
+    ]);
     return {
       deals: result.records.map((d, i) => ({
         rowIndex: i,
@@ -66,6 +86,7 @@ export default createEndpoint({
         fechaPerdida: d.fechaPerdida,
         statusPropuesta: d.statusPropuesta,
         hechaPor: d.hechaPor,
+        ...(conteo ? { cotizaciones: conteo.get(d.id)?.n ?? 0, cotizacionesIncluidas: conteo.get(d.id)?.incluidas ?? 0 } : {}),
       })),
     };
   },

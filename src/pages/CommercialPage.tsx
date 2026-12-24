@@ -17,6 +17,7 @@ import { exportDealsExcel } from '../lib/exportDealsExcel';
 import { toMXN } from '../lib/commercial-dashboard/metrics';
 import { getEffectiveDate } from '../lib/commercial-dashboard/filters';
 import type { DateReference } from '../lib/commercial-dashboard/types';
+import { OPCIONES_FILTRO_COTIZACION, pasaFiltroCotizacion, type FiltroCotizacion } from '../lib/comercial/cotizacionDelDeal';
 
 // Exclusivo para Sergio, a su pedido explícito — no es un rol, es una
 // excepción puntual para esta sola persona (mismo patrón que
@@ -44,6 +45,7 @@ export default function CommercialPage() {
   const [filterClient, setFilterClient] = useState<string>('');
   const [filterPhases, setFilterPhases] = useState<string[]>([]);
   const [filterCurrency, setFilterCurrency] = useState<string>('');
+  const [filterCotizacion, setFilterCotizacion] = useState<FiltroCotizacion>('');
   const [filterDateFrom, setFilterDateFrom] = useState('');
   const [filterDateTo, setFilterDateTo] = useState('');
   // A cuál fecha aplica el rango de arriba — mismo concepto y mismos dos
@@ -90,13 +92,14 @@ export default function CommercialPage() {
     [deals]
   );
 
-  const hasFilters = !!search || !!filterClient || filterPhases.length > 0 || !!filterCurrency || !!filterDateFrom || !!filterDateTo || !!filterAmountMin || !!filterAmountMax;
+  const hasFilters = !!search || !!filterClient || filterPhases.length > 0 || !!filterCurrency || !!filterCotizacion || !!filterDateFrom || !!filterDateTo || !!filterAmountMin || !!filterAmountMax;
 
   const clearFilters = () => {
     setSearch('');
     setFilterClient('');
     setFilterPhases([]);
     setFilterCurrency('');
+    setFilterCotizacion('');
     setFilterDateFrom('');
     setFilterDateTo('');
     setFilterAmountMin('');
@@ -118,6 +121,7 @@ export default function CommercialPage() {
       if (filterClient && d.client !== filterClient) return false;
       if (filterPhases.length > 0 && !filterPhases.includes(d.phase ?? '')) return false;
       if (filterCurrency && d.currency !== filterCurrency) return false;
+      if (!pasaFiltroCotizacion(d, filterCotizacion)) return false;
       // Mismo criterio de siempre: un deal sin la fecha elegida no se
       // excluye por el filtro (antes era así para proposalDate a secas;
       // getEffectiveDate solo cambia CUÁL fecha se usa, no esa leniencia).
@@ -135,7 +139,7 @@ export default function CommercialPage() {
       }
       return true;
     });
-  }, [deals, search, filterClient, filterPhases, filterCurrency, filterDateFrom, filterDateTo, dateRef, filterAmountMin, filterAmountMax]);
+  }, [deals, search, filterClient, filterPhases, filterCurrency, filterCotizacion, filterDateFrom, filterDateTo, dateRef, filterAmountMin, filterAmountMax]);
 
   const togglePhase = (phase: string) => {
     setFilterPhases(prev =>
@@ -297,6 +301,19 @@ export default function CommercialPage() {
           </SelectContent>
         </Select>
 
+        {/* Cotización: deals sin cotización o con ninguna marcada «Incluida» (src/lib/comercial/cotizacionDelDeal.ts) */}
+        <Select value={filterCotizacion || '__all__'} onValueChange={v => setFilterCotizacion(v === '__all__' ? '' : v as FiltroCotizacion)}>
+          <SelectTrigger className={`h-9 w-[170px] font-normal text-sm ${filterCotizacion ? 'border-primary text-primary' : ''}`}>
+            <SelectValue placeholder="Cotización" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__all__">Cotización: todas</SelectItem>
+            {OPCIONES_FILTRO_COTIZACION.map(o => (
+              <SelectItem key={o.valor} value={o.valor}>{o.texto}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
         {/* Fecha */}
         <Popover open={dateOpen} onOpenChange={setDateOpen}>
           <PopoverTrigger asChild>
@@ -407,7 +424,12 @@ export default function CommercialPage() {
       )}
 
       {selectedDeal !== null && (
-        <DealDetailSheet deal={selectedDeal} isOpen={true} onClose={() => setSelectedDeal(null)}
+        <DealDetailSheet deal={selectedDeal} isOpen={true} onClose={() => {
+            setSelectedDeal(null);
+            // Con el filtro «Cotización» puesto, al cerrar un deal se vuelven a contar sus cotizaciones sin parpadeo:
+            // si le acabas de agregar una, sale de la lista de «Sin cotización».
+            if (filterCotizacion) getDeals({}).then(d => setDeals(d.deals)).catch(() => {});
+          }}
           onDealUpdated={handleDealUpdated} onDeleted={() => { load(); setSelectedDeal(null); }}
           existingClients={uniqueClients} />
       )}
