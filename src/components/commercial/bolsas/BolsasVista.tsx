@@ -91,7 +91,7 @@ export default function BolsasVista({ bolsas, disponible, onAbrirDeal, onNuevoPr
           <AlertDialogHeader>
             <AlertDialogTitle>¿Borrar la bolsa «{borrando?.nombre}»?</AlertDialogTitle>
             <AlertDialogDescription>
-              Sus {borrando?.miembros.length ?? 0} deals no se borran ni cambian: solo dejan de estar agrupados y las compras vuelven a contar como venta.
+              Sus {borrando?.miembros.length ?? 0} deals no se borran ni cambian: solo dejan de estar agrupados y sus proyectos vuelven a contar como venta.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

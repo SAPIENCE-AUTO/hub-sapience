@@ -112,10 +112,10 @@ export async function bolsasPorDeal(donde = 'bolsas'): Promise<Map<string, { bol
   }
 }
 
-/** Los ids de las compras que llenan una bolsa (no cuentan como venta). Vacío si no se pudo leer. */
-export async function idsQueLlenanBolsa(donde = 'bolsas'): Promise<Set<string>> {
+/** Los ids de los proyectos que se pagan con una bolsa (no cuentan como venta: ese dinero ya se vendió en la compra). Vacío si no se pudo leer. */
+export async function idsPagadosConBolsa(donde = 'bolsas'): Promise<Set<string>> {
   const mapa = await bolsasPorDeal(donde);
-  return new Set(mapa ? [...mapa].filter(([, v]) => v.bolsaRol === 'llena').map(([k]) => k) : []);
+  return new Set(mapa ? [...mapa].filter(([, v]) => v.bolsaRol === 'usa').map(([k]) => k) : []);
 }
 
 // ── Escritura ───────────────────────────────────────────────────────────

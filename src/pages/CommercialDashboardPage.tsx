@@ -13,7 +13,7 @@ import CommercialDashboardFilters from '@/components/commercial-dashboard/Commer
 import DashboardWidgetGrid from '@/components/commercial-dashboard/DashboardWidgetGrid';
 import SavedViewsDropdown from '@/components/commercial-dashboard/SavedViewsDropdown';
 import { esVistaTablero } from '@/lib/tablero/vistas';
-// Venta por proyecto: la compra que llena una bolsa de dinero no cuenta (se cuenta cada proyecto que se paga con ella).
+// Bolsas de dinero: cuenta la compra que llena la bolsa; un proyecto que se paga con ella no (ese dinero ya se vendió en la compra).
 import { cuentaComoVenta } from '@/lib/bolsas';
 
 type Deal = GetDealsOutputType['deals'][0];

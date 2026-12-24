@@ -62,7 +62,7 @@ export default function TableroComercialPage() {
     if (!silencioso) setActualizando(true);
     try {
       const r = await getDeals({});
-      // Venta por proyecto: la compra que llena una bolsa de dinero no cuenta (se cuenta cada proyecto que se paga con ella).
+      // Bolsas de dinero: cuenta la compra que llena la bolsa; un proyecto que se paga con ella no (ese dinero ya se vendió en la compra).
       setDeals((r.deals as Deal[]).filter(cuentaComoVenta));
       setFallo(false);
       if (!silencioso) toast.success('Datos actualizados');

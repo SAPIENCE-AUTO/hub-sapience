@@ -26,7 +26,7 @@ Hay clientes que aprueban y pagan una cantidad de dinero, y después aprueban pr
 
 ## Lo que cambia en otras pantallas
 
-- **Ventas se cuentan por proyecto:** la compra que llena una bolsa no cuenta como venta; cuenta cada proyecto que se paga con ella. Así el mismo dinero no se suma dos veces. Se aplica en el Tablero comercial, el dashboard comercial anterior, Pilares y el análisis de deals con IA. Es una sola regla (`cuentaComoVenta` en `src/lib/bolsas.ts`).
+- **Ventas se cuentan por compra:** cuenta como venta la compra que llena una bolsa, en su fecha de aprobación; los proyectos que se pagan con ella no suman, porque ese dinero ya se vendió en la compra. Así el mismo dinero no se suma dos veces y el tablero cuadra con lo facturado y con Cobranza. Se aplica en el Tablero comercial, el dashboard comercial anterior, Pilares (se reparte la compra entre pilares) y el análisis de deals con IA. Es una sola regla (`cuentaComoVenta` en `src/lib/bolsas.ts`). Sergio lo decidió el 24 de diciembre de 2026: «debe reflejar las compras... es un tablero comercial». La primera versión contaba los proyectos.
 - **Cobranza:** un proyecto que se paga con una bolsa no sale en «falta facturar». Su pestaña de Facturación dice de qué bolsa se pagó. Las facturas de las compras no cambian.
 - **Excel de deals:** dos columnas nuevas, «Bolsa» y «En la bolsa».
 - Los análisis de costos van proyecto por proyecto, cada uno con el precio de su deal, y no cambian.

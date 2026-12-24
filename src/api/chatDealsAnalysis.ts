@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createEndpoint, Deals, ZiteError } from '../../server/compat';
 import OpenAI from 'openai';
-import { idsQueLlenanBolsa } from '../serverUtils/bolsas/servicio';
+import { idsPagadosConBolsa } from '../serverUtils/bolsas/servicio';
 
 // Historial completo de Deals — 421 filas en producción al momento de escribir
 // esto, lo bastante chico para mandarlo completo como contexto en cada
@@ -24,10 +24,10 @@ async function fetchAllDeals(): Promise<any[]> {
     if (!hasMore) break;
     offset += records.length;
   }
-  // Venta por proyecto: la compra que llena una bolsa de dinero no cuenta como venta (se cuenta cada proyecto que se paga con ella), igual que
-  // en el tablero comercial; así el análisis no suma dos veces el mismo dinero. Si las tablas de bolsas faltan, no se quita nada.
-  const llenan = await idsQueLlenanBolsa('chatDealsAnalysis');
-  return llenan.size ? all.filter(d => !llenan.has(d.id)) : all;
+  // Bolsas de dinero: cuenta la compra que llena la bolsa; un proyecto que se paga con ella no cuenta como venta (ese dinero ya se vendió en la
+  // compra), igual que en el tablero comercial; así el análisis no suma dos veces el mismo dinero. Si las tablas de bolsas faltan, no se quita nada.
+  const pagados = await idsPagadosConBolsa('chatDealsAnalysis');
+  return pagados.size ? all.filter(d => !pagados.has(d.id)) : all;
 }
 
 function csvEscape(v: unknown): string {

@@ -3,7 +3,7 @@ import { COLOR_SIN_ELEGIR, NOMBRE_MAX, NOMBRE_MIN, colorSiguiente, esColorValido
 import { MONTO_MAXIMO, formatoMonto, monedaCorta } from '../../lib/pilares/dinero';
 import { TOLERANCIA, estadoReparto, hayPrecio, redondear, resumenTexto, sumar, type FilaReparto, type ResumenReparto } from '../../lib/pilares/reparto';
 import { normalizar, sugerirDesdeTexto, type Sugerencia } from '../../lib/pilares/sugerencias';
-import { idsQueLlenanBolsa } from '../bolsas/servicio';
+import { idsPagadosConBolsa } from '../bolsas/servicio';
 
 // Todo lo que toca la base en Pilares. Los endpoints (src/api/*Pilar*.ts) solo validan la forma de lo que llega, exigen el acceso y llaman aquí.
 // Reglas de fondo (ver también src/lib/pilares/reparto.ts): los montos se guardan en la moneda del deal; los porcentajes nunca se guardan; con UN solo pilar el ingreso queda
@@ -252,11 +252,11 @@ export interface DealParaClasificar extends DealBasico {
 
 /** Todos los deals con su reparto, su estado y, si aún no tienen pilares, lo que sugiere su texto viejo de «Tipo de proyecto». */
 export async function listarParaClasificar(): Promise<{ pilares: PilarCatalogo[]; deals: DealParaClasificar[] }> {
-  const [pilares, tratos, reparto, llenanBolsa] = await Promise.all([
+  const [pilares, tratos, reparto, pagadosConBolsa] = await Promise.all([
     listarPilares(),
     pool.query(`select ${COLUMNAS_DEAL} from deals d order by d.created_at desc, d.id`),
     pool.query(`select dp.deal_id, dp.pilar_id, dp.price, dp.cost from deal_pilares dp join pilares p on p.id = dp.pilar_id order by p.sort_order, lower(p.name)`),
-    idsQueLlenanBolsa('pilares'),
+    idsPagadosConBolsa('pilares'),
   ]);
   const porDeal = new Map<string, ItemReparto[]>();
   for (const r of reparto.rows) {
@@ -265,9 +265,9 @@ export async function listarParaClasificar(): Promise<{ pilares: PilarCatalogo[]
     porDeal.set(r.deal_id, lista);
   }
   const activos = pilares.filter(p => p.activo);
-  // Venta por proyecto: la compra que llena una bolsa de dinero no se reparte entre pilares (se reparte cada proyecto que se paga con ella);
+  // Bolsas de dinero: se reparte la compra que llena la bolsa; un proyecto que se paga con ella no entra (ese dinero ya se vendió en la compra),
   // así la pantalla de Pilares no suma dos veces el mismo dinero.
-  const deals = tratos.rows.filter(r => !llenanBolsa.has(String(r.id))).map(r => {
+  const deals = tratos.rows.filter(r => !pagadosConBolsa.has(String(r.id))).map(r => {
     const d = aDeal(r);
     const items = porDeal.get(d.id) ?? [];
     const resumen = estadoReparto(items, d.precio);

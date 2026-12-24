@@ -1,7 +1,7 @@
 // Pruebas de Bolsas de dinero contra una base en memoria (PGlite) con el esquema real: crear una bolsa con sus compras, meter proyectos que se
 // pagan con ella, los totales (entró, usado, queda, Perdido no cuenta), el aviso cuando se pasa, una sola moneda, un deal en una sola bolsa,
 // nombres repetidos, renombrar y borrar (los deals no se tocan); lo que ven las otras pantallas (getDeals con la bolsa de cada deal, Cobranza
-// sin «falta facturar» para lo que se paga con la bolsa, Pilares y la regla de venta por proyecto); las carpetas de la tabla; el script que
+// sin «falta facturar» para lo que se paga con la bolsa, Pilares y la regla de venta: cuenta la compra); las carpetas de la tabla; el script que
 // crea las tablas (dos veces seguidas); y que todo lo demás sigue funcionando si las tablas faltan. Todo con datos inventados.
 // uso: node server/node_modules/.bin/tsx server/scripts/test-bolsas.ts
 import assert from 'node:assert/strict';
@@ -150,11 +150,11 @@ await prueba('getDeals manda la bolsa y el papel de cada deal', async () => {
   assert.equal((por.get(suelto) as any).bolsaId, undefined);
 });
 
-await prueba('venta por proyecto: la compra que llena la bolsa no cuenta, los proyectos sí', async () => {
+await prueba('venta: cuenta la compra que llena la bolsa; el proyecto que se paga con ella no', async () => {
   const r = (await ep.deals.run({}, duena)) as any;
   const ventas = r.deals.filter(cuentaComoVenta).map((d: any) => d.dealName);
-  assert.ok(!ventas.includes('CREMOSA') && !ventas.includes('FRESCA'));
-  assert.ok(ventas.includes('PROYECTO UNO') && ventas.includes('SUELTO'));
+  assert.ok(ventas.includes('CREMOSA') && ventas.includes('FRESCA') && ventas.includes('SUELTO'));
+  assert.ok(!ventas.includes('PROYECTO UNO') && !ventas.includes('PROYECTO DOS'));
 });
 
 await prueba('Cobranza: un proyecto pagado con la bolsa y sin facturas no sale en la lista; pedido solo, viene marcado', async () => {
@@ -170,10 +170,10 @@ await prueba('Cobranza: un proyecto pagado con la bolsa y sin facturas no sale e
   assert.equal(normal.porFacturar, 100);
 });
 
-await prueba('Pilares: las compras que llenan una bolsa no se reparten', async () => {
+await prueba('Pilares: se reparten las compras; los proyectos pagados con la bolsa no entran', async () => {
   const { deals } = await listarParaClasificar();
   const nombres = deals.map(d => d.nombre);
-  assert.ok(!nombres.includes('CREMOSA') && nombres.includes('PROYECTO UNO'));
+  assert.ok(nombres.includes('CREMOSA') && !nombres.includes('PROYECTO UNO'));
 });
 
 await prueba('reglas puras: totales, aviso y formato', () => {

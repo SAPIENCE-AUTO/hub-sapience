@@ -4,7 +4,8 @@
 // - Un deal está a lo más en una bolsa, con uno de dos papeles: 'llena' (una compra: lleva las facturas) o 'usa' (un proyecto que se paga con ella).
 // - Entró = suma del precio de las compras; usado = suma del precio de los proyectos; queda = entró − usado. Un deal «Perdido» no cuenta.
 // - Todos los deals de una bolsa van en la misma moneda (el servidor no deja mezclar).
-// - Venta: una compra que llena una bolsa NO cuenta como venta (el dinero se cuenta cuando se usa, en cada proyecto); así nada se suma dos veces.
+// - Venta: cuenta la compra que llena la bolsa (lo que el cliente compró y pagó); un proyecto que se paga con ella NO cuenta. Así nada se suma
+//   dos veces y el tablero comercial cuadra con lo facturado y con Cobranza (Sergio, 24-dic-2026: «debe reflejar las compras... es un tablero comercial»).
 // - Cobranza: un proyecto que se paga con una bolsa no lleva factura propia, así que nunca «falta facturarlo».
 
 export type RolEnBolsa = 'llena' | 'usa';
@@ -117,10 +118,10 @@ export function formatoBolsa(monto: number, moneda?: string | null): string {
 }
 
 /**
- * Venta: una compra que llena una bolsa no cuenta (el dinero cuenta al usarse, en cada proyecto). Se usa en todo lo que suma el precio de los
- * deals (tablero comercial, dashboard anterior, Pilares, análisis con IA) para no contar el mismo dinero dos veces.
+ * Venta: cuenta la compra que llena una bolsa; un proyecto que se paga con ella no cuenta (ese dinero ya se vendió en la compra). Se usa en todo
+ * lo que suma el precio de los deals (tablero comercial, dashboard anterior, Pilares, análisis con IA) para no contar el mismo dinero dos veces.
  */
-export const cuentaComoVenta = (d: { bolsaRol?: string | null }): boolean => d.bolsaRol !== 'llena';
+export const cuentaComoVenta = (d: { bolsaRol?: string | null }): boolean => d.bolsaRol !== 'usa';
 
 /** El aviso cuando un proyecto deja la bolsa en negativo; null si alcanza. */
 export function avisoSiSePasa(resumen: ResumenBolsa, nombre: string, moneda?: string | null): string | null {
