@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { createEndpoint, Suppliers } from '../../server/compat';
+import { createEndpoint, Suppliers, ZiteError } from '../../server/compat';
+import { esNivelQueAprueba } from '../lib/compras/odcReglas';
 
 function randomAlphanumeric(length: number): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
@@ -27,7 +28,15 @@ export default createEndpoint({
     password: z.string(),
     portalUrl: z.string(),
   }),
-  execute: async ({ input }) => {
+  execute: async ({ input, context }) => {
+    // E5: cambiar una liga que ya existe deja sin acceso al proveedor con la que tenía. Darle su primera liga
+    // lo puede hacer quien ve Proveedores (hoy, coordinadores incluidos); cambiarla, solo quien aprueba.
+    const actual = await Suppliers.findOne({ id: input.supplierId, fields: ['accessToken'] });
+    if (!actual) throw new ZiteError({ code: 'NOT_FOUND', message: 'Proveedor no encontrado.' });
+    if (actual.accessToken && !esNivelQueAprueba(context.user!.purchaseLevel)) {
+      throw new ZiteError({ code: 'FORBIDDEN', message: 'Este proveedor ya tiene liga del portal. Cambiarla lo hace quien aprueba ODC, porque la liga vieja deja de servir.' });
+    }
+
     const token = generateUUID();
     const password = randomAlphanumeric(8);
     const appUrl = process.env.ZITE_APP_URL ?? '';

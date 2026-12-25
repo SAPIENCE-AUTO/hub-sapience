@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { createEndpoint, ZiteError, PurchaseOrders, PoAuditLog, Suppliers } from '../../server/compat';
+import { createEndpoint, ZiteError, PurchaseOrders, PoAuditLog, Payments } from '../../server/compat';
+import { motivoNoSePuedeCancelar, puedeActuarSobreOdc, correoDeCancelacion } from '../lib/compras/odcReglas';
+import { buscarProveedorDeOdc } from '../serverUtils/compras/proveedorDeOdc';
 import { publishEvent } from '../lib/ably';
 import { graphFetch, graphMailboxBase } from '../../server/microsoft/graph';
 
@@ -95,21 +97,22 @@ export default createEndpoint({
     });
     if (!po) throw new ZiteError({ code: 'NOT_FOUND', message: 'Orden de compra no encontrada' });
 
-    // Cannot cancel if already Pagada or Cancelada
-    if (po.status === 'Pagada' || po.status === 'Cancelada') {
-      throw new ZiteError({ code: 'BAD_REQUEST', message: `No se puede cancelar una OC en estado "${po.status}"` });
-    }
-
-    // Permission check: creator, or PO category is in user's cost centers, or Finanzas/Socios
+    // Permiso (E3): quien creó la ODC, alguien de su área, o Finanzas/Socios. Nunca quien solo consulta (Visor).
     const level = user.purchaseLevel ?? 'Creador';
     const costCenters = Array.isArray(user.costCenters) ? (user.costCenters as string[]) : [];
-    const isCreator = po.createdBy === user.email;
-    const isSameArea = po.category ? costCenters.includes(po.category) : false;
-    const isHighLevel = level === 'Finanzas' || level === 'Socios';
-
-    if (!isCreator && !isSameArea && !isHighLevel) {
-      throw new ZiteError({ code: 'FORBIDDEN', message: 'No tienes permisos para cancelar esta OC' });
+    if (!puedeActuarSobreOdc({ nivel: level, esCreador: po.createdBy === user.email, categoria: po.category, areasDelUsuario: costCenters })) {
+      throw new ZiteError({ code: 'FORBIDDEN', message: 'No tienes permiso para cancelar esta ODC.' });
     }
+
+    // E2: una ODC con un pago hecho no se cancela (antes solo se miraba el estatus guardado, y un pago
+    // registrado no siempre lo cambia: hubo 4 canceladas con el pago ya salido). Los programados se cancelan con ella.
+    const { records: pagos } = await Payments.findAll({
+      filters: { poId: input.id, type: 'Pago a proveedor' } as never,
+      fields: ['status', 'amount', 'currency'],
+      limit: 200,
+    });
+    const motivo = po.status === 'Pagada' ? 'Esta ODC ya está pagada: una ODC pagada no se cancela.' : motivoNoSePuedeCancelar(po.status, pagos);
+    if (motivo) throw new ZiteError({ code: 'BAD_REQUEST', message: motivo });
 
     await PurchaseOrders.update({ id: input.id, record: { status: 'Cancelada' } });
 
@@ -126,12 +129,33 @@ export default createEndpoint({
       },
     });
 
-    // Send cancellation email to supplier if PO was previously sent
+    const programados = pagos.filter((p) => p.status === 'Programado');
+    for (const p of programados) {
+      await Payments.update({ id: p.id, record: { status: 'Cancelado' } });
+    }
+    if (programados.length > 0) {
+      await PoAuditLog.create({
+        record: {
+          timestamp: new Date().toISOString(),
+          purchaseOrder: input.id,
+          action: 'Cancelada',
+          userEmail: user.email,
+          userName,
+          comments: programados.length === 1 ? 'Su pago programado se canceló con la ODC.' : `Sus ${programados.length} pagos programados se cancelaron con la ODC.`,
+          poNumber: po.poNumber,
+        },
+      });
+    }
+
+    // Aviso al proveedor (E3): solo si la ODC se le mandó, y al mismo correo al que se le mandó.
     let emailSent = false;
     if (po.emailSentAt && po.supplierName) {
       try {
-        const supplier = await Suppliers.findOne({ filters: { supplierName: po.supplierName } });
-        const recipientEmail = supplier?.email ?? po.emailSentTo;
+        let correoDelCatalogo: string | null = null;
+        if (!po.emailSentTo) {
+          correoDelCatalogo = (await buscarProveedorDeOdc(po.supplierName)).proveedor?.email ?? null;
+        }
+        const recipientEmail = correoDeCancelacion({ emailSentAt: po.emailSentAt, emailSentTo: po.emailSentTo, correoDelCatalogo });
         if (recipientEmail) {
           const sendAsEmail = process.env.ZITE_OUTLOOK_SEND_AS_EMAIL?.trim() || undefined;
           const htmlBody = buildCancellationEmailHtml(po.poNumber, po.totalAmount, po.currency, input.comments);

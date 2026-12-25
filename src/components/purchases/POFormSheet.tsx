@@ -11,6 +11,7 @@ import { CATEGORIES } from '../../lib/constants';
 import { Trash2, Plus, AlertTriangle, Send } from 'lucide-react';
 import { savePurchaseOrder, submitPurchaseOrder, getPoLineItems, GetPurchaseOrdersOutputType } from 'zite-endpoints-sdk';
 import { toast } from 'sonner';
+import { faltantesOdc, lineaVacia } from '../../lib/compras/odcReglas';
 import { useProject } from '@/context/ProjectContext';
 
 type PO = GetPurchaseOrdersOutputType['pos'][0];
@@ -21,7 +22,7 @@ interface LineItem { id?: string; description: string; category: string; quantit
 
 
 
-function newLine(): LineItem { return { description: '', category: '', quantity: 0, unitPrice: 0, total: 0 }; }
+function newLine(): LineItem { return { description: '', category: '', quantity: 1, unitPrice: 0, total: 0 }; }
 const fmtNum = (n: number) => n.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function detectsAnticipo(form: FormState): boolean {
@@ -48,6 +49,10 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
   const [lineItems, setLineItems] = useState<LineItem[]>([newLine()]);
   const [deletedIds, setDeletedIds] = useState<string[]>([]);
   const [anticipoWarn, setAnticipo] = useState(false);
+  // E7: si se creó la ODC pero no se pudo mandar a aprobación, el siguiente clic trabaja sobre esa misma
+  // en vez de crear otra con otro número.
+  const [creadaId, setCreadaId] = useState<string | null>(null);
+  const [intento, setIntento] = useState(false);
   const [form, setForm] = useState<FormState>({
     projectCode: '', supplierName: '', issueDate: '', category: '',
     paymentTerms: '', currency: 'MXN', notes: '',
@@ -77,6 +82,8 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
       setLineItems([newLine()]);
     }
     setDeletedIds([]);
+    setCreadaId(null);
+    setIntento(false);
   }, [open, po?.id]);
 
   const updateLine = (i: number, field: keyof LineItem, value: string | number) => {
@@ -96,10 +103,21 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
 
   const total = lineItems.reduce((s, l) => s + (l.total || 0), 0);
 
-  const doSave = async (andSubmit = false) => {
+  // `datos` viene aparte cuando hay que guardar un cambio recién hecho al formulario (E6: «Cambiar a Anticipo
+  // y guardar» guardaba el tipo anterior porque leía el formulario de antes del cambio).
+  const doSave = async (andSubmit = false, datos: FormState = form) => {
+    setIntento(true);
+    const faltan = faltantesOdc(datos, lineItems);
+    if (faltan.length > 0) { toast.error(faltan[0]); return; }
+    // Las líneas vacías no se guardan; si una ya existía y se vació, se borra.
+    const lineas = lineItems.filter(l => !lineaVacia(l));
+    const borradas = [...deletedIds, ...lineItems.filter(l => lineaVacia(l) && l.id).map(l => l.id!)];
+    const idActual = po?.id ?? creadaId ?? undefined;
     if (andSubmit) setSavingAndSubmitting(true); else setSaving(true);
+    let guardadaId: string | null = null;
     try {
-      const result = await savePurchaseOrder({ id: po?.id, ...form, totalAmount: total, lineItems, deletedLineItemIds: deletedIds });
+      const result = await savePurchaseOrder({ id: idActual, ...datos, totalAmount: total, lineItems: lineas, deletedLineItemIds: borradas });
+      guardadaId = result?.id ?? null;
       if (andSubmit && result?.id) {
         await submitPurchaseOrder({ id: result.id });
         toast.success('OC creada y enviada a aprobación');
@@ -107,7 +125,19 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
         toast.success(po ? 'OC actualizada' : 'OC guardada como borrador');
       }
       onSaved(); onClose();
-    } catch (e: unknown) { toast.error((e as Error).message ?? 'Error al guardar la OC'); }
+    } catch (e: unknown) {
+      const msg = (e as Error).message ?? 'Error al guardar la OC';
+      if (guardadaId && !po) {
+        // Se guardó pero no se mandó: se queda abierta sobre la misma ODC, con sus líneas ya guardadas.
+        setCreadaId(guardadaId);
+        setDeletedIds([]);
+        getPoLineItems({ poId: guardadaId }).then(d => { if (d.lineItems.length > 0) setLineItems(d.lineItems); }).catch(() => {});
+        onSaved();
+        toast.error(`La ODC quedó guardada como borrador, pero no se pudo mandar a aprobación: ${msg}`);
+      } else {
+        toast.error(msg);
+      }
+    }
     if (andSubmit) setSavingAndSubmitting(false); else setSaving(false);
   };
 
@@ -120,11 +150,13 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
 
   const handleFixAndSave = () => {
     setAnticipo(false);
-    setForm(f => ({ ...f, orderType: 'Anticipo' }));
-    setTimeout(() => doSave(pendingSubmit), 0);
+    const conAnticipo = { ...form, orderType: 'Anticipo' };
+    setForm(conAnticipo);
+    doSave(pendingSubmit, conAnticipo);
   };
 
   const allowedCats = userCostCenters.length > 0 ? userCostCenters : CATEGORIES;
+  const faltan = intento ? faltantesOdc(form, lineItems) : [];
   const showBanner = detectsAnticipo(form);
 
   return (
@@ -285,6 +317,12 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
             </div>
           </div>
 
+          {faltan.length > 0 && (
+            <div className="px-6 py-3 border-t bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-300 text-xs space-y-0.5 flex-shrink-0" role="alert">
+              <p className="font-semibold">Antes de guardar:</p>
+              <ul className="list-disc pl-4 space-y-0.5">{faltan.map(f => <li key={f}>{f}</li>)}</ul>
+            </div>
+          )}
           <DialogFooter className="px-6 py-4 border-t flex gap-2 flex-shrink-0">
             <Button variant="ghost" onClick={onClose} disabled={saving || savingAndSubmitting}>Cancelar</Button>
             {po ? (

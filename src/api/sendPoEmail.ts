@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { createEndpoint, ZiteError, PurchaseOrders, PoAuditLog } from '../../server/compat';
 import { publishEvent } from '../lib/ably';
 import { graphFetch, graphMailboxBase } from '../../server/microsoft/graph';
+import { estaAprobada, puedeActuarSobreOdc } from '../lib/compras/odcReglas';
 
 export default createEndpoint({
   authenticated: true,
@@ -14,8 +15,23 @@ export default createEndpoint({
   }),
   outputSchema: z.object({ success: z.boolean(), message: z.string() }),
   execute: async ({ input, context }) => {
-    const po = await PurchaseOrders.findOne({ id: input.poId, fields: ['poNumber', 'pdfBase64'] });
+    const po = await PurchaseOrders.findOne({ id: input.poId, fields: ['poNumber', 'pdfBase64', 'status', 'createdBy', 'category'] });
     if (!po) throw new ZiteError({ code: 'NOT_FOUND', message: 'OC no encontrada' });
+
+    // E5: el correo sale del buzón de compras de Sapience; antes cualquiera con sesión podía mandarlo,
+    // de cualquier ODC y a cualquier dirección. Ahora: solo una ODC aprobada, y solo quien puede actuar sobre ella.
+    const user = context.user!;
+    const areas = Array.isArray(user.costCenters) ? (user.costCenters as string[]) : [];
+    if (!puedeActuarSobreOdc({ nivel: user.purchaseLevel ?? 'Creador', esCreador: po.createdBy === user.email, categoria: po.category, areasDelUsuario: areas })) {
+      throw new ZiteError({ code: 'FORBIDDEN', message: 'No tienes permiso para mandar esta ODC al proveedor.' });
+    }
+    if (!estaAprobada(po.status)) {
+      throw new ZiteError({ code: 'BAD_REQUEST', message: 'Solo se le manda al proveedor una ODC aprobada.' });
+    }
+    const destinatario = input.recipientEmail.trim();
+    if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(destinatario)) {
+      throw new ZiteError({ code: 'BAD_REQUEST', message: 'Escribe un solo correo válido del proveedor.' });
+    }
 
     // Build email attachments from stored pdfBase64 field
     const attachments: unknown[] = [];
@@ -46,7 +62,7 @@ export default createEndpoint({
           contentType: 'HTML',
           content: input.body,
         },
-        toRecipients: [{ emailAddress: { address: input.recipientEmail } }],
+        toRecipients: [{ emailAddress: { address: destinatario } }],
         ...(sendAsEmail ? { from: { emailAddress: { address: sendAsEmail } } } : {}),
         ...(attachments.length > 0 ? { attachments } : {}),
       },
@@ -71,7 +87,7 @@ export default createEndpoint({
       id: input.poId,
       record: {
         emailSentAt: new Date().toISOString(),
-        emailSentTo: input.recipientEmail,
+        emailSentTo: destinatario,
       },
     });
 
@@ -85,7 +101,7 @@ export default createEndpoint({
         userEmail: context.user!.email,
         userName,
         poNumber: String(po.poNumber ?? ''),
-        comments: `Email enviado a ${input.recipientEmail}`,
+        comments: `Email enviado a ${destinatario}`,
       },
     });
 
@@ -93,7 +109,7 @@ export default createEndpoint({
     try { await publishEvent('purchases:global', 'po.changed', { id: input.poId, action: 'email_sent', senderEmail: context.user!.email, timestamp: new Date().toISOString() }); } catch { /* silent */ }
     return {
       success: true,
-      message: `OC enviada correctamente a ${input.recipientEmail}${pdfAttached ? ' con PDF adjunto' : ' (sin PDF adjunto — regenera el PDF primero)'}`,
+      message: `OC enviada correctamente a ${destinatario}${pdfAttached ? ' con PDF adjunto' : ' (sin PDF adjunto — regenera el PDF primero)'}`,
     };
   },
 });

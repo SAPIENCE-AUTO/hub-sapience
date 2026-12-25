@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { createEndpoint, Payments, PurchaseOrders, ZiteError } from '../../server/compat';
 import { fechaHoyMx, motivoPagoInvalido } from '../serverUtils/paymentRules';
+import { motivoNoSePuedePagar } from '../lib/compras/odcReglas';
 
 export default createEndpoint({
   authenticated: true,
@@ -42,9 +43,10 @@ export default createEndpoint({
       const po = await PurchaseOrders.findOne({ id: poId, fields: ['status', 'supplierName', 'projectCode', 'billingEntity'] });
       // ZiteError (y no Error) para que el motivo llegue a la pantalla en vez de «Error interno».
       if (!po) throw new ZiteError({ code: 'NOT_FOUND', message: 'ODC no encontrada.' });
-      if (po.status !== 'Enviada a aprobación' && po.status !== 'Aprobada') {
-        throw new ZiteError({ code: 'BAD_REQUEST', message: `No se puede registrar un pago para una ODC con status "${po.status}". Solo se permiten ODCs Enviadas o Aprobadas.` });
-      }
+      // E5: solo se le programa pago a una ODC aprobada. Antes se dejaba pagar una «Enviada a aprobación»
+      // (sin aprobar) y, al revés, se rechazaba una aprobada con «Factura recibida» o «Pagada».
+      const motivo = motivoNoSePuedePagar(po.status);
+      if (motivo) throw new ZiteError({ code: 'BAD_REQUEST', message: motivo });
       supplierName = supplierName || po.supplierName;
       projectCode = projectCode || po.projectCode;
       // Auto-fill sourceCompany from PO's billingEntity if not explicitly provided

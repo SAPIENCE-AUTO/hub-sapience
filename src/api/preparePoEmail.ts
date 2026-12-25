@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { createEndpoint, PurchaseOrders, Suppliers, ZiteError } from '../../server/compat';
+import { estaAprobada, puedeActuarSobreOdc } from '../lib/compras/odcReglas';
+import { buscarProveedorDeOdc } from '../serverUtils/compras/proveedorDeOdc';
 import { fmtCurrency } from '../lib/format';
 
 const TEMPLATE_PATH = join(import.meta.dirname, '../../server/templates/correo-orden-compra.html');
@@ -43,20 +45,29 @@ export default createEndpoint({
     subject: z.string(),
     body: z.string(),
     hasPdf: z.boolean(),
+    // E4: cómo se encontró al proveedor en el catálogo, para que la ventana lo diga antes de mandar.
+    supplierMatch: z.enum(['exacto', 'parecido', 'ninguno']),
+    supplierCatalogName: z.string(),
   }),
   execute: async ({ input, context }) => {
     const po = await PurchaseOrders.findOne({
       id: input.poId,
-      fields: ['supplierName', 'poNumber', 'projectCode', 'totalAmount', 'currency', 'paymentTerms', 'serviceDescription', 'pdfUrl', 'pdfBase64'],
+      fields: ['supplierName', 'poNumber', 'projectCode', 'totalAmount', 'currency', 'paymentTerms', 'serviceDescription', 'pdfUrl', 'pdfBase64', 'status', 'createdBy', 'category'],
     });
     if (!po) throw new ZiteError({ code: 'NOT_FOUND', message: 'Orden de compra no encontrada' });
 
-    // Find supplier by name
-    const { records } = await Suppliers.findAll({
-      filters: po.supplierName ? { supplierName: { contains: po.supplierName } } as never : {},
-      limit: 1,
-    });
-    let supplier = records[0];
+    // E5: preparar el correo crea la liga del portal si falta; mismo permiso que mandarlo.
+    const user = context.user!;
+    const areas = Array.isArray(user.costCenters) ? (user.costCenters as string[]) : [];
+    if (!puedeActuarSobreOdc({ nivel: user.purchaseLevel ?? 'Creador', esCreador: po.createdBy === user.email, categoria: po.category, areasDelUsuario: areas })) {
+      throw new ZiteError({ code: 'FORBIDDEN', message: 'No tienes permiso para mandar esta ODC al proveedor.' });
+    }
+    if (!estaAprobada(po.status)) {
+      throw new ZiteError({ code: 'BAD_REQUEST', message: 'Solo se le manda al proveedor una ODC aprobada.' });
+    }
+
+    // E4: el proveedor exacto. Antes se tomaba el primero cuyo nombre contuviera el de la ODC.
+    const { proveedor: supplier, como: supplierMatch } = await buscarProveedorDeOdc(po.supplierName);
 
     let token = supplier?.accessToken ?? '';
     let password = supplier?.portalPassword ?? '';
@@ -131,6 +142,8 @@ export default createEndpoint({
       subject,
       body: html,
       hasPdf: !!po.pdfUrl || !!po.pdfBase64,
+      supplierMatch,
+      supplierCatalogName: supplier?.supplierName ?? '',
     };
   },
 });

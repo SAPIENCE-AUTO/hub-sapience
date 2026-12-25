@@ -11,6 +11,7 @@ import PoAttachmentsSection from './PoAttachmentsSection';
 import { getPoLineItems, generatePoPdf, sendPoEmail, getPayments, submitPurchaseOrder, rejectPurchaseOrder, cancelPurchaseOrder, getPoAuditLog, preparePoEmail, getPoPdfBase64, GetPoLineItemsOutputType, GetPurchaseOrdersOutputType, GetPaymentsOutputType, GetPoAuditLogOutputType, PreparePoEmailOutputType } from 'zite-endpoints-sdk';
 import { toast } from 'sonner';
 import { fmtCurrency } from '../../lib/format';
+import { puedeActuarSobreOdc, motivoNoSePuedeCancelar, avisoPagosProgramados, motivoNoSePuedeBorrar } from '../../lib/compras/odcReglas';
 
 type PO = GetPurchaseOrdersOutputType['pos'][0];
 type LineItem = GetPoLineItemsOutputType['lineItems'][0];
@@ -219,8 +220,9 @@ function SendEmailDialog({ po, open, onClose, onSent }: { po: PO; open: boolean;
         setSubject(d.subject);
         setBody(d.body);
       })
-      .catch(() => {
-        // Fallback if prepare fails
+      .catch((e: unknown) => {
+        // Fallback if prepare fails (el motivo, por ejemplo un permiso, se dice en vez de callarlo)
+        toast.error((e as Error).message ?? 'No se pudo preparar el correo');
         setEmail(po.emailSentTo ?? '');
         setSubject(`Orden de Compra #${po.poNumber} – ${po.supplierName ?? ''}`);
         setBody('');
@@ -292,6 +294,19 @@ function SendEmailDialog({ po, open, onClose, onSent }: { po: PO; open: boolean;
                   onChange={e => setEmail(e.target.value)}
                   type="email"
                 />
+                {draft?.supplierMatch === 'exacto' && (
+                  <p className="text-[11px] text-muted-foreground">Proveedor del catálogo: {draft.supplierCatalogName}</p>
+                )}
+                {draft?.supplierMatch === 'parecido' && (
+                  <p className="text-[11px] leading-snug rounded-md px-2.5 py-1.5 bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">
+                    En el catálogo no hay un proveedor con el nombre exacto de la ODC. El correo y la liga del portal son de «{draft.supplierCatalogName}»: revisa que sea el mismo antes de mandar.
+                  </p>
+                )}
+                {draft?.supplierMatch === 'ninguno' && (
+                  <p className="text-[11px] leading-snug rounded-md px-2.5 py-1.5 bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">
+                    «{po.supplierName}» no está en el catálogo de proveedores con ese nombre. Escribe el correo a mano; el correo sale sin liga del portal.
+                  </p>
+                )}
               </div>
 
               {/* Subject */}
@@ -449,8 +464,9 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
     if (!po || !cancelComments.trim()) return;
     setCancelling(true);
     try {
-      await cancelPurchaseOrder({ id: po.id, comments: cancelComments.trim() });
-      toast.success('OC cancelada correctamente.');
+      const res = await cancelPurchaseOrder({ id: po.id, comments: cancelComments.trim() });
+      toast.success(res.emailSent ? 'ODC cancelada. Se le avisó al proveedor por correo.' : 'ODC cancelada.');
+      setPayments(prev => prev.map(p => (p.status === 'Programado' ? { ...p, status: 'Cancelado' } : p)));
       onUpdate?.(po.id, { status: 'Cancelada' });
       setCancelOpen(false);
       setCancelComments('');
@@ -474,13 +490,20 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
   const status = po.status ?? 'Borrador';
 
   const canEdit = !isReadOnly && (status === 'Borrador' || userLevel === 'Socios');
-  const canDelete = (isCreator && status === 'Borrador') || (userLevel === 'Finanzas' && status === 'Borrador') || userLevel === 'Socios';
+  // E8: borrar es para siempre (aún no hay papelera), así que nada con factura, con pago o ya mandado al proveedor.
+  const motivoNoBorrar = motivoNoSePuedeBorrar({ emailSentAt: localEmailSentAt ?? po.emailSentAt, tieneFacturas: !!po.invoiceStatus, tienePagos: payments.length > 0 || !!po.paymentStatus });
+  const canDelete = !motivoNoBorrar && ((isCreator && status === 'Borrador') || (userLevel === 'Finanzas' && status === 'Borrador') || userLevel === 'Socios');
   const canSubmit = status === 'Borrador' && !isReadOnly && (isCreator || userLevel === 'Finanzas' || userLevel === 'Socios');
   const canApproveThis = canApprove && status === 'Enviada a aprobación';
   const canReject = canApprove && status === 'Enviada a aprobación';
   const isSameArea = po.category ? userCostCenters.includes(po.category) : false;
   const isHighLevel = userLevel === 'Finanzas' || userLevel === 'Socios';
-  const canCancel = status !== 'Pagada' && status !== 'Cancelada' && (isCreator || isSameArea || isHighLevel);
+  // E3: cancelar y mandar al proveedor, solo quien puede actuar sobre la ODC (nunca quien solo consulta).
+  const canAct = puedeActuarSobreOdc({ nivel: userLevel, soloLectura: isReadOnly, esCreador: isCreator, categoria: po.category, areasDelUsuario: userCostCenters });
+  // E2: una ODC con un pago hecho no se cancela.
+  const canCancel = canAct && status !== 'Pagada' && !motivoNoSePuedeCancelar(status, payments);
+  const avisoPagos = avisoPagosProgramados(payments);
+  const correoAviso = (localEmailSentAt ?? po.emailSentAt) ? (localEmailSentTo ?? po.emailSentTo ?? '') : '';
   const pdfUrl = localPdfUrl;
   const emailSentAt = localEmailSentAt;
   const emailSentTo = localEmailSentTo;
@@ -706,12 +729,16 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
                     </Button>
                   </a>
                 )}
-                <Button variant="outline" size="sm" className="gap-1.5" onClick={handleGeneratePdf} disabled={generatingPdf}>
-                  <FileText className="w-3.5 h-3.5" />{generatingPdf ? 'Generando...' : pdfUrl ? 'Regenerar PDF' : 'Generar PDF'}
-                </Button>
-                <Button size="sm" className="gap-1.5" onClick={() => setEmailOpen(true)}>
-                  <Mail className="w-3.5 h-3.5" />{emailSentAt ? 'Reenviar' : 'Enviar email'}
-                </Button>
+                {canAct && (
+                  <>
+                    <Button variant="outline" size="sm" className="gap-1.5" onClick={handleGeneratePdf} disabled={generatingPdf}>
+                      <FileText className="w-3.5 h-3.5" />{generatingPdf ? 'Generando...' : pdfUrl ? 'Regenerar PDF' : 'Generar PDF'}
+                    </Button>
+                    <Button size="sm" className="gap-1.5" onClick={() => setEmailOpen(true)}>
+                      <Mail className="w-3.5 h-3.5" />{emailSentAt ? 'Reenviar' : 'Enviar email'}
+                    </Button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -761,6 +788,16 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
             <p className="text-sm text-muted-foreground">
               La OC <strong>#{po?.poNumber}</strong> cambiará a estado <strong>Cancelada</strong>. Esta acción quedará registrada en el historial.
             </p>
+            {avisoPagos && (
+              <p className="text-xs leading-snug rounded-md px-3 py-2 bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">{avisoPagos}</p>
+            )}
+            {correoAviso ? (
+              <p className="text-xs leading-snug rounded-md px-3 py-2 bg-sky-50 text-sky-800 border border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800">
+                Esta ODC ya se le mandó al proveedor, así que le va a llegar un correo a <strong>{correoAviso}</strong> avisándole que se canceló, con el motivo que escribas aquí.
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">No se le escribe al proveedor: esta ODC nunca se le mandó.</p>
+            )}
             <div className="space-y-1.5">
               <Label className="text-xs">Motivo de cancelación <span className="text-destructive">*</span></Label>
               <Textarea rows={4} className="resize-none text-sm" placeholder="Explica el motivo de la cancelación..." value={cancelComments} onChange={e => setCancelComments(e.target.value)} />
