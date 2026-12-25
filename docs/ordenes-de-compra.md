@@ -180,6 +180,25 @@ Cómo se usa:
 - Código: regla pura en `src/lib/compras/anticipo.ts`; servidor en `src/serverUtils/compras/anticipos.ts`; endpoint
   `getOdcAnticipos`; `savePurchaseOrder` (`anticipoIds`) y `getOdcFacturaYPagos` (`anticipos` y `descuentaEn`).
 
+## El PDF y el botón de atrás en el celular (25-dic-2026)
+
+Sergio: «no me muestra el pdf en el movil... y también medio se trabó» y «le doy "atras" en mi movil esperando que se
+cierre y en realidad me lleva al dashboard».
+
+- **El PDF** (`components/purchases/OdcPdf.tsx`): en la computadora se ve dentro de la ventana de la ODC, con «Abrir en
+  otra pestaña». En el celular sale una tarjeta «Ver PDF» que lo abre en el visor del teléfono, con todas sus hojas (un
+  PDF dentro de la página no se ve bien en el celular). Se usa la liga del PDF (2,409 ODC la tienen); las viejas que solo
+  lo guardan en la base (949) lo bajan al tocar «Ver PDF». Si el teléfono bloquea la ventana nueva, se descarga.
+- Antes: la vista previa se había borrado por error al meter «Factura y pagos» (9b9e38c, 24-dic); el botón «Bajar PDF»
+  llevaba el PDF entero metido en la liga, que el iPhone no abre y podía trabar la pantalla; y cada vez que se abría una
+  ODC se bajaba su PDF aunque no se viera. Ya no.
+- Al rehacer el PDF, su liga lleva la hora, para que el teléfono no muestre el de antes.
+- **Atrás** (`src/hooks/useAtrasCierra.ts`): al abrirse una ventana de la pantalla (la ODC, su formulario, filtros,
+  papelera o una confirmación) se agrega un paso al historial; «atrás» la cierra y se queda en la lista. Si se cierra con
+  la X, ese paso se quita, y el siguiente «atrás» sale de la pantalla como siempre. Pasar de la ODC a su formulario no
+  toca el historial. Se puede usar en otras pantallas con ventanas: una llamada por pantalla, con «hay algo abierto» y
+  «cerrar todo».
+
 ## Dónde vive
 
 - Reglas puras: `src/lib/compras/topes.ts` (también las usa la pantalla). Candados de la etapa 1 (cancelar, borrar,

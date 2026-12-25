@@ -5,10 +5,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Edit2, CheckCircle2, FileText, Mail, ExternalLink, Trash2, Send, XCircle, History, Loader2, UserRound, Link2, Undo2, Ban, Check, Copy } from 'lucide-react';
+import { Edit2, CheckCircle2, FileText, Mail, Trash2, Send, XCircle, History, Loader2, UserRound, Link2, Undo2, Ban, Check, Copy } from 'lucide-react';
 import PoAttachmentsSection from './PoAttachmentsSection';
+import { OdcPdf, ligaDelPdf } from './OdcPdf';
+import { usePantallaCompacta } from '@/hooks/usePantallaCompacta';
 import { FacturaYPagos } from './OdcFacturaYPagos';
-import { getPoLineItems, generatePoPdf, sendPoEmail, getOdcFacturaYPagos, submitPurchaseOrder, rejectPurchaseOrder, cancelPurchaseOrder, withdrawPurchaseOrder, getPoAuditLog, preparePoEmail, getPoPdfBase64, GetPoLineItemsOutputType, GetPurchaseOrdersOutputType, GetPoAuditLogOutputType, PreparePoEmailOutputType } from 'zite-endpoints-sdk';
+import { getPoLineItems, generatePoPdf, sendPoEmail, getOdcFacturaYPagos, submitPurchaseOrder, rejectPurchaseOrder, cancelPurchaseOrder, withdrawPurchaseOrder, getPoAuditLog, preparePoEmail, GetPoLineItemsOutputType, GetPurchaseOrdersOutputType, GetPoAuditLogOutputType, PreparePoEmailOutputType } from 'zite-endpoints-sdk';
 import { toast } from 'sonner';
 import { fmtCurrency } from '../../lib/format';
 import { puedeActuarSobreOdc, motivoNoSePuedeCancelar, avisoPagosProgramados, motivoNoSePuedeBorrar, motivoNoSePuedeRetirar } from '../../lib/compras/odcReglas';
@@ -357,8 +359,9 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
   const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
-  const [pdfBase64Preview, setPdfBase64Preview] = useState<string | null>(null);
-  const [pdfPreviewLoading, setPdfPreviewLoading] = useState(false);
+  // Cambia al rehacer el PDF, para que el celular no muestre el de antes.
+  const [pdfVersion, setPdfVersion] = useState(0);
+  const { compacta } = usePantallaCompacta();
   const [emailOpen, setEmailOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectComments, setRejectComments] = useState('');
@@ -386,18 +389,10 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
     setLocalPdfUrl(po.pdfUrl);
     setLocalEmailSentAt(po.emailSentAt);
     setLocalEmailSentTo(po.emailSentTo);
-    setPdfBase64Preview(null);
+    setPdfVersion(0);
     setLinesLoading(true);
     setAuditLoading(true);
-
-    // Auto-load PDF preview if PO already has a PDF (via URL or stored base64)
-    if (po.pdfUrl || po.hasPdf) {
-      setPdfPreviewLoading(true);
-      getPoPdfBase64({ poId: po.id })
-        .then(r => setPdfBase64Preview(r.pdfBase64))
-        .catch(() => setPdfBase64Preview(null))
-        .finally(() => setPdfPreviewLoading(false));
-    }
+    // El PDF ya no se baja al abrir la ventana: lo muestra OdcPdf con su liga (ver OdcPdf.tsx).
     getPoLineItems({ poId: po.id })
       .then(d => setLines(d.lineItems))
       .catch(() => setLines([]))
@@ -419,13 +414,12 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
   const handleGeneratePdf = async () => {
     if (!po) return;
     setGeneratingPdf(true);
-    setPdfBase64Preview(null);
     try {
       const res = await generatePoPdf({ id: po.id });
       toast.success(res.message);
       setLocalPdfUrl(res.pdfUrl ?? undefined);
       onUpdate?.(po.id, { pdfUrl: res.pdfUrl ?? undefined });
-      if (res.pdfBase64) setPdfBase64Preview(res.pdfBase64);
+      setPdfVersion(Date.now());
     } catch (e: unknown) { toast.error((e as Error).message ?? 'Error al generar PDF'); }
     setGeneratingPdf(false);
   };
@@ -644,7 +638,11 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
             {/* D1: la factura y los pagos, con lo que se debe, lo pagado y lo que falta */}
             <FacturaYPagos facturas={facturas} pagos={payments} saldo={saldo} moneda={po.currency ?? 'MXN'}
               anticipos={ligadas.anticipos} descuentaEn={ligadas.descuentaEn}
-              onAbrirOtra={onAbrirOtra ? (id) => { onClose(); onAbrirOtra(id); } : undefined} />
+              onAbrirOtra={onAbrirOtra} />
+
+            {/* El PDF: vista previa en la computadora; en el celular, «Ver PDF» en el visor del teléfono */}
+            <OdcPdf poId={po.id} poNumber={String(po.poNumber ?? '')} liga={ligaDelPdf(pdfUrl, pdfVersion)}
+              soloGuardado={!pdfUrl && !!po.hasPdf} compacta={compacta} haciendo={generatingPdf} />
 
             {/* Evidencias y adjuntos */}
             <PoAttachmentsSection
@@ -703,13 +701,6 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
               <Button variant="outline" size="sm" className="gap-1.5 text-amber-700 border-amber-300 hover:bg-amber-50 dark:text-amber-300 dark:border-amber-800 dark:hover:bg-amber-950" onClick={() => setRejectOpen(true)}>
                 <Undo2 className="w-3.5 h-3.5" /> Regresar para corregir
               </Button>
-            )}
-            {postAprobacion && pdfBase64Preview && (
-              <a href={`data:application/pdf;base64,${pdfBase64Preview}`} download={`OC-${po.poNumber}.pdf`}>
-                <Button variant="outline" size="sm" className="gap-1.5">
-                  <ExternalLink className="w-3.5 h-3.5" /> Bajar PDF
-                </Button>
-              </a>
             )}
             {postAprobacion && canAct && (
               <Button variant="outline" size="sm" className="gap-1.5" onClick={handleGeneratePdf} disabled={generatingPdf}>

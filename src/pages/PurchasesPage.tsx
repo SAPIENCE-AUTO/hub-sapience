@@ -31,6 +31,7 @@ import type { ListaOdc, OdcFila, OpcionesFiltros, ResumenOdc } from '../componen
 import { useProject } from '@/context/ProjectContext';
 import { useRealtimePurchaseOrders } from '@/hooks/useRealtimePurchaseOrders';
 import { CONSULTA_COMPACTA, useConsulta } from '@/hooks/usePantallaCompacta';
+import { useAtrasCierra } from '@/hooks/useAtrasCierra';
 import { fmtCurrency } from '../lib/format';
 import {
   CLAVES_PASO, FILTROS_ENVIADAS, PERIODOS_PAGADAS, explicaPaso, hoyLocal, nombreDelPaso, ordenDeOmision, textoMontos,
@@ -218,6 +219,13 @@ export default function PurchasesPage() {
     const p = pasoDeEntrada(resumen.teToca, resumen.pasos);
     setParams((prev) => { const n = new URLSearchParams(prev); n.set('paso', p); return n; }, { replace: true });
   }, [compacta, pasoActivo, resumen, setParams]);
+
+  // «Atrás» en el celular cierra la ventana abierta (la ODC, su formulario, filtros, papelera o una confirmación) en
+  // vez de salir de la pantalla. Ver src/hooks/useAtrasCierra.ts.
+  useAtrasCierra(
+    !!detailPO || formOpen || filtrosAbiertos || papeleraAbierta || !!approveTarget || !!deleteId,
+    () => { setDetailPO(null); setFormOpen(false); setFiltrosAbiertos(false); setPapeleraAbierta(false); setApproveTarget(null); setDeleteId(null); },
+  );
 
   // Abrir una ODC por su id: la liga directa y, en la ventana de una ODC, su anticipo o su cierre (D6).
   const abrirOdc = (id: string) => {
