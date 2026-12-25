@@ -1,13 +1,17 @@
 import { z } from 'zod';
-import { createEndpoint, PurchaseOrders, PoLineItems, PoAuditLog, ZiteError, SupplierInvoices, Payments } from '../../server/compat';
+import { createEndpoint, PurchaseOrders, ZiteError, SupplierInvoices, Payments, pool } from '../../server/compat';
 import { motivoNoSePuedeBorrar } from '../lib/compras/odcReglas';
 import { publishEvent } from '../lib/ably';
+import { enTransaccion, mandarAPapelera } from '../serverUtils/compras/papelera';
+
+// Borrar una ODC la manda a la papelera (E8, 24-dic-2026): se guarda completa y se puede regresar con
+// regresarOdcDePapelera. Antes se borraba para siempre.
 
 export default createEndpoint({
   authenticated: true,
-  description: 'Delete a purchase order and its line items (with permission checks)',
+  description: 'Manda una orden de compra a la papelera (con sus líneas, bitácora y adjuntos), con revisión de permisos',
   inputSchema: z.object({ id: z.string() }),
-  outputSchema: z.object({ success: z.boolean() }),
+  outputSchema: z.object({ success: z.boolean(), papeleraId: z.string().optional() }),
   execute: async ({ input, context }) => {
     const level = context.user!.purchaseLevel ?? 'Creador';
 
@@ -27,8 +31,8 @@ export default createEndpoint({
       });
     }
 
-    // E8 (mientras no haya papelera): borrar es para siempre, así que no se borra una ODC con factura,
-    // con pago o ya mandada al proveedor. Antes Socios podía, y sus facturas y pagos quedaban apuntando a nada.
+    // E8: no se borra una ODC con factura, con pago o ya mandada al proveedor (eso se cancela). Antes Socios podía,
+    // y sus facturas y pagos quedaban apuntando a nada.
     const [{ records: facturas }, { records: pagos }] = await Promise.all([
       SupplierInvoices.findAll({ filters: { poId: input.id } as never, fields: ['status'], limit: 1 }),
       Payments.findAll({ filters: { poId: input.id } as never, fields: ['status'], limit: 1 }),
@@ -36,26 +40,10 @@ export default createEndpoint({
     const motivo = motivoNoSePuedeBorrar({ emailSentAt: po.emailSentAt, tieneFacturas: facturas.length > 0, tienePagos: pagos.length > 0 });
     if (motivo) throw new ZiteError({ code: 'BAD_REQUEST', message: motivo });
 
-    // Log before deleting (so the PO still exists for the linked record)
     const userName = [context.user!.firstName, context.user!.lastName].filter(Boolean).join(' ') || context.user!.email;
-    await PoAuditLog.create({
-      record: {
-        timestamp: new Date().toISOString(),
-        purchaseOrder: input.id,
-        action: 'Eliminada',
-        userEmail: context.user!.email,
-        userName,
-        poNumber: String(po.poNumber ?? ''),
-      },
-    });
-
-    const { records } = await PoLineItems.findAll({ filters: { poId: input.id }, limit: 200 });
-    for (const item of records) {
-      await PoLineItems.delete({ id: item.id });
-    }
-    await PurchaseOrders.delete({ id: input.id });
+    const { papeleraId } = await enTransaccion(pool, (db) => mandarAPapelera(db, input.id, { email: context.user!.email, nombre: userName }));
 
     try { await publishEvent('purchases:global', 'po.changed', { id: input.id, action: 'deleted', senderEmail: context.user!.email, timestamp: new Date().toISOString() }); } catch { /* silent */ }
-    return { success: true };
+    return { success: true, papeleraId };
   },
 });

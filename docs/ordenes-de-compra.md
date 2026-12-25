@@ -89,8 +89,34 @@ Cómo se usa:
 - **Bajar a Excel** baja lo que se ve, completo: paso, qué le falta, proveedor, concepto, proyecto, rubro, monto,
   fecha, quién la creó y la liga directa a cada ODC; totales por moneda con fórmula.
 - **Liga directa**: «Copiar liga» en la ventana de cada ODC (`/admin/ordenes?abrir=<id>`).
-- **Varias a la vez**: aprobar y mandar correos preguntan antes; «Eliminar» sale solo si todas las elegidas se pueden borrar.
+- **Varias a la vez**: aprobar y mandar correos preguntan antes; «A la papelera» sale solo si todas las elegidas se pueden borrar.
 - **Rápida**: la pantalla baja solo lo que se ve, de 60 en 60 (`getOdcPasos`). Antes bajaba las 3,400 ODC (2.4 MB) cada vez.
+
+## Papelera, retirar de aprobación y la ventana de cada ODC (etapa 3, primera parte: E8, D7 y D8)
+
+- **Papelera (E8)**: borrar una ODC ya no la borra para siempre. Se guarda completa en `odc_papelera` (la orden tal
+  cual, sus líneas y qué renglones del historial y qué adjuntos eran suyos) y sale de la lista. Se ve en «Aparte», como
+  «Papelera», y de ahí se regresa igual que estaba: mismo id, líneas, historial y adjuntos. Si mientras tanto otra ODC
+  tomó su número, regresa con el siguiente libre de su serie y el aviso lo dice. Al borrar sale «Deshacer».
+  Socios, Finanzas y quien tiene libertad total ven toda la papelera y regresan cualquiera; los demás, lo que ellos
+  borraron. Qué se puede borrar no cambió: nada con factura, con pago o ya mandado al proveedor (eso se cancela).
+  Nada se borra solo de la papelera.
+- **Retirar de aprobación (D7)**: quien creó la ODC (o Socios) la regresa a borrador para corregirla mientras nadie
+  la haya aprobado, sin pedir que se la rechacen. Queda en el historial. Al corregir una ODC devuelta, el comentario de
+  quien la regresó sale arriba del formulario.
+- **La ventana de cada ODC (D8)**:
+  - «Cómo va» usa los mismos 5 momentos y colores que la línea de puntos de la lista (antes eran 7 pasos con
+    abreviaturas que en el celular se encimaban), y abajo dice qué le falta.
+  - Primero las líneas, luego los pagos y al final el PDF.
+  - «Rechazar» ahora dice «Regresar para corregir», en ámbar, y pide «Qué hay que corregir».
+  - «Cancelar ODC» va aparte, a la izquierda y discreto, y su ventana explica qué pasa: ya no se aprueba, no se manda
+    ni se paga, y se queda en «Canceladas» con su historial. Un borrador que se puede mandar a la papelera ya no enseña
+    también «Cancelar».
+  - El paso que sigue va relleno («Mandar a aprobación», «Aprobar», «Mandar al proveedor»).
+  - En el celular, esos botones van arriba y a todo lo ancho; cancelar y la papelera, abajo.
+  - El recuadro morado solo sale cuando dice algo que no está arriba: que es para alguien del equipo, que nadie alcanza
+    a aprobarla, o por qué tú no puedes.
+  - El formulario de edición va en una columna en el celular.
 
 ## Dónde vive
 
@@ -100,6 +126,10 @@ Cómo se usa:
 - Pasos: reglas puras en `src/lib/compras/pasos.ts` (en qué paso va, qué le falta, filtros, búsqueda, orden, totales,
   «Te toca»); quién ve qué y las fechas de cada paso, en `src/serverUtils/compras/lista.ts` (`cargarOdcVisibles`, la
   usan `getOdcPasos` y `getPurchaseOrders`, así que las dos dan las mismas ODC).
+- Papelera: `src/serverUtils/compras/papelera.ts` (guardar, listar, contar y regresar, en transacción); endpoints
+  `deletePurchaseOrder` (manda a la papelera), `getOdcPapelera`, `regresarOdcDePapelera`; pantalla
+  `components/purchases/OdcPapelera.tsx`. Retirar de aprobación: `withdrawPurchaseOrder` y `motivoNoSePuedeRetirar`
+  en `odcReglas.ts`.
 - Endpoints: `getOdcPasos` (la pantalla: resumen, lista por partes, catálogos de filtros y una sola ODC por liga),
   `approvePurchaseOrder`, `rejectPurchaseOrder`, `submitPurchaseOrder`, `getPurchaseOrders` (la lista completa de
   antes, con `aprobacion`, `paraEquipo` y `miAprobacion`), `getTopesAprobacion`, `saveTopeAprobacion`, `updateUser`
@@ -121,10 +151,14 @@ Cómo se usa:
 - `server/scripts/test-odc-candados.ts`: candados de la etapa 1.
 - `server/scripts/test-odc-pasos.ts`: los pasos, qué le falta, filtros, búsqueda, orden, totales, «Te toca», la lista
   por partes, que dé las mismas ODC que la lista de antes y el Excel.
+- `server/scripts/test-odc-papelera.ts`: borrar manda a la papelera; regresar deja la ODC igual (id, líneas, historial
+  y adjuntos); número ocupado; quién ve y regresa qué; lo que no se puede borrar; el conteo de la pantalla; retirar de
+  aprobación.
 
 ## Pendiente
 
 - L1: ODC que solo vea cierta gente. El 24-dic-2026 Sergio decidió dejar la visibilidad como está por ahora.
 - El mecanismo de pago de moderación va a cambiar (Sergio): cuando se decida, revisar el grupo «Moderación».
-- Papelera de ODC borradas (E8: la tabla ya existe, faltan endpoints y pantalla).
-- Etapa 3 (D1, D4 a D8).
+- Etapa 3, lo que sigue: D1 (factura y pagos dentro de la ODC, con saldo; un anticipo pagado no la marca «Pagada»),
+  D5 (duplicar), D4 (aviso a quien la creó cuando se aprueba o se regresa) y D6 (ligar anticipo y cierre, pide una
+  columna nueva en la base).

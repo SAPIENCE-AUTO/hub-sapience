@@ -7,7 +7,9 @@
 //   E4  el correo y la liga del portal van al proveedor exacto.
 //   E5  el servidor frena mandar correos, cambiar la liga del portal y programar pagos a ODC sin aprobar.
 //   E7  el formulario dice lo que falta antes de guardar.
-//   E8  (parte sin cambio en la base) no se borra una ODC con factura, con pago o ya mandada.
+//   E8  no se borra una ODC con factura, con pago o ya mandada; lo que sí se borra va a la papelera
+//       (src/serverUtils/compras/papelera.ts) y de ahí se puede regresar.
+//   D7  quien la creó la retira de aprobación para corregirla.
 
 import { fmtCurrency } from '../format';
 
@@ -86,13 +88,21 @@ export function correoDeCancelacion(o: { emailSentAt?: string | null; emailSentT
   return (o.emailSentTo || o.correoDelCatalogo || '').trim() || null;
 }
 
-/** E8 (sin papelera todavía): por qué no se puede borrar (null = sí se puede, si el nivel lo deja). */
+/** E8: por qué no se puede mandar a la papelera (null = sí se puede, si el nivel lo deja). Lo demás se cancela. */
 export function motivoNoSePuedeBorrar(o: { emailSentAt?: string | null; tieneFacturas: boolean; tienePagos: boolean }): string | null {
   if (o.tieneFacturas || o.tienePagos) {
     const que = o.tieneFacturas && o.tienePagos ? 'facturas y pagos' : o.tieneFacturas ? 'una factura' : 'pagos';
     return `Esta ODC ya tiene ${que}. Si ya no va, cancélala: así su historia y lo que cuelga de ella no se pierden.`;
   }
   if (o.emailSentAt) return 'Esta ODC ya se le mandó al proveedor. Si ya no va, cancélala: así le llega el aviso de que se canceló.';
+  return null;
+}
+
+/** D7: por qué no se puede retirar de aprobación (null = sí se puede). La retira quien la creó, o alguien de Socios. */
+export function motivoNoSePuedeRetirar(o: { status?: string | null; createdBy?: string | null; email: string; nivel: unknown }): string | null {
+  if (o.status !== 'Enviada a aprobación') return 'Solo se retira una ODC que está esperando aprobación.';
+  const esCreador = (o.createdBy ?? '').trim().toLowerCase() === o.email.trim().toLowerCase();
+  if (!esCreador && o.nivel !== 'Socios') return 'Solo la retira quien la creó.';
   return null;
 }
 

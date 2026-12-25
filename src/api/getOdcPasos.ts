@@ -2,7 +2,8 @@
 // cuánto suman por moneda y qué te toca) y la lista de un paso, por partes («Ver más»), con filtros, búsqueda y orden.
 // Antes la pantalla bajaba las 3,400 ODC con todo y armaba los grupos en el navegador; ahora baja solo lo que se ve.
 import { z } from 'zod';
-import { createEndpoint, Suppliers, BillingEntities } from '../../server/compat';
+import { createEndpoint, Suppliers, BillingEntities, pool } from '../../server/compat';
+import { contarPapelera, veTodaLaPapelera } from '../serverUtils/compras/papelera';
 import { cargarOdcVisibles, odcSchema, type OdcDeLista } from '../serverUtils/compras/lista';
 import {
   CLAVES_PASO, FILTROS_ENVIADAS, ORDENES, PERIODOS_PAGADAS, coincideBusqueda, pasaFiltroEnviadas, enPeriodo, hoyLocal, ordenDeOmision, ordenarOdc, pasaFiltros,
@@ -66,6 +67,8 @@ export default createEndpoint({
         partes: z.array(z.object({ clave: z.string(), cantidad: z.number(), atrasadas: z.number() })).optional(),
       })),
       teToca: z.object({ porAprobar: z.number(), montosPorAprobar: z.array(montoSchema), devueltas: z.number(), borradores: z.number() }),
+      /** Cuántas hay en la papelera para esta persona (E8). */
+      papelera: z.number(),
     }).optional(),
     /** Lo que se puede escoger en los filtros: solo lo que aparece en tus ODC. */
     opciones: z.object({ proyectos: z.array(z.string()), proveedores: z.array(z.string()), rubros: z.array(z.string()) }).optional(),
@@ -105,6 +108,7 @@ export default createEndpoint({
     const resumen = input.resumen ? {
       pasos: resumirPasos(conFiltros, hoy),
       teToca: queTeToca(odcs, yo.email),
+      papelera: await contarPapelera(pool, { email: yo.email, todo: veTodaLaPapelera(nivel, yo.email) }),
     } : undefined;
 
     let lista: { pos: OdcDeLista[]; total: number; montos: ReturnType<typeof sumarPorMoneda>; hayMas: boolean; grupos?: { proyecto: string; cantidad: number; montos: ReturnType<typeof sumarPorMoneda> }[] } | undefined;

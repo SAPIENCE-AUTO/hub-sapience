@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import SearchableSelect from '@/components/SearchableSelect';
 import { CATEGORIES } from '../../lib/constants';
-import { Trash2, Plus, AlertTriangle, Send, CheckCircle2, UserRound } from 'lucide-react';
+import { Trash2, Plus, AlertTriangle, Send, CheckCircle2, UserRound, Undo2 } from 'lucide-react';
 import { savePurchaseOrder, submitPurchaseOrder, approvePurchaseOrder, getPoLineItems, GetPurchaseOrdersOutputType } from 'zite-endpoints-sdk';
 import { toast } from 'sonner';
 import { faltantesOdc, lineaVacia } from '../../lib/compras/odcReglas';
@@ -193,6 +193,16 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
           <div className="flex-1 min-h-0 overflow-y-auto">
             <div className="px-6 py-5 space-y-5">
 
+              {/* D7: al corregir una ODC que te regresaron, el comentario de quien la regresó a la vista. */}
+              {po?.status === 'Borrador' && po.rejectionReason && (
+                <div className="flex items-start gap-2.5 px-4 py-3 rounded-lg bg-amber-50 border border-amber-300 dark:bg-amber-950/40 dark:border-amber-700 text-amber-900 dark:text-amber-200">
+                  <Undo2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div className="text-sm leading-snug">
+                    <span className="font-semibold">Te la regresaron para corregir:</span> {po.rejectionReason}
+                  </div>
+                </div>
+              )}
+
               {showBanner && (
                 <div className="flex items-start gap-2.5 px-4 py-3 rounded-lg bg-orange-50 border border-orange-300 dark:bg-orange-950/40 dark:border-orange-700 text-orange-800 dark:text-orange-300">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -213,7 +223,7 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
                 </div>
               )}
 
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="space-y-1.5">
                   <Label className="text-xs font-medium">Proveedor</Label>
                   <SearchableSelect
@@ -267,7 +277,7 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-1.5 col-span-2">
+                <div className="space-y-1.5 sm:col-span-2">
                   <Label className="text-xs font-medium">Facturar a</Label>
                   <Select value={form.billingEntity} onValueChange={v => setForm(f => ({ ...f, billingEntity: v }))}>
                     <SelectTrigger className="h-9 text-sm"><SelectValue placeholder="Seleccionar entidad..." /></SelectTrigger>
@@ -275,7 +285,7 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
                       {billingEntities.map(b => (
                         <SelectItem key={b.id} value={b.companyName}>
                           <span>{b.companyName}</span>
-                          {b.rfc && <span className="text-muted-foreground ml-1.5 text-xs">· {b.rfc}</span>}
+                          {b.rfc && <span className="text-muted-foreground ml-1.5 text-xs">RFC {b.rfc}</span>}
                         </SelectItem>
                       ))}
                     </SelectContent>

@@ -6,12 +6,13 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Progress } from '@/components/ui/progress';
-import { Edit2, CheckCircle2, FileText, Mail, ExternalLink, Trash2, CreditCard, Send, XCircle, History, Loader2, UserRound, Link2 } from 'lucide-react';
+import { Edit2, CheckCircle2, FileText, Mail, ExternalLink, Trash2, CreditCard, Send, XCircle, History, Loader2, UserRound, Link2, Undo2, Ban, Check } from 'lucide-react';
 import PoAttachmentsSection from './PoAttachmentsSection';
-import { getPoLineItems, generatePoPdf, sendPoEmail, getPayments, submitPurchaseOrder, rejectPurchaseOrder, cancelPurchaseOrder, getPoAuditLog, preparePoEmail, getPoPdfBase64, GetPoLineItemsOutputType, GetPurchaseOrdersOutputType, GetPaymentsOutputType, GetPoAuditLogOutputType, PreparePoEmailOutputType } from 'zite-endpoints-sdk';
+import { getPoLineItems, generatePoPdf, sendPoEmail, getPayments, submitPurchaseOrder, rejectPurchaseOrder, cancelPurchaseOrder, withdrawPurchaseOrder, getPoAuditLog, preparePoEmail, getPoPdfBase64, GetPoLineItemsOutputType, GetPurchaseOrdersOutputType, GetPaymentsOutputType, GetPoAuditLogOutputType, PreparePoEmailOutputType } from 'zite-endpoints-sdk';
 import { toast } from 'sonner';
 import { fmtCurrency } from '../../lib/format';
-import { puedeActuarSobreOdc, motivoNoSePuedeCancelar, avisoPagosProgramados, motivoNoSePuedeBorrar } from '../../lib/compras/odcReglas';
+import { puedeActuarSobreOdc, motivoNoSePuedeCancelar, avisoPagosProgramados, motivoNoSePuedeBorrar, motivoNoSePuedeRetirar } from '../../lib/compras/odcReglas';
+import { HITOS_ODC, hoyLocal, lineaDeOdc, pasoDeOdc, queLeFalta, type OdcConFechas } from '../../lib/compras/pasos';
 
 type PO = GetPurchaseOrdersOutputType['pos'][0];
 type LineItem = GetPoLineItemsOutputType['lineItems'][0];
@@ -45,70 +46,54 @@ const ACTION_STYLES: Record<string, string> = {
   'Eliminada': 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300',
 };
 
-// ── Flow stepper (7 steps including Enviada a aprobación) ────────────────────
-const FLOW_STEPS = [
-  { key: 'creada', label: 'Creada' },
-  { key: 'enviada', label: 'Env. apr.' },
-  { key: 'aprobada', label: 'Aprobada' },
-  { key: 'factura', label: 'Factura' },
-  { key: 'validada', label: 'Validada' },
-  { key: 'programado', label: 'Prog. pago' },
-  { key: 'pagada', label: 'Pagada' },
-];
+// ── Cómo va: los mismos 5 momentos y colores que la línea de puntos de la lista (D8, 24-dic-2026) ──
+// Antes eran 7 pasos con abreviaturas («Env. apr.», «Prog. pago») que en el celular se encimaban.
+const TEAL = '#0F3D4D';
+const DORADO = '#F4C025';
+const PELIGRO = '#D32222';
+const EXITO = '#257E55';
+const HITO_CORTO = ['Creada', 'Aprobada', 'Mandada', 'Con factura', 'Pagada'];
 
-type StepState = 'done' | 'active' | 'pending';
-
-function getStepIndex(enriched: string, base: string): number {
-  if (enriched === 'Pagada') return 6;
-  if (enriched === 'Pago programado') return 5;
-  if (enriched === 'Factura validada') return 4;
-  if (enriched === 'Factura recibida') return 3;
-  if (enriched === 'Aprobada') return 2;
-  if (base === 'Enviada a aprobación' || enriched === 'Enviada a aprobación') return 1;
-  return 0;
-}
-
-function getStepStates(enriched: string, base: string): StepState[] {
-  const idx = getStepIndex(enriched, base);
-  return FLOW_STEPS.map((_, i) => {
-    if (idx === FLOW_STEPS.length - 1) return 'done';
-    if (i < idx) return 'done';
-    if (i === idx) return 'active';
-    return 'pending';
-  });
-}
-
-function FlowStepper({ po }: { po: PO }) {
-  const enriched = po.enrichedStatus ?? po.status ?? 'Borrador';
-  const base = po.status ?? 'Borrador';
-  if ((base === 'Borrador' && enriched !== 'Enviada a aprobación') || enriched === 'Cancelada') return null;
-  const states = getStepStates(enriched, base);
+function ComoVa({ po }: { po: PO }) {
+  const hoy = hoyLocal();
+  const o = po as unknown as OdcConFechas;
+  const paso = pasoDeOdc(o);
+  const l = lineaDeOdc(o, hoy, paso);
+  if (!l) return null;
+  const falta = queLeFalta(o, hoy, paso);
+  const ultimo = HITOS_ODC.length - 1;
+  const acento = l.estado === 'atrasada' ? PELIGRO : DORADO;
   return (
-    <div className="flex items-start w-full overflow-x-auto pb-1">
-      {FLOW_STEPS.map((step, i) => {
-        const state = states[i];
-        const isLast = i === FLOW_STEPS.length - 1;
-        return (
-          <div key={step.key} className="flex items-start flex-1 min-w-0">
-            <div className="flex flex-col items-center flex-shrink-0">
-              <div className={`w-7 h-7 rounded-full flex items-center justify-center border-2 text-[11px] font-bold transition-colors ${
-                state === 'done' ? 'bg-primary border-primary text-primary-foreground' :
-                state === 'active' ? 'bg-background border-primary text-primary' :
-                'bg-background border-muted-foreground/25 text-muted-foreground/50'
-              }`}>{state === 'done' ? '✓' : i + 1}</div>
-              <span className={`text-[10px] mt-1 font-medium text-center leading-tight px-0.5 ${
-                state === 'done' ? 'text-primary' :
-                state === 'active' ? 'text-foreground font-semibold' : 'text-muted-foreground/60'
-              }`}>{step.label}</span>
+    <div className="space-y-2">
+      <div className="flex items-start w-full" role="img" aria-label={l.texto}>
+        {HITOS_ODC.map((h, i) => {
+          const pagada = l.estado === 'pagada';
+          const hecho = pagada || i < l.actual;
+          const actual = !pagada && i === l.actual;
+          return (
+            <div key={h} className="flex items-start flex-1 min-w-0 last:flex-none">
+              <div className="flex flex-col items-center shrink-0 w-12">
+                {pagada && i === ultimo ? (
+                  <span className="w-6 h-6 rounded-full flex items-center justify-center text-white" style={{ backgroundColor: EXITO }}><Check className="w-3.5 h-3.5" strokeWidth={3} /></span>
+                ) : actual ? (
+                  <span className="w-6 h-6 rounded-full border-[4px] border-background" style={{ backgroundColor: acento, boxShadow: `0 0 0 2px ${acento}` }} />
+                ) : hecho ? (
+                  <span className="w-6 h-6 rounded-full flex items-center justify-center text-white" style={{ backgroundColor: TEAL }}><Check className="w-3 h-3" strokeWidth={3} /></span>
+                ) : (
+                  <span className="w-6 h-6 rounded-full border-2 border-muted-foreground/25 bg-background" />
+                )}
+                <span className={`text-[10px] mt-1 text-center leading-tight ${actual ? 'font-bold text-foreground' : hecho ? 'text-foreground/70' : 'text-muted-foreground/60'}`}>{HITO_CORTO[i]}</span>
+              </div>
+              {i < ultimo && (
+                <div className="flex-1 h-0.5 mt-3 -mx-2 rounded-full" style={{ backgroundColor: pagada || i < l.actual ? TEAL : 'hsl(var(--muted-foreground) / 0.18)' }} />
+              )}
             </div>
-            {!isLast && (
-              <div className={`flex-1 h-0.5 mt-3.5 mx-1 rounded-full transition-colors ${
-                states[i + 1] === 'pending' ? 'bg-muted-foreground/15' : 'bg-primary'
-              }`} />
-            )}
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
+      {falta.texto && (
+        <p className={`text-xs leading-snug ${falta.tono === 'alerta' ? 'text-destructive font-semibold' : falta.tono === 'bien' ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}`}>{falta.texto}</p>
+      )}
     </div>
   );
 }
@@ -186,7 +171,7 @@ function AuditLog({ entries, loading }: { entries: AuditEntry[]; loading: boolea
                   {entry.action}
                 </span>
                 <span className="text-xs text-muted-foreground font-medium">{entry.userName || entry.userEmail?.split('@')[0]}</span>
-                <span className="text-xs text-muted-foreground">· {fmtDateTime(entry.timestamp)}</span>
+                <span className="text-xs text-muted-foreground">{fmtDateTime(entry.timestamp)}</span>
               </div>
               {entry.comments && (
                 <p className="text-xs text-muted-foreground mt-1 bg-muted/30 rounded px-2 py-1.5 leading-relaxed">{entry.comments}</p>
@@ -372,6 +357,7 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
   const [rejectComments, setRejectComments] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [rejecting, setRejecting] = useState(false);
+  const [withdrawing, setWithdrawing] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelComments, setCancelComments] = useState('');
   const [cancelling, setCancelling] = useState(false);
@@ -446,12 +432,26 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
     setSubmitting(false);
   };
 
+  // D7: quien la creó la retira de aprobación para corregirla, sin pedir que se la rechacen.
+  const handleWithdraw = async () => {
+    if (!po) return;
+    setWithdrawing(true);
+    try {
+      await withdrawPurchaseOrder({ id: po.id });
+      toast.success('Regresó a borrador: ya la puedes corregir');
+      onUpdate?.(po.id, { status: 'Borrador', enrichedStatus: 'Borrador', rejectionReason: '' });
+      setAuditLoading(true);
+      getPoAuditLog({ poId: po.id }).then(d => setAuditLog(d.entries)).finally(() => setAuditLoading(false));
+    } catch (e: unknown) { toast.error((e as Error).message ?? 'No se pudo retirar'); }
+    setWithdrawing(false);
+  };
+
   const handleReject = async () => {
     if (!po || !rejectComments.trim()) return;
     setRejecting(true);
     try {
       await rejectPurchaseOrder({ id: po.id, comments: rejectComments.trim() });
-      toast.success('OC rechazada. Volverá a Borrador para revisión del creador.');
+      toast.success('Se regresó para corregir. Quien la creó ve tu comentario al abrirla.');
       onUpdate?.(po.id, { status: 'Borrador', rejectionReason: rejectComments.trim() });
       setRejectOpen(false);
       setRejectComments('');
@@ -491,7 +491,7 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
   const status = po.status ?? 'Borrador';
 
   const canEdit = !isReadOnly && (status === 'Borrador' || userLevel === 'Socios');
-  // E8: borrar es para siempre (aún no hay papelera), así que nada con factura, con pago o ya mandado al proveedor.
+  // E8: borrar la manda a la papelera; nada con factura, con pago o ya mandado al proveedor (eso se cancela).
   const motivoNoBorrar = motivoNoSePuedeBorrar({ emailSentAt: localEmailSentAt ?? po.emailSentAt, tieneFacturas: !!po.invoiceStatus, tienePagos: payments.length > 0 || !!po.paymentStatus });
   const canDelete = !motivoNoBorrar && ((isCreator && status === 'Borrador') || (userLevel === 'Finanzas' && status === 'Borrador') || userLevel === 'Socios');
   const canSubmit = status === 'Borrador' && !isReadOnly && (isCreator || userLevel === 'Finanzas' || userLevel === 'Socios');
@@ -504,6 +504,11 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
   const canAct = puedeActuarSobreOdc({ nivel: userLevel, soloLectura: isReadOnly, esCreador: isCreator, categoria: po.category, areasDelUsuario: userCostCenters });
   // E2: una ODC con un pago hecho no se cancela.
   const canCancel = canAct && status !== 'Pagada' && !motivoNoSePuedeCancelar(status, payments);
+  // D8: un borrador que se puede mandar a la papelera no enseña también «Cancelar ODC» (eran dos botones rojos para lo mismo).
+  const mostrarCancelar = canCancel && !(status === 'Borrador' && canDelete);
+  // D7: retirar de aprobación, quien la creó (o Socios) mientras nadie la haya aprobado.
+  const canWithdraw = !isReadOnly && !motivoNoSePuedeRetirar({ status, createdBy: po.createdBy, email: userEmail, nivel: userLevel });
+  const postAprobacion = status !== 'Cancelada' && ['Aprobada', 'Factura recibida', 'Factura validada', 'Pago programado', 'Pagada'].includes(po.enrichedStatus ?? status);
   const avisoPagos = avisoPagosProgramados(payments);
   const correoAviso = (localEmailSentAt ?? po.emailSentAt) ? (localEmailSentTo ?? po.emailSentTo ?? '') : '';
   const pdfUrl = localPdfUrl;
@@ -515,34 +520,33 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
       <Dialog open={open} onOpenChange={v => { if (!v) onClose(); }}>
         <DialogContent className="max-w-3xl max-h-[85vh] flex flex-col gap-0 p-0 overflow-hidden">
           {/* Header */}
-          <DialogHeader className="px-6 py-4 border-b flex-shrink-0">
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <p className="text-xs text-muted-foreground font-mono mb-0.5">OC #{po.poNumber}</p>
-                <DialogTitle className="text-base leading-tight line-clamp-1">{po.supplierName ?? 'Sin proveedor'}</DialogTitle>
-                {po.projectCode && <p className="text-xs text-muted-foreground mt-0.5">{po.projectCode}</p>}
-              </div>
-              <div className="flex items-center gap-2 flex-shrink-0 mt-0.5 mr-6">
-                {/* L8: la liga directa a esta ODC, para mandarla por chat. */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const liga = `${window.location.origin}/admin/ordenes?abrir=${encodeURIComponent(po.id)}`;
-                    navigator.clipboard?.writeText(liga).then(() => toast.success('Liga copiada'), () => toast.error('No se pudo copiar la liga'));
-                  }}
-                  className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  <Link2 className="w-3.5 h-3.5" /> Copiar liga
-                </button>
-                {isReadOnly && (
-                  <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground border border-border">Solo lectura</span>
-                )}
-                <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${STATUS_STYLES[po.enrichedStatus ?? po.status ?? ''] ?? 'bg-muted text-muted-foreground'}`}>
-                  {po.enrichedStatus ?? po.status ?? 'Borrador'}
-                </span>
-              </div>
+          <DialogHeader className="px-6 py-4 border-b flex-shrink-0 text-left sm:text-left">
+            {/* D8: número y proveedor a todo lo ancho; el estado y «Copiar liga» abajo (en el celular el nombre se cortaba). */}
+            <div className="min-w-0 pr-8">
+              <p className="text-xs text-muted-foreground font-mono mb-0.5">{po.poNumber}</p>
+              <DialogTitle className="text-base leading-tight line-clamp-2">{po.supplierName ?? 'Sin proveedor'}</DialogTitle>
+              {po.projectCode && <p className="text-xs text-muted-foreground mt-0.5">{po.projectCode}</p>}
             </div>
-            <div className="mt-4"><FlowStepper po={po} /></div>
+            <div className="flex items-center gap-2 flex-wrap mt-2">
+              <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${STATUS_STYLES[po.enrichedStatus ?? po.status ?? ''] ?? 'bg-muted text-muted-foreground'}`}>
+                {po.enrichedStatus ?? po.status ?? 'Borrador'}
+              </span>
+              {isReadOnly && (
+                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground border border-border">Solo lectura</span>
+              )}
+              {/* L8: la liga directa a esta ODC, para mandarla por chat. */}
+              <button
+                type="button"
+                onClick={() => {
+                  const liga = `${window.location.origin}/admin/ordenes?abrir=${encodeURIComponent(po.id)}`;
+                  navigator.clipboard?.writeText(liga).then(() => toast.success('Liga copiada'), () => toast.error('No se pudo copiar la liga'));
+                }}
+                className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <Link2 className="w-3.5 h-3.5" /> Copiar liga
+              </button>
+            </div>
+            <div className="mt-4"><ComoVa po={po} /></div>
           </DialogHeader>
 
           {/* Cancelled banner */}
@@ -575,41 +579,36 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
               </div>
             )}
 
-            {/* P4: para alguien del equipo, y quién la aprueba */}
-            {(() => { const esParaMi = !!po.aprobacion?.motivo?.includes('es para ti'); return (po.paraEquipo || (status === 'Enviada a aprobación' && po.aprobacion)) && (
-              <div className="flex items-start gap-2.5 px-4 py-3 rounded-lg bg-violet-50 border border-violet-200 dark:bg-violet-950/40 dark:border-violet-800">
-                <UserRound className="w-4 h-4 text-violet-600 dark:text-violet-300 flex-shrink-0 mt-0.5" />
-                <div className="space-y-0.5">
-                  {po.paraEquipo && (
-                    <p className="text-sm font-semibold text-violet-900 dark:text-violet-100">
-                      {esParaMi
-                        ? 'Esta ODC es para ti: la tiene que aprobar otra persona con tope suficiente.'
-                        : `Es para alguien del equipo: ${po.paraEquipo}. ${po.paraEquipo} no la puede aprobar.`}
-                    </p>
-                  )}
-                  {status === 'Enviada a aprobación' && po.aprobacion && (
-                    <p className="text-xs text-violet-900/80 dark:text-violet-100/80 leading-relaxed">
-                      {po.aprobacion.aprueban.length > 0
-                        ? `La pueden aprobar: ${po.aprobacion.aprueban.slice(0, 4).join(', ')}${po.aprobacion.aprueban.length > 4 ? ` y ${po.aprobacion.aprueban.length - 4} más` : ''}.`
-                        : 'Nadie tiene tope suficiente para aprobarla: revisa los topes en Configuración.'}
-                      {canApprove && !po.aprobacion.puedo && po.aprobacion.motivo && !esParaMi ? ` ${po.aprobacion.motivo}` : ''}
-                    </p>
-                  )}
+            {/* P4: para alguien del equipo. Quién la aprueba ya sale arriba, bajo «Cómo va»; aquí solo lo que no se ve ahí:
+                que nadie alcanza a aprobarla, o por qué tú no puedes. */}
+            {(() => {
+              const esParaMi = !!po.aprobacion?.motivo?.includes('es para ti');
+              const ap = status === 'Enviada a aprobación' ? po.aprobacion : undefined;
+              const nadie = !!ap && ap.aprueban.length === 0;
+              const porQueNo = !!ap && canApprove && !ap.puedo && !!ap.motivo && !esParaMi ? ap.motivo : '';
+              if (!po.paraEquipo && !nadie && !porQueNo) return null;
+              return (
+                <div className="flex items-start gap-2.5 px-4 py-3 rounded-lg bg-violet-50 border border-violet-200 dark:bg-violet-950/40 dark:border-violet-800">
+                  <UserRound className="w-4 h-4 text-violet-600 dark:text-violet-300 flex-shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    {po.paraEquipo && (
+                      <p className="text-sm font-semibold text-violet-900 dark:text-violet-100">
+                        {esParaMi
+                          ? 'Esta ODC es para ti: la tiene que aprobar otra persona con tope suficiente.'
+                          : `Es para alguien del equipo: ${po.paraEquipo}. ${po.paraEquipo} no la puede aprobar.`}
+                      </p>
+                    )}
+                    {(nadie || porQueNo) && (
+                      <p className="text-xs text-violet-900/80 dark:text-violet-100/80 leading-relaxed">
+                        {nadie ? 'Nadie tiene tope suficiente para aprobarla: revisa los topes en Configuración.' : porQueNo}
+                      </p>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ); })()}
+              );
+            })()}
 
-            {/* Rejection notice */}
-            {status === 'Borrador' && po.rejectionReason && (
-              <div className="flex items-start gap-2.5 px-4 py-3 rounded-lg bg-destructive/5 border border-destructive/20 border-l-4 border-l-destructive">
-                <XCircle className="w-4 h-4 text-destructive flex-shrink-0 mt-0.5" />
-                <div>
-                  <p className="text-sm font-semibold text-destructive">OC devuelta para corrección</p>
-                  <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{po.rejectionReason}</p>
-                </div>
-              </div>
-            )}
-
+            {/* El motivo de una ODC devuelta ya sale arriba, bajo «Cómo va» (antes salía dos veces). */}
             {po.serviceDescription && (
               <div className="space-y-1">
                 <p className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium">Servicio / Descripción</p>
@@ -624,39 +623,11 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
               </div>
             )}
 
-            {emailSentAt && (
-              <div className="flex flex-wrap gap-2">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300 text-xs font-medium border border-blue-200 dark:border-blue-800">
-                  <Mail className="w-3.5 h-3.5" /> Email enviado · {emailSentTo} · {fmtDateTime(emailSentAt)}
-                </span>
-              </div>
-            )}
-
-            {/* PDF Preview — shown automatically when PDF is available */}
-            {(generatingPdf || pdfPreviewLoading || pdfBase64Preview) && (
-              <div className="space-y-2">
-                <p className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5" /> Vista previa del PDF
-                </p>
-                {generatingPdf || pdfPreviewLoading ? (
-                  <div className="relative h-[450px] w-full rounded-lg border border-border overflow-hidden">
-                    <Skeleton className="h-full w-full rounded-lg" />
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        {generatingPdf ? 'Generando PDF...' : 'Cargando preview...'}
-                      </div>
-                    </div>
-                  </div>
-                ) : pdfBase64Preview ? (
-                  <iframe
-                    src={`data:application/pdf;base64,${pdfBase64Preview}#toolbar=0&navpanes=0`}
-                    className="h-[450px] w-full rounded-lg border border-border"
-                    title={`OC-${po.poNumber}.pdf`}
-                  />
-                ) : null}
-              </div>
-            )}
+            {/* Line items: arriba, junto al servicio (D8) */}
+            <div className="space-y-2">
+              <p className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium">Líneas de detalle</p>
+              <LinesTable lines={lines} currency={po.currency ?? undefined} loading={linesLoading} />
+            </div>
 
             {/* Payments */}
             {(() => {
@@ -684,7 +655,7 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
                             <div className="flex items-center gap-2">
                               <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${PAYMENT_STATUS_STYLES[p.status ?? ''] ?? 'bg-muted text-muted-foreground'}`}>{p.status}</span>
                               <span className="text-muted-foreground">{fmtDate(p.paymentDate)}</span>
-                              {p.method && <span className="text-muted-foreground">· {p.method}</span>}
+                              {p.method && <span className="text-muted-foreground">{p.method}</span>}
                             </div>
                             <span className="font-bold">{fmtCurrency(p.amount, p.currency ?? undefined)}</span>
                           </div>
@@ -696,11 +667,39 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
               );
             })()}
 
-            {/* Line items */}
-            <div className="space-y-2">
-              <p className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium">Líneas de detalle</p>
-              <LinesTable lines={lines} currency={po.currency ?? undefined} loading={linesLoading} />
-            </div>
+            {emailSentAt && (
+              <div className="flex flex-wrap gap-2">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300 text-xs font-medium border border-blue-200 dark:border-blue-800">
+                  <Mail className="w-3.5 h-3.5" /> Se le mandó a {emailSentTo} el {fmtDateTime(emailSentAt)}
+                </span>
+              </div>
+            )}
+
+            {/* PDF Preview — abajo, después de las líneas y los pagos (D8) */}
+            {(generatingPdf || pdfPreviewLoading || pdfBase64Preview) && (
+              <div className="space-y-2">
+                <p className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium flex items-center gap-1.5">
+                  <FileText className="w-3.5 h-3.5" /> Vista previa del PDF
+                </p>
+                {generatingPdf || pdfPreviewLoading ? (
+                  <div className="relative h-[450px] w-full rounded-lg border border-border overflow-hidden">
+                    <Skeleton className="h-full w-full rounded-lg" />
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        {generatingPdf ? 'Generando PDF...' : 'Cargando preview...'}
+                      </div>
+                    </div>
+                  </div>
+                ) : pdfBase64Preview ? (
+                  <iframe
+                    src={`data:application/pdf;base64,${pdfBase64Preview}#toolbar=0&navpanes=0`}
+                    className="h-[450px] w-full rounded-lg border border-border"
+                    title={`OC-${po.poNumber}.pdf`}
+                  />
+                ) : null}
+              </div>
+            )}
 
             {/* Evidencias y adjuntos */}
             <PoAttachmentsSection
@@ -722,62 +721,68 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
             </div>
           </div>
 
-          {/* Footer actions */}
-          <div className="px-6 py-4 border-t flex-shrink-0 flex items-center gap-2 flex-wrap">
+          {/* Footer (D8): lo que detiene la ODC, a la izquierda y discreto; lo que la mueve, a la derecha, y el paso que sigue relleno. */}
+          {/* En el celular: los botones que mueven la ODC arriba y a todo lo ancho; cancelar y papelera abajo. */}
+          <div className="px-4 sm:px-6 py-3 sm:py-4 border-t flex-shrink-0 flex flex-col-reverse sm:flex-row sm:items-center gap-2">
+            <div className="flex items-center gap-1 sm:gap-2 justify-center sm:justify-start">
+            {mostrarCancelar && (
+              <Button variant="ghost" size="sm" className="gap-1.5 text-destructive hover:text-destructive hover:bg-destructive/10" onClick={() => setCancelOpen(true)}>
+                <Ban className="w-3.5 h-3.5" /> Cancelar ODC
+              </Button>
+            )}
+            {canDelete && (
+              <Button variant="ghost" size="sm" className="gap-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10" onClick={() => onDelete(po)}>
+                <Trash2 className="w-3.5 h-3.5" /> A la papelera
+              </Button>
+            )}
+            </div>
+            <div className="hidden sm:block flex-1" />
+            <div className="flex flex-wrap items-center gap-2 [&>*]:flex-1 sm:[&>*]:flex-none [&_button]:w-full sm:[&_button]:w-auto">
             {canEdit && (
               <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { onClose(); onEdit(po); }}>
                 <Edit2 className="w-3.5 h-3.5" /> Editar
               </Button>
             )}
-            {canDelete && (
-              <Button variant="outline" size="sm" className="gap-1.5 text-destructive border-destructive/30 hover:bg-destructive/10" onClick={() => onDelete(po)}>
-                <Trash2 className="w-3.5 h-3.5" /> Eliminar
-              </Button>
-            )}
-            {canSubmit && (
-              <Button variant="outline" size="sm" className="gap-1.5 text-sky-600 border-sky-200 hover:bg-sky-50 dark:text-sky-300 dark:border-sky-800 dark:hover:bg-sky-950" onClick={handleSubmit} disabled={submitting}>
-                {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                {submitting ? 'Enviando...' : 'Enviar a aprobación'}
-              </Button>
-            )}
-            {canApproveThis && (
-              <Button variant="outline" size="sm" className="gap-1.5 text-emerald-600 border-emerald-200 hover:bg-emerald-50 dark:text-emerald-300 dark:border-emerald-800 dark:hover:bg-emerald-950" onClick={() => onApprove(po)}>
-                <CheckCircle2 className="w-3.5 h-3.5" /> Aprobar
+            {canWithdraw && (
+              <Button variant="outline" size="sm" className="gap-1.5" onClick={handleWithdraw} disabled={withdrawing}>
+                {withdrawing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Undo2 className="w-3.5 h-3.5" />}
+                {withdrawing ? 'Retirando...' : 'Retirar de aprobación'}
               </Button>
             )}
             {canReject && (
-              <Button variant="outline" size="sm" className="gap-1.5 text-destructive border-destructive/30 hover:bg-destructive/10" onClick={() => setRejectOpen(true)}>
-                <XCircle className="w-3.5 h-3.5" /> Rechazar
+              <Button variant="outline" size="sm" className="gap-1.5 text-amber-700 border-amber-300 hover:bg-amber-50 dark:text-amber-300 dark:border-amber-800 dark:hover:bg-amber-950" onClick={() => setRejectOpen(true)}>
+                <Undo2 className="w-3.5 h-3.5" /> Regresar para corregir
               </Button>
             )}
-            {canCancel && (
-              <Button variant="outline" size="sm" className="gap-1.5 text-destructive border-destructive/30 hover:bg-destructive/10" onClick={() => setCancelOpen(true)}>
-                <XCircle className="w-3.5 h-3.5" /> Cancelar OC
+            {postAprobacion && pdfBase64Preview && (
+              <a href={`data:application/pdf;base64,${pdfBase64Preview}`} download={`OC-${po.poNumber}.pdf`}>
+                <Button variant="outline" size="sm" className="gap-1.5">
+                  <ExternalLink className="w-3.5 h-3.5" /> Bajar PDF
+                </Button>
+              </a>
+            )}
+            {postAprobacion && canAct && (
+              <Button variant="outline" size="sm" className="gap-1.5" onClick={handleGeneratePdf} disabled={generatingPdf}>
+                <FileText className="w-3.5 h-3.5" />{generatingPdf ? 'Haciendo el PDF...' : pdfUrl ? 'Rehacer PDF' : 'Hacer PDF'}
               </Button>
             )}
-            <div className="flex-1" />
-            {/* PDF/email buttons: only show post-approval and not cancelled */}
-            {status !== 'Cancelada' && ['Aprobada', 'Factura recibida', 'Factura validada', 'Pago programado', 'Pagada'].includes(po.enrichedStatus ?? status) && (
-              <div className="flex items-center gap-2">
-                {pdfBase64Preview && (
-                  <a href={`data:application/pdf;base64,${pdfBase64Preview}`} download={`OC-${po.poNumber}.pdf`}>
-                    <Button variant="outline" size="sm" className="gap-1.5 text-emerald-600 border-emerald-200 hover:bg-emerald-50">
-                      <ExternalLink className="w-3.5 h-3.5" /> Descargar PDF
-                    </Button>
-                  </a>
-                )}
-                {canAct && (
-                  <>
-                    <Button variant="outline" size="sm" className="gap-1.5" onClick={handleGeneratePdf} disabled={generatingPdf}>
-                      <FileText className="w-3.5 h-3.5" />{generatingPdf ? 'Generando...' : pdfUrl ? 'Regenerar PDF' : 'Generar PDF'}
-                    </Button>
-                    <Button size="sm" className="gap-1.5" onClick={() => setEmailOpen(true)}>
-                      <Mail className="w-3.5 h-3.5" />{emailSentAt ? 'Reenviar' : 'Enviar email'}
-                    </Button>
-                  </>
-                )}
-              </div>
+            {canSubmit && (
+              <Button size="sm" className="gap-1.5 bg-[#0F3D4D] hover:bg-[#0F3D4D]/90 text-white" onClick={handleSubmit} disabled={submitting}>
+                {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                {submitting ? 'Mandando...' : 'Mandar a aprobación'}
+              </Button>
             )}
+            {canApproveThis && (
+              <Button size="sm" className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={() => onApprove(po)}>
+                <CheckCircle2 className="w-3.5 h-3.5" /> Aprobar
+              </Button>
+            )}
+            {postAprobacion && canAct && (
+              <Button size="sm" className="gap-1.5 bg-[#0F3D4D] hover:bg-[#0F3D4D]/90 text-white" onClick={() => setEmailOpen(true)}>
+                <Mail className="w-3.5 h-3.5" />{emailSentAt ? 'Volver a mandar al proveedor' : 'Mandar al proveedor'}
+              </Button>
+            )}
+            </div>
           </div>
         </DialogContent>
       </Dialog>
@@ -786,24 +791,24 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
       <Dialog open={rejectOpen} onOpenChange={v => { if (!v) { setRejectOpen(false); setRejectComments(''); } }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-destructive">
-              <XCircle className="w-4 h-4" /> Rechazar orden de compra
+            <DialogTitle className="flex items-center gap-2">
+              <Undo2 className="w-4 h-4" /> Regresar para corregir
             </DialogTitle>
           </DialogHeader>
           <div className="py-2 space-y-3">
             <p className="text-sm text-muted-foreground">
-              La OC <strong>#{po.poNumber}</strong> volverá a <strong>Borrador</strong> para que el creador la corrija y reenvíe.
+              La ODC <strong>{po.poNumber}</strong> vuelve a <strong>borrador</strong>. Quien la creó ve tu comentario al abrirla, la corrige y la vuelve a mandar a aprobación.
             </p>
             <div className="space-y-1.5">
-              <Label className="text-xs">Motivo del rechazo <span className="text-destructive">*</span></Label>
-              <Textarea rows={4} className="resize-none text-sm" placeholder="Explica el motivo del rechazo para que el creador pueda corregirlo..." value={rejectComments} onChange={e => setRejectComments(e.target.value)} />
+              <Label className="text-xs">Qué hay que corregir <span className="text-destructive">*</span></Label>
+              <Textarea rows={4} className="resize-none text-sm" placeholder="Por ejemplo: falta el desglose de incentivos por sesión" value={rejectComments} onChange={e => setRejectComments(e.target.value)} />
             </div>
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => { setRejectOpen(false); setRejectComments(''); }} disabled={rejecting}>Cancelar</Button>
-            <Button onClick={handleReject} disabled={rejecting || !rejectComments.trim()} className="gap-1.5 bg-destructive text-destructive-foreground hover:bg-destructive/90">
-              {rejecting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <XCircle className="w-3.5 h-3.5" />}
-              {rejecting ? 'Rechazando...' : 'Rechazar OC'}
+            <Button variant="ghost" onClick={() => { setRejectOpen(false); setRejectComments(''); }} disabled={rejecting}>No</Button>
+            <Button onClick={handleReject} disabled={rejecting || !rejectComments.trim()} className="gap-1.5 bg-amber-600 text-white hover:bg-amber-700">
+              {rejecting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Undo2 className="w-3.5 h-3.5" />}
+              {rejecting ? 'Regresando...' : 'Regresar para corregir'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -818,12 +823,12 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
-              <XCircle className="w-4 h-4" /> Cancelar orden de compra
+              <Ban className="w-4 h-4" /> Cancelar la ODC {po?.poNumber}
             </DialogTitle>
           </DialogHeader>
           <div className="py-2 space-y-3">
             <p className="text-sm text-muted-foreground">
-              La OC <strong>#{po?.poNumber}</strong> cambiará a estado <strong>Cancelada</strong>. Esta acción quedará registrada en el historial.
+              Queda <strong>cancelada</strong>: ya no se aprueba, no se le manda al proveedor ni se le programa pago. No se borra: se queda en «Canceladas» con su historial y el motivo que escribas aquí.
             </p>
             {avisoPagos && (
               <p className="text-xs leading-snug rounded-md px-3 py-2 bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">{avisoPagos}</p>
@@ -841,10 +846,10 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
             </div>
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => { setCancelOpen(false); setCancelComments(''); }} disabled={cancelling}>Cancelar</Button>
+            <Button variant="ghost" onClick={() => { setCancelOpen(false); setCancelComments(''); }} disabled={cancelling}>No, dejarla</Button>
             <Button onClick={handleCancel} disabled={cancelling || !cancelComments.trim()} className="gap-1.5 bg-destructive text-destructive-foreground hover:bg-destructive/90">
-              {cancelling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <XCircle className="w-3.5 h-3.5" />}
-              {cancelling ? 'Cancelando...' : 'Confirmar cancelación'}
+              {cancelling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Ban className="w-3.5 h-3.5" />}
+              {cancelling ? 'Cancelando...' : 'Sí, cancelar la ODC'}
             </Button>
           </DialogFooter>
         </DialogContent>

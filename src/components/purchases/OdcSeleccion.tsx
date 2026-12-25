@@ -1,5 +1,5 @@
 // Acciones sobre varias ODC a la vez (L11): aprobar, regresar, mandar a aprobación, crear PDF y mandar correo al proveedor.
-// Aprobar y mandar correos preguntan antes; «Eliminar» sale solo si todas las elegidas se pueden borrar. En el celular la barra
+// Aprobar y mandar correos preguntan antes; «A la papelera» sale solo si todas las elegidas se pueden borrar. En el celular la barra
 // ocupa el ancho de abajo.
 import { useState } from 'react';
 import { CheckCircle2, FileText, Loader2, Mail, Send, Trash2, X, XCircle } from 'lucide-react';
@@ -107,7 +107,7 @@ export function OdcSeleccion({ elegidas, puedeAprobar, nivel, email, compacta, o
           )}
           {borrables && (
             <Button size="sm" variant="ghost" className={`${boton} text-destructive hover:bg-destructive/10`} disabled={!!ocupado} onClick={() => setPregunta('borrar')}>
-              <Trash2 className="w-3.5 h-3.5" /> Eliminar
+              <Trash2 className="w-3.5 h-3.5" /> A la papelera
             </Button>
           )}
           {!compacta && <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" onClick={onLimpiar} aria-label="Quitar la selección"><X className="w-4 h-4" /></Button>}
@@ -120,12 +120,12 @@ export function OdcSeleccion({ elegidas, puedeAprobar, nivel, email, compacta, o
             <AlertDialogTitle>
               {pregunta === 'aprobar' && `¿Aprobar ${plural(aprobables.length, 'ODC', 'ODC')}?`}
               {pregunta === 'correos' && `¿Mandar ${plural(conCorreo.length, 'correo', 'correos')} a los proveedores?`}
-              {pregunta === 'borrar' && `¿Eliminar ${plural(elegidas.length, 'ODC', 'ODC')}?`}
+              {pregunta === 'borrar' && `¿Mandar ${plural(elegidas.length, 'ODC', 'ODC')} a la papelera?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {pregunta === 'aprobar' && `Suman ${textoMontos(sumarPorMoneda(aprobables))}. Quedan aprobadas.`}
               {pregunta === 'correos' && `A cada proveedor le llega su ODC con el PDF, al correo que tiene en el catálogo. ${conCorreo.filter((o) => o.emailSentAt).length ? `${plural(conCorreo.filter((o) => o.emailSentAt).length, 'ya se había mandado', 'ya se habían mandado')} y se vuelve a mandar.` : ''}`}
-              {pregunta === 'borrar' && 'Se borran para siempre. No se puede deshacer.'}
+              {pregunta === 'borrar' && 'Salen de la lista. Desde la papelera (en «Aparte») se pueden regresar igual que estaban.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -138,7 +138,7 @@ export function OdcSeleccion({ elegidas, puedeAprobar, nivel, email, compacta, o
                 if (que === 'correos') void correr('correos', () => onMandarCorreos(conCorreo, setAvance));
                 if (que === 'borrar') void correr('borrar', () => onBorrar(elegidas));
               }}>
-              {pregunta === 'aprobar' ? 'Sí, aprobar' : pregunta === 'correos' ? 'Sí, mandar' : 'Sí, eliminar'}
+              {pregunta === 'aprobar' ? 'Sí, aprobar' : pregunta === 'correos' ? 'Sí, mandar' : 'Sí, a la papelera'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

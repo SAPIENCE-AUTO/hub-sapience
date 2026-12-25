@@ -44,6 +44,25 @@ export interface OdcFila {
 export interface ResumenOdc {
   pasos: ResumenPaso[];
   teToca: TeToca;
+  /** Cuántas hay en la papelera para esta persona (E8). */
+  papelera?: number;
+}
+
+/** Una ODC en la papelera (getOdcPapelera). */
+export interface OdcEnPapelera {
+  id: string;
+  poId: string;
+  poNumber: string;
+  supplierName?: string;
+  projectCode?: string;
+  category?: string;
+  serviceDescription?: string;
+  totalAmount?: number;
+  currency?: string;
+  status?: string;
+  borradaPor: string;
+  borradaPorNombre?: string;
+  borradaEn: string;
 }
 
 export interface ListaOdc {

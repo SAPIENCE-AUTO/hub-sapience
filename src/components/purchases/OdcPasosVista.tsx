@@ -3,7 +3,7 @@
 // recuadros arriba de la lista. «Enviadas, pendientes de pago» trae una barra que dice cuántas van sin factura, con la factura
 // por revisar y por pagar. Solo dibuja: los números llegan hechos de getOdcPasos.
 // Sergio, 24-dic-2026: «todo lo quiero super didáctico, fácil de entender a golpe de vista, catchy, visual».
-import { ChevronRight, CircleCheckBig, Hourglass, PencilLine, Send, Stamp, type LucideIcon } from 'lucide-react';
+import { ChevronRight, CircleCheckBig, Hourglass, PencilLine, Send, Stamp, Trash2, type LucideIcon } from 'lucide-react';
 import { APARTE, PARTES_ENVIADAS, PASOS, textoMontos, type ClavePaso, type ResumenPaso, type TeToca } from '../../lib/compras/pasos';
 
 const fmtN = (n: number) => n.toLocaleString('es-MX');
@@ -114,7 +114,7 @@ export function TeTocaAviso({ teToca, compacta, onIr }: { teToca: TeToca; compac
 }
 
 /** Celular: los pasos como un camino de arriba abajo. Cada renglón abre las órdenes de ese paso. */
-export function PasosLista({ pasos, onAbrir }: { pasos: ResumenPaso[]; onAbrir: (paso: ClavePaso) => void }) {
+export function PasosLista({ pasos, onAbrir, papelera, onPapelera }: { pasos: ResumenPaso[]; onAbrir: (paso: ClavePaso) => void; papelera?: number; onPapelera?: () => void }) {
   return (
     <div className="space-y-4">
       <section>
@@ -165,6 +165,17 @@ export function PasosLista({ pasos, onAbrir }: { pasos: ResumenPaso[]; onAbrir: 
               </button>
             );
           })}
+          {onPapelera && (
+            <button onClick={onPapelera}
+              className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-muted/40 active:bg-muted/60 focus-visible:outline-none focus-visible:bg-muted/50">
+              <span className="flex-1 min-w-0">
+                <span className="flex items-center gap-1.5 text-sm text-foreground/85"><Trash2 className="w-3.5 h-3.5 text-muted-foreground" /> Papelera</span>
+                <span className="block text-[11px] text-muted-foreground leading-snug">Lo que se borró; de aquí se puede regresar.</span>
+              </span>
+              <span className="text-sm font-semibold tabular-nums text-foreground/80">{fmtN(papelera ?? 0)}</span>
+              <ChevronRight className="w-4 h-4 text-muted-foreground/60 shrink-0" />
+            </button>
+          )}
         </div>
       </section>
     </div>
@@ -172,7 +183,7 @@ export function PasosLista({ pasos, onAbrir }: { pasos: ResumenPaso[]; onAbrir: 
 }
 
 /** Computadora: los pasos en una franja de recuadros unidos por flechas; el elegido es el que se ve abajo. */
-export function PasosFranja({ pasos, activo, onElegir }: { pasos: ResumenPaso[]; activo: ClavePaso | null; onElegir: (paso: ClavePaso) => void }) {
+export function PasosFranja({ pasos, activo, onElegir, papelera, onPapelera }: { pasos: ResumenPaso[]; activo: ClavePaso | null; onElegir: (paso: ClavePaso) => void; papelera?: number; onPapelera?: () => void }) {
   return (
     <div className="space-y-2">
       <div className="flex items-stretch gap-1">
@@ -211,6 +222,12 @@ export function PasosFranja({ pasos, activo, onElegir }: { pasos: ResumenPaso[];
             </button>
           );
         })}
+        {onPapelera && (
+          <button onClick={onPapelera} aria-label={`Papelera: ${fmtN(papelera ?? 0)}`} title="Lo que se borró; de aquí se puede regresar."
+            className="inline-flex items-center gap-1 rounded-full border border-dashed border-border px-2.5 py-1 bg-card text-foreground/80 hover:bg-muted/50">
+            <Trash2 className="w-3 h-3 text-muted-foreground" /> Papelera <span className="font-semibold tabular-nums">{fmtN(papelera ?? 0)}</span>
+          </button>
+        )}
       </div>
     </div>
   );

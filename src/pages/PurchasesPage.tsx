@@ -26,6 +26,7 @@ import { EncabezadoProyecto, OdcTabla, OdcTarjeta } from '../components/purchase
 import { FiltrosChips, FiltrosHoja, OrdenMenu, cuantosFiltros, textoDeFiltros } from '../components/purchases/OdcFiltros';
 import { OdcSeleccion } from '../components/purchases/OdcSeleccion';
 import { descargarExcelOdc } from '../components/purchases/excelOdc';
+import { OdcPapeleraHoja, regresarDeLaPapelera } from '../components/purchases/OdcPapelera';
 import type { ListaOdc, OdcFila, OpcionesFiltros, ResumenOdc } from '../components/purchases/odcTipos';
 import { useProject } from '@/context/ProjectContext';
 import { useRealtimePurchaseOrders } from '@/hooks/useRealtimePurchaseOrders';
@@ -115,6 +116,7 @@ export default function PurchasesPage() {
   const [editingPO, setEditingPO] = useState<OdcFila | null>(null);
   const [detailPO, setDetailPO] = useState<OdcFila | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [papeleraAbierta, setPapeleraAbierta] = useState(false);
   const [approveTarget, setApproveTarget] = useState<OdcFila | null>(null);
   const [approving, setApproving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -313,8 +315,8 @@ export default function PurchasesPage() {
   const borrarVarias = async (ods: OdcFila[]) => {
     const r = await Promise.allSettled(ods.map((o) => deletePurchaseOrder({ id: o.id })));
     const bien = r.filter((x) => x.status === 'fulfilled').length;
-    if (bien) toast.success(`${bien} ${bien === 1 ? 'ODC eliminada' : 'ODC eliminadas'}`);
-    if (bien < ods.length) toast.error(primerError(r) ?? 'Algunas no se pudieron eliminar');
+    if (bien) toast.success(`${bien} ${bien === 1 ? 'ODC se fue' : 'ODC se fueron'} a la papelera`, { action: { label: 'Ver papelera', onClick: () => setPapeleraAbierta(true) } });
+    if (bien < ods.length) toast.error(primerError(r) ?? 'Algunas no se pudieron mandar a la papelera');
     limpiarSeleccion(); recargar();
   };
   const mandarCorreos = async (ods: OdcFila[], avance: (n: number) => void) => {
@@ -347,11 +349,14 @@ export default function PurchasesPage() {
     if (!deleteId) return;
     setDeleting(true);
     try {
-      await deletePurchaseOrder({ id: deleteId });
-      toast.success('ODC eliminada');
+      const r = await deletePurchaseOrder({ id: deleteId });
+      // Deshacer: la regresa de la papelera en ese momento.
+      toast.success('Se fue a la papelera', r?.papeleraId
+        ? { action: { label: 'Deshacer', onClick: () => { regresarDeLaPapelera(r.papeleraId).then((x) => { if (x) recargar(); }); } } }
+        : undefined);
       if (detailPO?.id === deleteId) setDetailPO(null);
       recargar();
-    } catch (e: unknown) { toast.error((e as Error).message ?? 'No se pudo eliminar'); }
+    } catch (e: unknown) { toast.error((e as Error).message ?? 'No se pudo mandar a la papelera'); }
     setDeleting(false); setDeleteId(null);
   };
 
@@ -543,7 +548,7 @@ export default function PurchasesPage() {
             {resumen && <TeTocaAviso teToca={resumen.teToca} compacta onIr={irAPaso} />}
             <FiltrosChips filtros={filtros} onCambiar={ponerFiltros} onAbrir={() => setFiltrosAbiertos(true)} />
             {resumen
-              ? <PasosLista pasos={resumen.pasos} onAbrir={irAPaso} />
+              ? <PasosLista pasos={resumen.pasos} onAbrir={irAPaso} papelera={resumen.papelera} onPapelera={() => setPapeleraAbierta(true)} />
               : <div className="space-y-2">{[1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-12 w-full rounded-xl" />)}</div>}
           </>
         )}
@@ -561,7 +566,7 @@ export default function PurchasesPage() {
         {errorAviso}
         {resumen && <TeTocaAviso teToca={resumen.teToca} compacta={false} onIr={irAPaso} />}
         {resumen
-          ? <PasosFranja pasos={resumen.pasos} activo={buscarYa ? null : pasoActivo} onElegir={irAPaso} />
+          ? <PasosFranja pasos={resumen.pasos} activo={buscarYa ? null : pasoActivo} onElegir={irAPaso} papelera={resumen.papelera} onPapelera={() => setPapeleraAbierta(true)} />
           : <div className="grid grid-cols-5 gap-2">{[1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-24 rounded-xl" />)}</div>}
         {modo && (
           <section className="space-y-2.5">
@@ -607,6 +612,8 @@ export default function PurchasesPage() {
           onLimpiar={limpiarSeleccion} />
       )}
 
+      <OdcPapeleraHoja abierta={papeleraAbierta} onCerrar={() => setPapeleraAbierta(false)} compacta={compacta} onRegresada={() => recargar()} />
+
       <FiltrosHoja abierta={filtrosAbiertos} onCerrar={() => setFiltrosAbiertos(false)} filtros={filtros}
         onAplicar={ponerFiltros} opciones={opciones} compacta={compacta} nombreProyecto={nombreProyecto} />
 
@@ -648,13 +655,13 @@ export default function PurchasesPage() {
       <AlertDialog open={!!deleteId} onOpenChange={(v) => { if (!v) setDeleteId(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>¿Eliminar esta ODC?</AlertDialogTitle>
-            <AlertDialogDescription>Se borra para siempre. No se puede deshacer.</AlertDialogDescription>
+            <AlertDialogTitle>¿Mandar esta ODC a la papelera?</AlertDialogTitle>
+            <AlertDialogDescription>Sale de la lista. Desde la papelera (en «Aparte») se puede regresar igual que estaba.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>No</AlertDialogCancel>
             <AlertDialogAction onClick={handleDelete} disabled={deleting} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-              {deleting ? 'Eliminando...' : 'Sí, eliminar'}
+              {deleting ? 'Mandando...' : 'Sí, a la papelera'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
