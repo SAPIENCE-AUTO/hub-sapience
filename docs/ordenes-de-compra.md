@@ -37,24 +37,76 @@ Guía viva del módulo `/admin/ordenes`. Lo que aquí se describe lo decidió Se
 - **«Guardar y aprobar» (A3).** Si una ODC tuya cabe en tu tope, se aprueba en un paso y queda en su historial.
 - **P4.** La ventana de la ODC dice para quién es y quién la puede aprobar.
 
-## La lista de aprobadas
+## La pantalla, por pasos (etapa 2, L2 a L11)
 
-«Por enviar a proveedor» solo junta las ODC aprobadas que de verdad hay que mandar. Las que nunca se mandan van en
-grupos cerrados aparte (nada se borra; siguen contando en los costos por proyecto):
+Sergio, 24-dic-2026: «Me sigue pareciendo confuso o poco fácil de usar/ navegar (sobre todo en movil)»; con el dibujo
+de la propuesta, «Sí». La pantalla se ordena por lo que le falta a cada ODC:
 
-- **Para alguien del equipo**: se le paga a alguien de la casa.
+| Paso | Qué hay ahí | En rojo |
+|---|---|---|
+| Borradores | Falta mandarlas a aprobación | Las devueltas para corregir |
+| Por aprobar | Esperan a alguien con tope suficiente; primero las que tú apruebas | |
+| Por mandar al proveedor | Aprobadas sin correo | Más de 3 días sin mandar |
+| Enviadas, pendientes de pago | Ya las tiene el proveedor; falta su factura o el pago | Más de 10 días sin factura, factura rechazada o pago programado que ya pasó su fecha |
+| Pagadas | Este mes, el mes pasado o todas | |
+
+«Enviadas, pendientes de pago» junta lo que primero eran tres pasos (esperando factura, factura por revisar y por pagar).
+Sergio, 24-dic-2026: «no es suficiente con tener las enviadas a proveedor pendientes de pago... y las pagadas?». La factura
+y el pago los trabaja Administración en «Facturas de proveedores» y «Pagos a proveedores» (hoy las ven 6 personas); aquí
+quien hizo la orden ve cómo va. Adentro del paso:
+
+- Una **barra de tres colores** dice cuántas van sin factura, con la factura por revisar y por pagar (`partes` del resumen).
+- **«Todas | Sin factura | Con factura»** filtra la lista. «Sin factura» es la lista que hay que perseguir y la única que no
+  sale en ninguna otra pantalla.
+- «Más viejas primero» acomoda cada orden por la fecha que importa en su parte: cuándo se mandó (sin factura), cuándo llegó
+  la factura (por revisar) o para cuándo es el pago (por pagar). Así arriba queda lo atrasado y al final los pagos que vienen.
+
+Cada paso lleva su ícono y un color, unidos por una línea en el celular y por flechas en la computadora. Cada ODC lleva una
+**línea de cinco puntos** (creada, aprobada, mandada al proveedor, con factura, pagada), como la de Cobranza: lo hecho en
+azul, donde va en dorado (rojo si se atrasó) y lo pagado con palomita verde. Las de «Aparte» y las canceladas no la llevan.
+Sergio: «todo lo quiero super didáctico, fácil de entender a golpe de vista, catchy, visual».
+
+Aparte (no se mandan al proveedor; nada se borra y siguen contando en los costos por proyecto):
+
 - **Moderación**: se paga de otra forma (decisión de Sergio, 24-dic-2026).
-- **Traídas de Monday** (`origen = 'Migrada'`): historial que se manejó allá. El 24-dic-2026 eran 321, sin contar moderación.
+- **Para alguien del equipo**: se le paga a alguien de la casa.
+- **Traídas de Monday** (`origen = 'Migrada'`): historial que se manejó allá. También van aquí las traídas que sí se
+  mandaron pero no tienen ni factura ni pago en el Hub: su estatus lo dejó Monday («Factura recibida», «Pagada») y
+  nadie las va a mover aquí. Sin esta regla, «Factura por revisar» tenía 185 y solo una era de verdad.
+- **Canceladas**.
+
+Cómo se usa:
+
+- **Celular**: la entrada dice «Te toca» (lo que puedes aprobar, tus devueltas y tus borradores), y «Cómo van» con
+  cuántas hay en cada paso y cuánto suman por moneda. Tocar un paso abre sus ODC en tarjetas; el botón de atrás del
+  teléfono regresa. «Seleccionar varias» abre la barra de acciones encima del menú de abajo.
+- **Computadora**: los pasos van en una franja de recuadros y abajo una tabla corta del paso elegido.
+- **Filtros** (proyecto, rubro, proveedor y fecha de la ODC) valen para los números y para la lista. Se recuerdan, junto
+  con el orden de cada paso y «Agrupar por proyecto», en el navegador (`odc-vista-pasos`).
+- **Buscar** recorre todos los pasos: por número (sin importar prefijo ni ceros: «3293» encuentra «RI-03293»),
+  proveedor, proyecto, rubro o concepto.
+- **Lo filtrado** dice cuántas ODC y cuánto suman, por moneda (nunca se suman pesos con dólares).
+- **Bajar a Excel** baja lo que se ve, completo: paso, qué le falta, proveedor, concepto, proyecto, rubro, monto,
+  fecha, quién la creó y la liga directa a cada ODC; totales por moneda con fórmula.
+- **Liga directa**: «Copiar liga» en la ventana de cada ODC (`/admin/ordenes?abrir=<id>`).
+- **Varias a la vez**: aprobar y mandar correos preguntan antes; «Eliminar» sale solo si todas las elegidas se pueden borrar.
+- **Rápida**: la pantalla baja solo lo que se ve, de 60 en 60 (`getOdcPasos`). Antes bajaba las 3,400 ODC (2.4 MB) cada vez.
 
 ## Dónde vive
 
 - Reglas puras: `src/lib/compras/topes.ts` (también las usa la pantalla). Candados de la etapa 1 (cancelar, borrar,
   pagar, correo): `src/lib/compras/odcReglas.ts`.
 - Servidor: `src/serverUtils/compras/aprobacion.ts` (lee topes, gente, ligas de proveedores y tipo de cambio).
-- Endpoints: `approvePurchaseOrder`, `rejectPurchaseOrder`, `submitPurchaseOrder`, `getPurchaseOrders`
-  (`aprobacion`, `paraEquipo`, `miAprobacion`), `getTopesAprobacion`, `saveTopeAprobacion`, `updateUser`
+- Pasos: reglas puras en `src/lib/compras/pasos.ts` (en qué paso va, qué le falta, filtros, búsqueda, orden, totales,
+  «Te toca»); quién ve qué y las fechas de cada paso, en `src/serverUtils/compras/lista.ts` (`cargarOdcVisibles`, la
+  usan `getOdcPasos` y `getPurchaseOrders`, así que las dos dan las mismas ODC).
+- Endpoints: `getOdcPasos` (la pantalla: resumen, lista por partes, catálogos de filtros y una sola ODC por liga),
+  `approvePurchaseOrder`, `rejectPurchaseOrder`, `submitPurchaseOrder`, `getPurchaseOrders` (la lista completa de
+  antes, con `aprobacion`, `paraEquipo` y `miAprobacion`), `getTopesAprobacion`, `saveTopeAprobacion`, `updateUser`
   (excepción), `saveSupplier` y `getAdminData` («Es del equipo»).
-- Pantallas: `PurchasesPage.tsx`, `PODetailSheet.tsx`, `POFormSheet.tsx`, `SuppliersPage.tsx`,
+- Pantallas: `PurchasesPage.tsx` (arma todo), y en `components/purchases/`: `OdcPasosVista.tsx` («Te toca» y los
+  pasos), `OdcListaVista.tsx` (tarjetas y tabla), `OdcFiltros.tsx`, `OdcSeleccion.tsx` (varias a la vez),
+  `excelOdc.ts`, `PODetailSheet.tsx`, `POFormSheet.tsx`; además `SuppliersPage.tsx` y
   `components/compras/TopesAprobacionTab.tsx`.
 - La tabla vieja `approval_limits` sigue sirviendo solo para gastos (`approveExpense`).
 
@@ -67,10 +119,12 @@ grupos cerrados aparte (nada se borra; siguen contando en los costos por proyect
 
 - `server/scripts/test-odc-aprobaciones.ts`: reglas y endpoints de aprobación, contra PGlite, con tipo de cambio y avisos de mentira.
 - `server/scripts/test-odc-candados.ts`: candados de la etapa 1.
+- `server/scripts/test-odc-pasos.ts`: los pasos, qué le falta, filtros, búsqueda, orden, totales, «Te toca», la lista
+  por partes, que dé las mismas ODC que la lista de antes y el Excel.
 
 ## Pendiente
 
 - L1: ODC que solo vea cierta gente. El 24-dic-2026 Sergio decidió dejar la visibilidad como está por ahora.
 - El mecanismo de pago de moderación va a cambiar (Sergio): cuando se decida, revisar el grupo «Moderación».
 - Papelera de ODC borradas (E8: la tabla ya existe, faltan endpoints y pantalla).
-- Etapa 2 (L2 a L11) y etapa 3 (D1, D4 a D8).
+- Etapa 3 (D1, D4 a D8).

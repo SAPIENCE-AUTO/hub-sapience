@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Progress } from '@/components/ui/progress';
-import { Edit2, CheckCircle2, FileText, Mail, ExternalLink, Trash2, CreditCard, Send, XCircle, History, Loader2, UserRound } from 'lucide-react';
+import { Edit2, CheckCircle2, FileText, Mail, ExternalLink, Trash2, CreditCard, Send, XCircle, History, Loader2, UserRound, Link2 } from 'lucide-react';
 import PoAttachmentsSection from './PoAttachmentsSection';
 import { getPoLineItems, generatePoPdf, sendPoEmail, getPayments, submitPurchaseOrder, rejectPurchaseOrder, cancelPurchaseOrder, getPoAuditLog, preparePoEmail, getPoPdfBase64, GetPoLineItemsOutputType, GetPurchaseOrdersOutputType, GetPaymentsOutputType, GetPoAuditLogOutputType, PreparePoEmailOutputType } from 'zite-endpoints-sdk';
 import { toast } from 'sonner';
@@ -522,7 +522,18 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
                 <DialogTitle className="text-base leading-tight line-clamp-1">{po.supplierName ?? 'Sin proveedor'}</DialogTitle>
                 {po.projectCode && <p className="text-xs text-muted-foreground mt-0.5">{po.projectCode}</p>}
               </div>
-              <div className="flex items-center gap-2 flex-shrink-0 mt-0.5">
+              <div className="flex items-center gap-2 flex-shrink-0 mt-0.5 mr-6">
+                {/* L8: la liga directa a esta ODC, para mandarla por chat. */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const liga = `${window.location.origin}/admin/ordenes?abrir=${encodeURIComponent(po.id)}`;
+                    navigator.clipboard?.writeText(liga).then(() => toast.success('Liga copiada'), () => toast.error('No se pudo copiar la liga'));
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <Link2 className="w-3.5 h-3.5" /> Copiar liga
+                </button>
                 {isReadOnly && (
                   <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground border border-border">Solo lectura</span>
                 )}
@@ -552,7 +563,7 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
               <InfoRow label="Monto total" value={fmtCurrency(po.totalAmount, po.currency)} />
               <InfoRow label="Moneda" value={po.currency} />
               <InfoRow label="Condiciones de pago" value={po.paymentTerms} />
-              <InfoRow label="Creado por" value={po.createdBy?.split('@')[0]} />
+              <InfoRow label="Creado por" value={(po as PO & { createdByName?: string }).createdByName ?? po.createdBy?.split('@')[0]} />
               <InfoRow label="Aprobado por" value={po.approvedBy?.split('@')[0]} />
               {po.billingEntity && <InfoRow label="Facturar a" value={po.billingEntity} />}
             </div>

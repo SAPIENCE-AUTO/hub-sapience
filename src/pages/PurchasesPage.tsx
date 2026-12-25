@@ -1,32 +1,44 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+// Órdenes de compra por pasos (Sergio, 24-dic-2026: «Me sigue pareciendo confuso o poco fácil de usar/ navegar (sobre todo en
+// movil)»; con el dibujo de la propuesta, «Sí»). Es la etapa 2 del documento de cambios (L2 a L11):
+// - La entrada dice qué te toca y cuántas ODC hay en cada paso (lo que les falta), con lo que suman por moneda.
+// - En el celular cada paso se toca y abre sus órdenes en tarjetas; en la computadora los pasos van en una franja y abajo una tabla corta.
+// - Un solo botón de filtros (proyecto, rubro, proveedor y fecha) que vale para los números y para la lista; se recuerdan.
+// - Se baja solo lo que se ve, de 60 en 60 (getOdcPasos), en vez de las 3,400 ODC de golpe.
+// Las reglas de los pasos están en src/lib/compras/pasos.ts; quién ve qué, en src/serverUtils/compras/lista.ts.
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from 'zite-auth-sdk';
-import { getPurchaseOrders, approvePurchaseOrder, deletePurchaseOrder, generatePoPdf, submitPurchaseOrder, rejectPurchaseOrder, sendPoEmail, preparePoEmail, GetPurchaseOrdersOutputType } from 'zite-endpoints-sdk';
+import {
+  getOdcPasos, approvePurchaseOrder, deletePurchaseOrder, submitPurchaseOrder, rejectPurchaseOrder, sendPoEmail, preparePoEmail,
+} from 'zite-endpoints-sdk';
+import { ChevronLeft, Download, Loader2, Plus, Search, ShoppingCart, SquareCheck, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Badge } from '@/components/ui/badge';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { Plus, Search, ShoppingCart, FileText, Loader2, Mail, CheckCircle2, Trash2, ChevronDown, X, Send, XCircle, AlertTriangle, Clock, Pencil, Ban, Database, AlertCircle, Archive, Mic, UserRound, History } from 'lucide-react';
-import { toast } from 'sonner';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import POFormSheet from '../components/purchases/POFormSheet';
 import PODetailSheet from '../components/purchases/PODetailSheet';
+import { IconoPaso, PasosFranja, PasosLista, TeTocaAviso } from '../components/purchases/OdcPasosVista';
+import { EncabezadoProyecto, OdcTabla, OdcTarjeta } from '../components/purchases/OdcListaVista';
+import { FiltrosChips, FiltrosHoja, OrdenMenu, cuantosFiltros, textoDeFiltros } from '../components/purchases/OdcFiltros';
+import { OdcSeleccion } from '../components/purchases/OdcSeleccion';
+import { descargarExcelOdc } from '../components/purchases/excelOdc';
+import type { ListaOdc, OdcFila, OpcionesFiltros, ResumenOdc } from '../components/purchases/odcTipos';
 import { useProject } from '@/context/ProjectContext';
 import { useRealtimePurchaseOrders } from '@/hooks/useRealtimePurchaseOrders';
-import { CATEGORIES } from '../lib/constants';
+import { CONSULTA_COMPACTA, useConsulta } from '@/hooks/usePantallaCompacta';
 import { fmtCurrency } from '../lib/format';
-
+import {
+  CLAVES_PASO, FILTROS_ENVIADAS, PERIODOS_PAGADAS, explicaPaso, hoyLocal, nombreDelPaso, ordenDeOmision, textoMontos,
+  type ClavePaso, type FiltroEnviadas, type FiltrosOdc, type OrdenOdc, type PeriodoPagadas, type TeToca,
+} from '../lib/compras/pasos';
 import type { MiAprobacionOdc } from '../lib/compras/topes';
-type PO = GetPurchaseOrdersOutputType['pos'][0];
+
 type MiAprobacion = MiAprobacionOdc;
+type Modo = ClavePaso | 'todas';
 
 /** Encabezado: cuánto apruebas y en qué áreas (A1, A2, A5). */
 function resumenMiTope(mi: MiAprobacion | undefined, nivel: string, areas: string[]): string {
@@ -37,912 +49,595 @@ function resumenMiTope(mi: MiAprobacion | undefined, nivel: string, areas: strin
   const partes = conTope.map(([a, t]) => `${a} ${t.monto === null ? 'sin límite' : `hasta ${fmtCurrency(t.monto)}`}`);
   return `Apruebas: ${partes.join(', ')}. Lo que pase de ahí le llega a quien sigue.`;
 }
-type Supplier = GetPurchaseOrdersOutputType['suppliers'][0];
 
-const POST_APPROVAL = ['Aprobada', 'Factura recibida', 'Factura validada', 'Pago programado', 'Pagada'];
-
-const STATUS_STYLES: Record<string, string> = {
-  'Borrador': 'bg-muted text-muted-foreground',
-  'Enviada a aprobación': 'bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300',
-  'Aprobada': 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
-  'Factura recibida': 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300',
-  'Factura validada': 'bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300',
-  'Pago programado': 'bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300',
-  'Pagada': 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
-  'Cancelada': 'bg-destructive/10 text-destructive',
-};
-const CAT_STYLES: Record<string, string> = {
-  'Reclutamiento e Incentivos': 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950 dark:text-blue-300',
-  'Logística': 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950 dark:text-orange-300',
-  'Moderaciones': 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950 dark:text-purple-300',
-  'Management': 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300',
-  'Otros': 'bg-muted text-muted-foreground border-border',
-};
-
-function fmtDate(d?: string) {
-  if (!d) return '—';
-  return new Date(d.split('T')[0] + 'T12:00:00').toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' });
+// ── Lo que se recuerda entre visitas (L7) ────────────────────────────────────
+const LLAVE_GUARDADO = 'odc-vista-pasos';
+interface Guardado { paso?: ClavePaso; filtros?: FiltrosOdc; ordenes?: Partial<Record<Modo, OrdenOdc>>; agrupar?: boolean }
+function leerGuardado(): Guardado {
+  try { return JSON.parse(localStorage.getItem(LLAVE_GUARDADO) ?? '{}') as Guardado; } catch { return {}; }
 }
-function fmtDateTime(d?: string) {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const esPaso = (v: string | null | undefined): v is ClavePaso => !!v && (CLAVES_PASO as string[]).includes(v);
+/** Sin vacíos, para mandar al servidor y comparar. */
+function limpiar(f: FiltrosOdc): FiltrosOdc {
+  const r: FiltrosOdc = {};
+  if (f.proyectos?.length) r.proyectos = [...f.proyectos].sort();
+  if (f.rubro) r.rubro = f.rubro;
+  if (f.proveedor) r.proveedor = f.proveedor;
+  if (f.desde) r.desde = f.desde;
+  if (f.hasta) r.hasta = f.hasta;
+  return r;
 }
-
-// ── Stats bar ─────────────────────────────────────────────────────────────────
-function StatsBar({ pos, userLevel }: { pos: PO[]; userLevel: string }) {
-  const isSocios = userLevel === 'Socios';
-  const committed = pos.filter(p => p.status !== 'Cancelada').reduce((s, p) => s + (p.totalAmount ?? 0), 0);
-  const pending = pos.filter(p => p.status === 'Enviada a aprobación').length;
-  const rejected = pos.filter(p => p.status === 'Borrador' && !!p.rejectionReason).length;
-  const paid = pos.filter(p => (p.enrichedStatus ?? p.status) === 'Pagada').reduce((s, p) => s + (p.totalAmount ?? 0), 0);
-
-  const allStats = [
-    { label: 'Total OCs', value: pos.length, sub: `Nivel: ${userLevel}`, color: 'text-foreground' },
-    { label: 'Monto comprometido', value: fmtCurrency(committed), sub: 'OCs activas', color: 'text-primary' },
-    { label: 'Pendientes de aprobación', value: pending, sub: 'Enviadas a aprobación', color: pending > 0 ? 'text-amber-600' : 'text-muted-foreground' },
-    { label: 'Devueltas para corrección', value: rejected, sub: rejected > 0 ? 'Requieren atención' : (isSocios ? `Pagado: ${fmtCurrency(paid)}` : 'Sin devueltas'), color: rejected > 0 ? 'text-destructive' : 'text-muted-foreground' },
-  ];
-  const stats = isSocios ? allStats : allStats.slice(2);
-
-  return (
-    <div className={`grid gap-4 mb-6 ${isSocios ? 'grid-cols-4' : 'grid-cols-2'}`}>
-      {stats.map(stat => (
-        <div key={stat.label} className="bg-card border border-border rounded-xl px-5 py-4">
-          <p className="text-xs text-muted-foreground mb-1">{stat.label}</p>
-          <p className={`text-xl font-bold ${stat.color}`}>{stat.value}</p>
-          <p className="text-xs text-muted-foreground mt-1">{stat.sub}</p>
-        </div>
-      ))}
-    </div>
-  );
+/** El paso con que abre la computadora la primera vez: lo que te toca, o el primero con algo que hacer. */
+function pasoDeEntrada(teToca: TeToca, pasos: ResumenOdc['pasos']): ClavePaso {
+  if (teToca.porAprobar) return 'por_aprobar';
+  if (teToca.devueltas || teToca.borradores) return 'borrador';
+  const con = (c: ClavePaso) => (pasos.find((p) => p.clave === c)?.cantidad ?? 0) > 0;
+  return (['por_mandar', 'enviadas'] as ClavePaso[]).find(con) ?? 'pagada';
 }
+const POR_PARTE = 60;
 
-// ── Table row ─────────────────────────────────────────────────────────────────
-function PORow({ po, onView, onPdfGenerated, selected, onToggle, showActions = true, showAmounts = true }: {
-  po: PO; onView: (p: PO) => void; onPdfGenerated: (id: string, url: string) => void;
-  selected: boolean; onToggle: () => void; showActions?: boolean; showAmounts?: boolean;
-}) {
-  const [generatingPdf, setGeneratingPdf] = useState(false);
-  const isRejected = po.status === 'Borrador' && !!po.rejectionReason;
-
-  const handleGeneratePdf = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setGeneratingPdf(true);
-    try {
-      const res = await generatePoPdf({ id: po.id });
-      if (res.pdfUrl) onPdfGenerated(po.id, res.pdfUrl);
-      toast.success('PDF generado correctamente');
-    } catch (err: unknown) { toast.error((err as Error).message ?? 'Error al generar PDF'); }
-    setGeneratingPdf(false);
-  };
-
-  const isCancelled = po.status === 'Cancelada';
-
-  return (
-    <tr className={`border-b transition-colors cursor-pointer ${isCancelled ? 'border-l-4 border-l-destructive bg-destructive/5 hover:bg-destructive/10' : 'border-border hover:bg-muted/30'} ${selected ? 'bg-primary/5' : ''} ${po.readOnly ? 'opacity-75' : ''}`} onClick={() => onView(po)}>
-      <td className="pl-4 pr-2 py-2.5 w-8" onClick={e => e.stopPropagation()}>
-        <Checkbox checked={selected} onCheckedChange={onToggle} className="block" />
-      </td>
-      <td className="px-4 py-2.5 whitespace-nowrap">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-sm font-mono font-medium text-muted-foreground">#{po.poNumber}</span>
-          {isRejected && (
-            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-destructive/10 text-destructive border border-destructive/20 leading-none">
-              <XCircle className="w-2.5 h-2.5" /> Devuelta
-            </span>
-          )}
-          {po.orderType === 'Anticipo' && <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300 border border-orange-200 dark:border-orange-800 leading-none">Anticipo</span>}
-          {po.orderType === 'Cierre' && <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300 border border-sky-200 dark:border-sky-800 leading-none">Cierre</span>}
-          {po.origen === 'Migrada' && (
-            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-muted text-muted-foreground border border-border leading-none">
-              <Archive className="w-2.5 h-2.5" /> Migrada
-            </span>
-          )}
-          {po.readOnly && <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-muted text-muted-foreground border border-border leading-none">Ver</span>}
-        </div>
-      </td>
-      <td className="px-4 py-2.5"><p className="text-sm text-muted-foreground whitespace-nowrap">{po.projectCode ?? '—'}</p></td>
-      <td className="px-4 py-2.5">
-        <div className="flex items-center gap-1.5">
-          <p className="text-sm font-medium whitespace-nowrap leading-snug">{po.supplierName ?? '—'}</p>
-          {po.supplierName && (
-            <TooltipProvider delayDuration={200}>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="shrink-0 cursor-default">
-                    {po.supplierInDb
-                      ? <Database className="w-3 h-3 text-muted-foreground/60" />
-                      : <AlertCircle className="w-3 h-3 text-amber-500" />
-                    }
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent side="top" className="text-xs">
-                  {po.supplierInDb ? 'Proveedor registrado en BD' : 'Proveedor no registrado en BD'}
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
-          )}
-        </div>
-        {isRejected && po.rejectionReason && (
-          <TooltipProvider delayDuration={200}>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <p className="text-xs text-destructive/70 truncate max-w-[160px] mt-0.5 cursor-help leading-tight">↩ {po.rejectionReason}</p>
-              </TooltipTrigger>
-              <TooltipContent className="max-w-xs text-xs" side="bottom">
-                <p className="font-semibold mb-1">Motivo del rechazo:</p>
-                <p>{po.rejectionReason}</p>
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        )}
-      </td>
-      <td className="px-4 py-2.5 max-w-[200px]"><p className="text-sm text-muted-foreground truncate">{po.serviceDescription ?? '—'}</p></td>
-      <td className="px-4 py-2.5">
-        {po.category ? (
-          <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium border whitespace-nowrap ${CAT_STYLES[po.category] ?? 'bg-muted text-muted-foreground border-border'}`}>{po.category}</span>
-        ) : <span className="text-muted-foreground text-sm">—</span>}
-      </td>
-      {showAmounts && <td className="px-4 py-2.5 text-sm font-semibold text-right tabular-nums whitespace-nowrap">{fmtCurrency(po.totalAmount, po.currency)}</td>}
-      {showAmounts && <td className="px-4 py-2.5 text-sm text-muted-foreground text-center">{po.currency ?? 'MXN'}</td>}
-      {showActions && (
-        <>
-          <td className="px-4 py-2.5" onClick={e => e.stopPropagation()}>
-            {(po.status === 'Borrador' || po.status === 'Enviada a aprobación') ? (
-              <span className="text-muted-foreground text-sm">—</span>
-            ) : po.pdfUrl ? (
-              <a href={po.pdfUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950 transition-colors">
-                <FileText className="w-3.5 h-3.5" /> Ver
-              </a>
-            ) : (
-              <button onClick={handleGeneratePdf} disabled={generatingPdf} className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-muted-foreground hover:bg-muted transition-colors disabled:opacity-50">
-                {generatingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
-                {generatingPdf ? 'Creando...' : 'Crear'}
-              </button>
-            )}
-          </td>
-          <td className="px-4 py-2.5" onClick={e => e.stopPropagation()}>
-            {(po.status === 'Borrador' || po.status === 'Enviada a aprobación') ? (
-              <span className="text-muted-foreground text-sm">—</span>
-            ) : po.emailSentAt ? (
-              <TooltipProvider delayDuration={200}><Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 cursor-default">
-                    <Mail className="w-3 h-3" /> Enviado
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent side="top" className="text-xs"><p>A: {po.emailSentTo}</p><p>{fmtDateTime(po.emailSentAt)}</p></TooltipContent>
-              </Tooltip></TooltipProvider>
-            ) : <span className="text-muted-foreground text-sm">—</span>}
-          </td>
-        </>
-      )}
-      <td className="px-4 py-2.5 text-sm text-muted-foreground whitespace-nowrap">{fmtDate(po.issueDate)}</td>
-      <td className="px-4 py-2.5">
-        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${STATUS_STYLES[po.enrichedStatus ?? po.status ?? ''] ?? 'bg-muted text-muted-foreground'}`}>
-          {po.enrichedStatus ?? po.status ?? 'Borrador'}
-        </span>
-      </td>
-      <td className="px-4 py-2.5 text-xs text-muted-foreground"><p className="whitespace-nowrap">{po.createdBy?.split('@')[0] ?? '—'}</p></td>
-      <td className="px-4 py-2.5"><p className="text-sm text-muted-foreground whitespace-nowrap">{po.billingEntity ?? '—'}</p></td>
-    </tr>
-  );
-}
-
-// ── POTable ───────────────────────────────────────────────────────────────────
-function POTable({ pos, onView, onPdfGenerated, selectedIds, onToggle, onToggleBatch, showActions = true, showAmounts = true, emptyText }: {
-  pos: PO[]; onView: (p: PO) => void; onPdfGenerated: (id: string, url: string) => void;
-  selectedIds: Set<string>; onToggle: (id: string) => void;
-  onToggleBatch: (ids: string[], add: boolean) => void;
-  showActions?: boolean; showAmounts?: boolean; emptyText?: string;
-}) {
-  const allSelected = pos.length > 0 && pos.every(p => selectedIds.has(p.id));
-  const someSelected = pos.some(p => selectedIds.has(p.id));
-  const handleToggleAll = () => {
-    if (allSelected) onToggleBatch(pos.map(p => p.id), false);
-    else onToggleBatch(pos.map(p => p.id), true);
-  };
-  const baseH = ['# OC', 'Proyecto', 'Proveedor', 'Descripción', 'Rubro', ...(showAmounts ? ['Monto', 'Moneda'] : [])];
-  const tailH = ['Fecha', 'Estatus', 'Creado por', 'Entidad'];
-  const headers = showActions ? [...baseH, 'PDF', 'Envío', ...tailH] : [...baseH, ...tailH];
-  return (
-    <div className="overflow-x-auto">
-      <table className={`w-full ${showActions ? 'min-w-[1280px]' : 'min-w-[1060px]'}`}>
-        <thead className="bg-muted/40 border-b border-border">
-          <tr>
-            <th className="pl-4 pr-2 py-2.5 w-8">
-              <Checkbox checked={allSelected} onCheckedChange={handleToggleAll} className={someSelected && !allSelected ? 'opacity-60' : ''} />
-            </th>
-            {headers.map(h => <th key={h} className="px-4 py-2.5 text-left text-xs font-semibold text-muted-foreground whitespace-nowrap">{h}</th>)}
-          </tr>
-        </thead>
-        <tbody>
-          {pos.length === 0 ? (
-            <tr><td colSpan={headers.length + 1} className="px-4 py-10 text-center text-sm text-muted-foreground">{emptyText ?? 'Sin órdenes en esta sección'}</td></tr>
-          ) : (
-            pos.map(po => (
-              <PORow key={po.id} po={po} onView={onView} onPdfGenerated={onPdfGenerated}
-                selected={selectedIds.has(po.id)} onToggle={() => onToggle(po.id)} showActions={showActions} showAmounts={showAmounts} />
-            ))
-          )}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-// ── Collapsible section group ─────────────────────────────────────────────────
-function SectionGroup({ title, icon: Icon, pos, onView, onPdfGenerated, selectedIds, onToggle, onToggleBatch,
-  defaultOpen = false, variant = 'default', showActions = true, showAmounts = true, emptyText, hint, hideEmpty = false }: {
-  title: string; icon: React.ElementType; pos: PO[];
-  /** Una línea que explica el grupo, junto al título. */
-  hint?: string;
-  /** Si no hay ninguna, el grupo no se muestra. */
-  hideEmpty?: boolean;
-  onView: (p: PO) => void; onPdfGenerated: (id: string, url: string) => void;
-  selectedIds: Set<string>; onToggle: (id: string) => void;
-  onToggleBatch: (ids: string[], add: boolean) => void;
-  defaultOpen?: boolean; variant?: 'default' | 'danger'; showActions?: boolean; showAmounts?: boolean; emptyText?: string;
-}) {
-  const [open, setOpen] = useState(defaultOpen);
-  const totalAmt = pos.reduce((s, p) => s + (p.totalAmount ?? 0), 0);
-  const isDanger = variant === 'danger';
-  if (hideEmpty && pos.length === 0) return null;
-  return (
-    <Collapsible open={open} onOpenChange={setOpen}
-      className={`rounded-xl overflow-hidden border ${isDanger ? 'border-destructive/30' : 'border-border'}`}>
-      <CollapsibleTrigger asChild>
-        <button className={`w-full flex items-center gap-3 px-4 py-3 transition-colors text-left ${isDanger ? 'bg-destructive/5 hover:bg-destructive/10' : 'bg-muted/30 hover:bg-muted/50'}`}>
-          {isDanger && <div className="w-1 h-5 rounded-full bg-destructive shrink-0" />}
-          <Icon className={`w-4 h-4 shrink-0 ${isDanger ? 'text-destructive' : 'text-muted-foreground'}`} />
-          <span className={`font-semibold text-sm ${isDanger ? 'text-destructive' : 'text-foreground'}`}>{title}</span>
-          <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full leading-none ${isDanger ? 'bg-destructive text-destructive-foreground' : 'bg-muted text-muted-foreground border border-border'}`}>
-            {pos.length}
-          </span>
-          {showAmounts && <span className="text-xs text-muted-foreground font-medium">{fmtCurrency(totalAmt)}</span>}
-          {hint && <span className="hidden sm:inline text-xs text-muted-foreground truncate">{hint}</span>}
-          <ChevronDown className={`w-4 h-4 text-muted-foreground ml-auto transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
-        </button>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <POTable pos={pos} onView={onView} onPdfGenerated={onPdfGenerated} selectedIds={selectedIds}
-          onToggle={onToggle} onToggleBatch={onToggleBatch} showActions={showActions} showAmounts={showAmounts} emptyText={emptyText} />
-        {pos.length > 0 && (
-          <div className="px-4 py-2 border-t border-border bg-muted/20 text-xs text-muted-foreground">
-            {pos.length} OC{pos.length !== 1 ? 's' : ''}{showAmounts ? `, total ${fmtCurrency(totalAmt)}` : ''}
-          </div>
-        )}
-      </CollapsibleContent>
-    </Collapsible>
-  );
-}
-
-// ── Floating bar ──────────────────────────────────────────────────────────────
-function FloatingBar({ selectedIds, pos, canApprove, onDelete, onApprove, onSubmit, onPdfsGenerated, onReject, onSendEmail, onClear }: {
-  selectedIds: Set<string>; pos: PO[]; canApprove: boolean;
-  onDelete: () => void; onApprove: () => Promise<void>; onSubmit: () => Promise<void>;
-  onPdfsGenerated: (updates: Record<string, string>) => void;
-  onReject: (comments: string) => Promise<void>; onSendEmail: () => Promise<void>; onClear: () => void;
-}) {
-  const selected = pos.filter(p => selectedIds.has(p.id));
-  const noPdfCount = selected.filter(p => !p.pdfUrl && p.status !== 'Borrador' && p.status !== 'Enviada a aprobación').length;
-  const approvableCount = selected.filter(p => p.status === 'Enviada a aprobación' && p.aprobacion?.puedo !== false).length;
-  const submittableCount = selected.filter(p => p.status === 'Borrador' && !p.readOnly).length;
-  const emailableCount = selected.filter(p => POST_APPROVAL.includes(p.enrichedStatus ?? p.status ?? '') && p.hasPdf).length;
-  const [generatingPdfs, setGeneratingPdfs] = useState(false);
-  const [pdfProgress, setPdfProgress] = useState(0);
-  const [approvingBulk, setApprovingBulk] = useState(false);
-  const [submittingBulk, setSubmittingBulk] = useState(false);
-  const [sendingEmails, setSendingEmails] = useState(false);
-  const [emailProgress, setEmailProgress] = useState(0);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
-  const [rejectComments, setRejectComments] = useState('');
-  const [rejectingBulk, setRejectingBulk] = useState(false);
-
-  const handleGeneratePdfs = async () => {
-    const targets = selected.filter(p => !p.pdfUrl);
-    if (!targets.length) return;
-    setGeneratingPdfs(true); setPdfProgress(0);
-    const updates: Record<string, string> = {};
-    for (let i = 0; i < targets.length; i++) {
-      try { const res = await generatePoPdf({ id: targets[i].id }); if (res.pdfUrl) updates[targets[i].id] = res.pdfUrl; } catch { /* skip */ }
-      setPdfProgress(i + 1);
-    }
-    onPdfsGenerated(updates);
-    toast.success(`${Object.keys(updates).length} PDF(s) generado(s)`);
-    setGeneratingPdfs(false);
-  };
-  const handleApprove = async () => { setApprovingBulk(true); await onApprove(); setApprovingBulk(false); };
-  const handleSubmit = async () => { setSubmittingBulk(true); await onSubmit(); setSubmittingBulk(false); };
-  const handleSendEmail = async () => { setSendingEmails(true); setEmailProgress(0); await onSendEmail(); setSendingEmails(false); setEmailProgress(0); };
-  const handleRejectConfirm = async () => {
-    if (!rejectComments.trim()) return;
-    setRejectingBulk(true);
-    await onReject(rejectComments.trim());
-    setRejectingBulk(false); setRejectDialogOpen(false); setRejectComments('');
-  };
-
-  return (
-    <>
-      <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 bg-card border border-border shadow-xl rounded-2xl px-4 py-2.5 animate-in slide-in-from-bottom-4 duration-200">
-        <span className="text-sm font-semibold text-foreground pr-1 border-r border-border mr-1">{selectedIds.size} seleccionada{selectedIds.size !== 1 ? 's' : ''}</span>
-        <TooltipProvider delayDuration={300}><Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="sm" className="h-8 gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => setConfirmDelete(true)}>
-              <Trash2 className="w-3.5 h-3.5" /> Eliminar
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent className="text-xs">Eliminar {selectedIds.size} OC(s)</TooltipContent>
-        </Tooltip></TooltipProvider>
-        {noPdfCount > 0 && (
-          <TooltipProvider delayDuration={300}><Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-8 gap-1.5" onClick={handleGeneratePdfs} disabled={generatingPdfs}>
-                {generatingPdfs ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
-                {generatingPdfs ? `${pdfProgress}/${noPdfCount}` : `PDFs (${noPdfCount})`}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent className="text-xs">{noPdfCount} OC(s) sin PDF</TooltipContent>
-          </Tooltip></TooltipProvider>
-        )}
-        {submittableCount > 0 && (
-          <TooltipProvider delayDuration={300}><Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-8 gap-1.5 text-sky-600 hover:bg-sky-50 hover:text-sky-700 dark:hover:bg-sky-950" onClick={handleSubmit} disabled={submittingBulk}>
-                {submittingBulk ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                Enviar ({submittableCount})
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent className="text-xs">Enviar {submittableCount} OC(s) a aprobación</TooltipContent>
-          </Tooltip></TooltipProvider>
-        )}
-        {emailableCount > 0 && (
-          <TooltipProvider delayDuration={300}><Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-8 gap-1.5 text-primary hover:bg-primary/10" onClick={handleSendEmail} disabled={sendingEmails}>
-                {sendingEmails ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5" />}
-                {sendingEmails ? `${emailProgress}/${emailableCount}` : `Email (${emailableCount})`}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent className="text-xs">Enviar OC por email al proveedor ({emailableCount} con PDF)</TooltipContent>
-          </Tooltip></TooltipProvider>
-        )}
-        {canApprove && approvableCount > 0 && (
-          <>
-            <TooltipProvider delayDuration={300}><Tooltip>
-              <TooltipTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-8 gap-1.5 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-950" onClick={handleApprove} disabled={approvingBulk}>
-                  {approvingBulk ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                  Aprobar ({approvableCount})
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent className="text-xs">Aprobar {approvableCount} OC(s)</TooltipContent>
-            </Tooltip></TooltipProvider>
-            <TooltipProvider delayDuration={300}><Tooltip>
-              <TooltipTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-8 gap-1.5 text-destructive hover:bg-destructive/10" onClick={() => setRejectDialogOpen(true)}>
-                  <XCircle className="w-3.5 h-3.5" /> Rechazar ({approvableCount})
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent className="text-xs">Rechazar {approvableCount} OC(s)</TooltipContent>
-            </Tooltip></TooltipProvider>
-          </>
-        )}
-        <div className="w-px h-5 bg-border mx-1" />
-        <TooltipProvider delayDuration={300}><Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={onClear}><X className="w-3.5 h-3.5" /></Button>
-          </TooltipTrigger>
-          <TooltipContent className="text-xs">Limpiar selección</TooltipContent>
-        </Tooltip></TooltipProvider>
-      </div>
-
-      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>¿Eliminar {selectedIds.size} OC(s)?</AlertDialogTitle>
-            <AlertDialogDescription>Esta acción no se puede deshacer.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { setConfirmDelete(false); onDelete(); }} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">Sí, eliminar</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <Dialog open={rejectDialogOpen} onOpenChange={v => { if (!v) { setRejectDialogOpen(false); setRejectComments(''); } }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader><DialogTitle className="flex items-center gap-2 text-destructive"><XCircle className="w-4 h-4" /> Rechazar {approvableCount} OC(s)</DialogTitle></DialogHeader>
-          <div className="py-2 space-y-3">
-            <p className="text-sm text-muted-foreground">Las OCs volverán a <strong>Borrador</strong> para revisión de sus creadores.</p>
-            <div className="space-y-1.5">
-              <Label className="text-xs">Motivo del rechazo <span className="text-destructive">*</span></Label>
-              <Textarea rows={3} className="resize-none text-sm" placeholder="Explica el motivo del rechazo..." value={rejectComments} onChange={e => setRejectComments(e.target.value)} />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => { setRejectDialogOpen(false); setRejectComments(''); }} disabled={rejectingBulk}>Cancelar</Button>
-            <Button onClick={handleRejectConfirm} disabled={rejectingBulk || !rejectComments.trim()} className="gap-1.5 bg-destructive text-destructive-foreground hover:bg-destructive/90">
-              {rejectingBulk ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <XCircle className="w-3.5 h-3.5" />}
-              {rejectingBulk ? 'Rechazando...' : 'Rechazar'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
-  );
-}
-
-// ── Main page ─────────────────────────────────────────────────────────────────
 export default function PurchasesPage() {
   const { user } = useAuth();
   const { projects } = useProject();
-  const [pos, setPos] = useState<PO[]>([]);
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [billingEntities, setBillingEntities] = useState<GetPurchaseOrdersOutputType['billingEntities']>([]);
-  const [loading, setLoading] = useState(true);
+  const compacta = useConsulta(CONSULTA_COMPACTA);
+  const [params, setParams] = useSearchParams();
+  const pasoUrl = esPaso(params.get('paso')) ? (params.get('paso') as ClavePaso) : null;
+  const arriba = useRef<HTMLDivElement>(null);
+
+  const [guardado] = useState(leerGuardado);
+  const [filtros, setFiltros] = useState<FiltrosOdc>(() => limpiar(guardado.filtros ?? {}));
+  const [ordenes, setOrdenes] = useState<Partial<Record<Modo, OrdenOdc>>>(guardado.ordenes ?? {});
+  const [agrupar, setAgrupar] = useState(!!guardado.agrupar);
+  const [periodo, setPeriodo] = useState<PeriodoPagadas>('mes');
+  const [parte, setParte] = useState<FiltroEnviadas>('todas');
+  const [buscar, setBuscar] = useState('');
+  const [buscarYa, setBuscarYa] = useState('');
+  useEffect(() => { const t = setTimeout(() => setBuscarYa(buscar.trim()), 300); return () => clearTimeout(t); }, [buscar]);
+
+  const [resumen, setResumen] = useState<ResumenOdc | null>(null);
+  const [opciones, setOpciones] = useState<OpcionesFiltros>({ proyectos: [], proveedores: [], rubros: [] });
+  const [suppliers, setSuppliers] = useState<{ id: string; supplierName: string }[]>([]);
+  const [billingEntities, setBillingEntities] = useState<{ id: string; companyName: string }[]>([]);
   const [userLevel, setUserLevel] = useState('Creador');
   const [userCostCenters, setUserCostCenters] = useState<string[]>([]);
   const [miAprobacion, setMiAprobacion] = useState<MiAprobacion | undefined>(undefined);
-  const [activeTab, setActiveTab] = useState<'en_proceso' | 'aprobadas' | 'pending' | 'canceladas'>('en_proceso');
-  const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('');
-  const [origenFilter, setOrigenFilter] = useState<'' | 'Sistema' | 'Migrada'>('');
-  const [projectSearch, setProjectSearch] = useState('');
-  const [projectFilter, setProjectFilter] = useState<string[]>([]);
+  const [hoy, setHoy] = useState(hoyLocal());
+  const [lista, setLista] = useState<ListaOdc | null>(null);
+  const [cargandoLista, setCargandoLista] = useState(false);
+  const [cargandoMas, setCargandoMas] = useState(false);
+  const [error, setError] = useState(false);
+  const [bajando, setBajando] = useState(false);
+
+  const [filtrosAbiertos, setFiltrosAbiertos] = useState(false);
+  const [seleccion, setSeleccion] = useState<Set<string>>(new Set());
+  const [seleccionando, setSeleccionando] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
-  const [editingPO, setEditingPO] = useState<PO | null>(null);
-  const [detailPO, setDetailPO] = useState<PO | null>(null);
+  const [editingPO, setEditingPO] = useState<OdcFila | null>(null);
+  const [detailPO, setDetailPO] = useState<OdcFila | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
-  const [approveTarget, setApproveTarget] = useState<PO | null>(null);
+  const [approveTarget, setApproveTarget] = useState<OdcFila | null>(null);
   const [approving, setApproving] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
-  const toggleSelect = useCallback((id: string) => {
-    setSelectedIds(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  }, []);
-  const toggleBatch = useCallback((ids: string[], add: boolean) => {
-    setSelectedIds(prev => { const n = new Set(prev); if (add) ids.forEach(id => n.add(id)); else ids.forEach(id => n.delete(id)); return n; });
-  }, []);
-  const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
+  // En la computadora siempre hay un paso a la vista; en el celular, sin paso se ve la entrada.
+  const pasoActivo: ClavePaso | null = pasoUrl ?? (compacta ? null : (esPaso(guardado.paso) ? guardado.paso : null));
+  const modo: Modo | null = buscarYa ? 'todas' : pasoActivo;
+  const orden: OrdenOdc | undefined = modo ? (ordenes[modo] ?? ordenDeOmision(modo)) : undefined;
+  const consultaLista = useMemo(() => (modo ? {
+    paso: modo,
+    buscar: buscarYa || undefined,
+    orden,
+    periodo: modo === 'pagada' ? periodo : undefined,
+    parte: modo === 'enviadas' && parte !== 'todas' ? parte : undefined,
+    agrupar: agrupar && modo !== 'todas' ? true : undefined,
+  } : null), [modo, buscarYa, orden, periodo, parte, agrupar]);
+  const claveLista = JSON.stringify(consultaLista);
+  const claveFiltros = JSON.stringify(limpiar(filtros));
 
-  const load = async () => {
+  // ── Cargar ────────────────────────────────────────────────────────────────
+  const consultaRef = useRef(consultaLista); consultaRef.current = consultaLista;
+  const filtrosRef = useRef(filtros); filtrosRef.current = filtros;
+  const listaRef = useRef(lista); listaRef.current = lista;
+  const pedidoResumen = useRef(0);
+  const pedidoLista = useRef(0);
+  const primeraVez = useRef(true);
+
+  const cargar = useCallback(async (que: { resumen: boolean; lista: boolean; mantener?: boolean }) => {
+    const consulta = consultaRef.current;
+    const conLista = que.lista && !!consulta;
+    if (!que.resumen && !conLista) return;
+    const nR = que.resumen ? ++pedidoResumen.current : 0;
+    const nL = conLista ? ++pedidoLista.current : 0;
+    const catalogos = primeraVez.current;
+    if (conLista && !que.mantener) setCargandoLista(true);
     try {
-      const d = await getPurchaseOrders({});
-      setPos(d.pos); setSuppliers(d.suppliers); setBillingEntities(d.billingEntities);
-      setUserLevel(d.userLevel); setUserCostCenters(d.userCostCenters); setMiAprobacion(d.miAprobacion);
-      // Desde el aviso del celular (A4): /admin/ordenes?abrir=<id> abre esa ODC.
-      const abrir = new URLSearchParams(window.location.search).get('abrir');
-      if (abrir) {
-        const encontrada = (d.pos as PO[]).find(p => p.id === abrir);
-        if (encontrada) { setDetailPO(encontrada); if (encontrada.status === 'Enviada a aprobación') setActiveTab('pending'); }
-        window.history.replaceState(null, '', window.location.pathname);
+      const d = await getOdcPasos({
+        filtros: limpiar(filtrosRef.current),
+        resumen: que.resumen || undefined,
+        catalogos: catalogos || undefined,
+        lista: conLista ? { ...consulta, desde: 0, limite: que.mantener ? Math.max(POR_PARTE, listaRef.current?.pos.length ?? 0) : POR_PARTE } : undefined,
+      });
+      if (catalogos && d.opciones) {
+        primeraVez.current = false;
+        setOpciones(d.opciones);
+        if (d.suppliers) setSuppliers(d.suppliers);
+        if (d.billingEntities) setBillingEntities(d.billingEntities);
       }
-    } catch { toast.error('Error al cargar las OCs'); }
-    setLoading(false);
-    clearSelection();
+      setUserLevel(d.userLevel); setUserCostCenters(d.userCostCenters); setMiAprobacion(d.miAprobacion); setHoy(d.hoy);
+      if (que.resumen && nR === pedidoResumen.current && d.resumen) setResumen(d.resumen);
+      if (conLista && nL === pedidoLista.current && d.lista) { setLista(d.lista); setCargandoLista(false); }
+      setError(false);
+    } catch {
+      if (conLista && nL === pedidoLista.current) setCargandoLista(false);
+      setError(true);
+    }
+  }, []);
+
+  // Al cambiar los filtros cambian los números y la lista; al cambiar de paso, orden o búsqueda, solo la lista.
+  const antes = useRef<{ filtros: string; lista: string } | null>(null);
+  useEffect(() => {
+    const prev = antes.current;
+    antes.current = { filtros: claveFiltros, lista: claveLista };
+    const cambioFiltros = !prev || prev.filtros !== claveFiltros;
+    const cambioLista = !prev || prev.lista !== claveLista;
+    if (!cambioFiltros && !cambioLista) return;
+    setSeleccion(new Set());
+    if (cambioLista) { setSeleccionando(false); setLista(null); }
+    void cargar({ resumen: cambioFiltros, lista: true });
+  }, [claveFiltros, claveLista, cargar]);
+
+  const recargar = useCallback(() => { void cargar({ resumen: true, lista: true, mantener: true }); }, [cargar]);
+
+  const verMas = async () => {
+    const consulta = consultaRef.current;
+    if (!consulta || !lista) return;
+    const n = pedidoLista.current;
+    setCargandoMas(true);
+    try {
+      const d = await getOdcPasos({ filtros: limpiar(filtros), lista: { ...consulta, desde: lista.pos.length, limite: POR_PARTE } });
+      if (n === pedidoLista.current && d.lista) setLista((l) => (l ? { ...d.lista, pos: [...l.pos, ...d.lista.pos] } : d.lista));
+    } catch { toast.error('No se pudieron traer más ODC. Revisa tu conexión.'); }
+    setCargandoMas(false);
   };
 
-  useEffect(() => { load(); }, []);
+  // Lo que se recuerda (L7).
+  useEffect(() => {
+    try {
+      const anterior = leerGuardado();
+      const nuevo: Guardado = { paso: !compacta && pasoActivo ? pasoActivo : anterior.paso, filtros: limpiar(filtros), ordenes, agrupar };
+      localStorage.setItem(LLAVE_GUARDADO, JSON.stringify(nuevo));
+    } catch { /* sin espacio: no pasa nada */ }
+  }, [compacta, pasoActivo, filtros, ordenes, agrupar]);
 
-  // Real-time updates via Ably — instant reload when any user changes a PO
+  // La computadora abre en lo que te toca la primera vez.
+  useEffect(() => {
+    if (compacta || pasoActivo || !resumen) return;
+    const p = pasoDeEntrada(resumen.teToca, resumen.pasos);
+    setParams((prev) => { const n = new URLSearchParams(prev); n.set('paso', p); return n; }, { replace: true });
+  }, [compacta, pasoActivo, resumen, setParams]);
+
+  // Liga directa (?abrir=<id>), desde el aviso del celular o una liga copiada: abre esa ODC.
+  useEffect(() => {
+    const abrir = params.get('abrir');
+    if (!abrir) return;
+    setParams((prev) => { const n = new URLSearchParams(prev); n.delete('abrir'); return n; }, { replace: true });
+    getOdcPasos({ lista: { id: abrir } })
+      .then((d) => { const o = d.lista?.pos?.[0]; if (o) setDetailPO(o); else toast.error('Esa ODC no existe o no la puedes ver.'); })
+      .catch(() => toast.error('No se pudo abrir la ODC.'));
+    // Solo al entrar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Al día: cuando alguien cambia una ODC y, por si se pierde un aviso, cada 5 minutos.
   useRealtimePurchaseOrders({
     userEmail: user?.email ?? '',
     enabled: !!user,
-    onChanged: () => {
-      if (document.visibilityState !== 'visible' || formOpen) return;
-      getPurchaseOrders({}).then(d => {
-        setPos(d.pos);
-        setUserLevel(d.userLevel);
-        setUserCostCenters(d.userCostCenters);
-        setMiAprobacion(d.miAprobacion);
-      }).catch(() => { /* silent */ });
-    },
+    onChanged: () => { if (document.visibilityState === 'visible' && !formOpen) recargar(); },
   });
-
-  // Fallback polling every 2 min — catches any missed real-time events
   useEffect(() => {
-    const poll = async () => {
-      if (document.visibilityState !== 'visible' || formOpen) return;
-      try {
-        const d = await getPurchaseOrders({});
-        setPos(d.pos);
-        setUserLevel(d.userLevel);
-        setUserCostCenters(d.userCostCenters);
-        setMiAprobacion(d.miAprobacion);
-      } catch { /* silent */ }
-    };
-    const id = setInterval(poll, 300000);
+    const id = setInterval(() => { if (document.visibilityState === 'visible' && !formOpen) recargar(); }, 300_000);
     return () => clearInterval(id);
-  }, [formOpen]);
+  }, [formOpen, recargar]);
 
-  useEffect(() => { clearSelection(); setApprovedStatusFilter(''); }, [search, categoryFilter, projectFilter, origenFilter, activeTab]);
+  // El globito del menú: las aprobadas y canceladas que se ven ya están vistas.
+  useEffect(() => {
+    if (!lista?.pos.length) return;
+    try {
+      const vistas = new Set<string>(JSON.parse(localStorage.getItem('po-seen-ids') ?? '[]'));
+      let cambio = false;
+      for (const o of lista.pos) if ((o.status === 'Aprobada' || o.status === 'Cancelada') && !vistas.has(o.id)) { vistas.add(o.id); cambio = true; }
+      if (cambio) { localStorage.setItem('po-seen-ids', JSON.stringify([...vistas])); window.dispatchEvent(new Event('po-seen-updated')); }
+    } catch { /* sin espacio */ }
+  }, [lista]);
 
+  // ── Navegar ───────────────────────────────────────────────────────────────
+  // En el celular, abrir un paso agrega un lugar al historial: el botón de atrás del teléfono regresa a los pasos.
+  const empujado = useRef(false);
+  const irAPaso = (p: ClavePaso) => {
+    setBuscar(''); setBuscarYa('');
+    if (compacta) {
+      empujado.current = true;
+      setParams((prev) => { const n = new URLSearchParams(prev); n.set('paso', p); return n; });
+      arriba.current?.scrollIntoView({ block: 'start' });
+    } else {
+      setParams((prev) => { const n = new URLSearchParams(prev); n.set('paso', p); return n; }, { replace: true });
+    }
+  };
+  const volver = () => {
+    if (empujado.current) { empujado.current = false; window.history.back(); return; }
+    setParams((prev) => { const n = new URLSearchParams(prev); n.delete('paso'); return n; }, { replace: true });
+  };
+
+  // ── Permisos ──────────────────────────────────────────────────────────────
   // Aprueba quien tiene tope en alguna de sus áreas (tabla de topes o excepción personal, ver src/lib/compras/topes.ts).
   const canApprove = miAprobacion
-    ? miAprobacion.libertadTotal || Object.values(miAprobacion.topes).some(t => t.monto === null || t.monto > 0)
+    ? miAprobacion.libertadTotal || Object.values(miAprobacion.topes).some((t) => t.monto === null || t.monto > 0)
     : userLevel === 'Aprobador' || userLevel === 'Finanzas' || userLevel === 'Socios';
   const canCreate = userLevel !== 'Visor';
-  const isSocios = userLevel === 'Socios';
+  const nombreProyecto = useCallback((codigo: string) => projects.find((p) => p.projectCode === codigo)?.fullName ?? undefined, [projects]);
 
-  const baseFiltered = useMemo(() => {
-    let r = pos;
-    if (categoryFilter && categoryFilter !== ' ') r = r.filter(p => p.category === categoryFilter);
-    if (projectFilter.length > 0) r = r.filter(p => projectFilter.includes(p.projectCode ?? ''));
-    if (origenFilter) r = r.filter(p => (p.origen ?? 'Sistema') === origenFilter);
-    if (search) {
-      const q = search.toLowerCase();
-      // El número de OC lleva prefijo + ceros a la izquierda (ej. "RI-03293").
-      // Buscar solo dígitos (o el prefijo con el número "natural", sin ceros,
-      // ej. "RI-3293") no hacía match porque el 0 del padding rompe la
-      // substring — se compara también solo-dígitos contra solo-dígitos,
-      // ignorando prefijo y padding.
-      const qDigits = q.replace(/\D/g, '');
-      r = r.filter(p => {
-        const poNumberStr = String(p.poNumber).toLowerCase();
-        const poNumberMatches = poNumberStr.includes(q) || (qDigits.length > 0 && poNumberStr.replace(/\D/g, '').includes(qDigits));
-        return poNumberMatches || p.supplierName?.toLowerCase().includes(q) || p.projectCode?.toLowerCase().includes(q) || p.category?.toLowerCase().includes(q);
-      });
+  // ── Acciones ──────────────────────────────────────────────────────────────
+  const toggle = useCallback((id: string) => setSeleccion((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; }), []);
+  const toggleVarias = useCallback((ids: string[], agregar: boolean) => setSeleccion((s) => {
+    const n = new Set(s); ids.forEach((id) => (agregar ? n.add(id) : n.delete(id))); return n;
+  }), []);
+  const limpiarSeleccion = () => { setSeleccion(new Set()); setSeleccionando(false); };
+  const elegidas = useMemo(() => (lista?.pos ?? []).filter((o) => seleccion.has(o.id)), [lista, seleccion]);
+  const cambiarEnLista = (id: string, cambios: Partial<OdcFila>) =>
+    setLista((l) => (l ? { ...l, pos: l.pos.map((o) => (o.id === id ? { ...o, ...cambios } : o)) } : l));
+  const primerError = (r: PromiseSettledResult<unknown>[]) =>
+    ((r.find((x) => x.status === 'rejected') as PromiseRejectedResult | undefined)?.reason as Error | undefined)?.message;
+
+  const aprobarVarias = async (ods: OdcFila[]) => {
+    const r = await Promise.allSettled(ods.map((o) => approvePurchaseOrder({ id: o.id })));
+    const bien = r.filter((x) => x.status === 'fulfilled').length;
+    if (bien) toast.success(`${bien} ${bien === 1 ? 'ODC aprobada' : 'ODC aprobadas'}`);
+    if (bien < ods.length) toast.error(primerError(r) ?? 'Algunas no se pudieron aprobar');
+    limpiarSeleccion(); recargar();
+  };
+  const mandarAAprobacion = async (ods: OdcFila[]) => {
+    const r = await Promise.allSettled(ods.map((o) => submitPurchaseOrder({ id: o.id })));
+    const hechas = r.filter((x): x is PromiseFulfilledResult<{ aprueban?: string[] }> => x.status === 'fulfilled');
+    const aprueban = [...new Set(hechas.flatMap((x) => x.value?.aprueban ?? []))];
+    if (hechas.length) toast.success(`${hechas.length} ${hechas.length === 1 ? 'ODC mandada' : 'ODC mandadas'} a aprobación${aprueban.length ? `. Les llegó aviso a: ${aprueban.join(', ')}` : ''}`);
+    if (hechas.length < ods.length) toast.error(primerError(r) ?? 'Algunas no se pudieron mandar');
+    limpiarSeleccion(); recargar();
+  };
+  const regresar = async (ods: OdcFila[], motivo: string) => {
+    const r = await Promise.allSettled(ods.map((o) => rejectPurchaseOrder({ id: o.id, comments: motivo })));
+    const bien = r.filter((x) => x.status === 'fulfilled').length;
+    if (bien) toast.success(`${bien} ${bien === 1 ? 'ODC regresada' : 'ODC regresadas'} para corregir`);
+    if (bien < ods.length) toast.error(primerError(r) ?? 'Algunas no se pudieron regresar');
+    limpiarSeleccion(); recargar();
+  };
+  const borrarVarias = async (ods: OdcFila[]) => {
+    const r = await Promise.allSettled(ods.map((o) => deletePurchaseOrder({ id: o.id })));
+    const bien = r.filter((x) => x.status === 'fulfilled').length;
+    if (bien) toast.success(`${bien} ${bien === 1 ? 'ODC eliminada' : 'ODC eliminadas'}`);
+    if (bien < ods.length) toast.error(primerError(r) ?? 'Algunas no se pudieron eliminar');
+    limpiarSeleccion(); recargar();
+  };
+  const mandarCorreos = async (ods: OdcFila[], avance: (n: number) => void) => {
+    let bien = 0; let mal = 0;
+    for (let i = 0; i < ods.length; i++) {
+      try {
+        const borrador = await preparePoEmail({ poId: ods[i].id });
+        await sendPoEmail({ poId: ods[i].id, recipientEmail: borrador.supplierEmail, subject: borrador.subject, body: borrador.body });
+        bien++;
+      } catch { mal++; }
+      avance(i + 1);
     }
-    return r;
-  }, [pos, search, categoryFilter, projectFilter, origenFilter]);
-
-  // En proceso groups
-  const devueltas = useMemo(() => baseFiltered.filter(p => p.status === 'Borrador' && !!p.rejectionReason), [baseFiltered]);
-  const borradores = useMemo(() => baseFiltered.filter(p => p.status === 'Borrador' && !p.rejectionReason), [baseFiltered]);
-  const enviadasAprobacion = useMemo(() => baseFiltered.filter(p => p.status === 'Enviada a aprobación'), [baseFiltered]);
-  // Aprobadas groups
-  const postApproval = useMemo(() => baseFiltered.filter(p => POST_APPROVAL.includes(p.enrichedStatus ?? p.status ?? '')), [baseFiltered]);
-  const sortByDate = (a: PO, b: PO) => (b.issueDate ?? '').localeCompare(a.issueDate ?? '');
-  const [approvedStatusFilter, setApprovedStatusFilter] = useState('');
-  const porEstatus = (lista: PO[]) => approvedStatusFilter ? lista.filter(p => (p.enrichedStatus ?? p.status) === approvedStatusFilter) : lista;
-  // Lo que nunca se manda al proveedor sale de «Por enviar»: moderación (se paga de otra forma), lo traído de Monday
-  // (historial que se manejó allá) y lo que es para alguien del equipo (se le paga a alguien de la casa).
-  const sinMandar = useMemo(() => postApproval.filter(p => !p.emailSentAt).sort(sortByDate), [postApproval]);
-  const moderacionSinMandar = useMemo(() => sinMandar.filter(p => p.category === 'Moderaciones'), [sinMandar]);
-  const mondaySinMandar = useMemo(() => sinMandar.filter(p => p.category !== 'Moderaciones' && p.origen === 'Migrada'), [sinMandar]);
-  const equipoSinMandar = useMemo(() => sinMandar.filter(p => p.category !== 'Moderaciones' && p.origen !== 'Migrada' && !!p.paraEquipo), [sinMandar]);
-  const porEnviar = useMemo(() => sinMandar.filter(p => p.category !== 'Moderaciones' && p.origen !== 'Migrada' && !p.paraEquipo), [sinMandar]);
-  const enviadasProveedor = useMemo(() => postApproval.filter(p => !!p.emailSentAt).sort(sortByDate), [postApproval]);
-  // Pending approver tab
-  // Primero las que tú puedes aprobar; el número de la pestaña cuenta solo esas.
-  const pendingApproval = useMemo(() => baseFiltered.filter(p => p.status === 'Enviada a aprobación')
-    .sort((a, b) => Number(b.aprobacion?.puedo !== false) - Number(a.aprobacion?.puedo !== false)), [baseFiltered]);
-  const pendingCount = useMemo(() => pos.filter(p => p.status === 'Enviada a aprobación' && p.aprobacion?.puedo !== false).length, [pos]);
-  // Canceladas
-  const canceladas = useMemo(() => baseFiltered.filter(p => p.status === 'Cancelada'), [baseFiltered]);
-  const canceladasCount = useMemo(() => pos.filter(p => p.status === 'Cancelada').length, [pos]);
-
-  // Auto-mark visible ODCs as seen when the user views them, so the sidebar badge clears
-  useEffect(() => {
-    const visibleIds: string[] = [];
-    if (activeTab === 'canceladas') {
-      visibleIds.push(...canceladas.map(p => p.id));
-    } else if (activeTab === 'aprobadas') {
-      visibleIds.push(...baseFiltered.filter(p => p.status === 'Aprobada').map(p => p.id));
-    }
-    if (visibleIds.length === 0) return;
-    try {
-      const seen: string[] = JSON.parse(localStorage.getItem('po-seen-ids') ?? '[]');
-      const seenSet = new Set(seen);
-      let changed = false;
-      visibleIds.forEach(id => { if (!seenSet.has(id)) { seenSet.add(id); changed = true; } });
-      if (changed) {
-        localStorage.setItem('po-seen-ids', JSON.stringify([...seenSet]));
-        window.dispatchEvent(new Event('po-seen-updated'));
-      }
-    } catch { /* silent */ }
-  }, [activeTab, canceladas, baseFiltered]);
+    if (bien) toast.success(`${bien} ${bien === 1 ? 'correo mandado' : 'correos mandados'}`);
+    if (mal) toast.error(`${mal} ${mal === 1 ? 'correo no se pudo mandar' : 'correos no se pudieron mandar'}`);
+    limpiarSeleccion(); recargar();
+  };
 
   const handleApprove = async () => {
     if (!approveTarget) return;
     setApproving(true);
     try {
       await approvePurchaseOrder({ id: approveTarget.id });
-      toast.success(`OC #${approveTarget.poNumber} aprobada`);
-      setPos(prev => prev.map(p => p.id === approveTarget.id ? { ...p, status: 'Aprobada', enrichedStatus: 'Aprobada' } : p));
-      setDetailPO(prev => prev?.id === approveTarget.id ? { ...prev, status: 'Aprobada', enrichedStatus: 'Aprobada' } : prev);
-      await load();
-    } catch (e: unknown) { toast.error((e as Error).message ?? 'Error al aprobar'); }
+      toast.success(`ODC ${approveTarget.poNumber} aprobada`);
+      setDetailPO((prev) => (prev?.id === approveTarget.id ? { ...prev, status: 'Aprobada', enrichedStatus: 'Aprobada' } : prev));
+      recargar();
+    } catch (e: unknown) { toast.error((e as Error).message ?? 'No se pudo aprobar'); }
     setApproving(false); setApproveTarget(null);
   };
-
   const handleDelete = async () => {
     if (!deleteId) return;
     setDeleting(true);
     try {
       await deletePurchaseOrder({ id: deleteId });
-      toast.success('OC eliminada');
-      setPos(p => p.filter(x => x.id !== deleteId));
+      toast.success('ODC eliminada');
       if (detailPO?.id === deleteId) setDetailPO(null);
-    } catch (e: unknown) { toast.error((e as Error).message ?? 'Error al eliminar'); }
+      recargar();
+    } catch (e: unknown) { toast.error((e as Error).message ?? 'No se pudo eliminar'); }
     setDeleting(false); setDeleteId(null);
   };
 
-  const handleBulkDelete = async () => {
-    const ids = Array.from(selectedIds);
+  const bajarExcel = async () => {
+    if (!consultaLista) return;
+    setBajando(true);
     try {
-      await Promise.all(ids.map(id => deletePurchaseOrder({ id })));
-      toast.success(`${ids.length} OC(s) eliminada(s)`);
-      setPos(prev => prev.filter(p => !selectedIds.has(p.id)));
-      clearSelection();
-    } catch { toast.error('Error al eliminar algunas OCs'); await load(); }
-  };
-
-  const handleBulkApprove = async () => {
-    const targets = pos.filter(p => selectedIds.has(p.id) && p.status === 'Enviada a aprobación' && p.aprobacion?.puedo !== false);
-    try {
-      await Promise.all(targets.map(p => approvePurchaseOrder({ id: p.id })));
-      toast.success(`${targets.length} OC(s) aprobada(s)`);
-      await load();
-    } catch (e: unknown) { toast.error((e as Error).message ?? 'Error al aprobar algunas OCs'); await load(); }
-  };
-
-  const handleBulkSubmit = async () => {
-    const targets = pos.filter(p => selectedIds.has(p.id) && p.status === 'Borrador' && !p.readOnly);
-    try {
-      const res = await Promise.all(targets.map(p => submitPurchaseOrder({ id: p.id })));
-      const aprueban = [...new Set(res.flatMap((r: { aprueban?: string[] }) => r?.aprueban ?? []))];
-      toast.success(`${targets.length} OC(s) enviada(s) a aprobación${aprueban.length ? `. Les llegó aviso a: ${aprueban.join(', ')}` : ''}`);
-      await load();
-    } catch (e: unknown) { toast.error((e as Error).message ?? 'Error al enviar algunas OCs'); await load(); }
-  };
-
-  const handleBulkReject = async (comments: string) => {
-    const targets = pos.filter(p => selectedIds.has(p.id) && p.status === 'Enviada a aprobación');
-    try {
-      await Promise.all(targets.map(p => rejectPurchaseOrder({ id: p.id, comments })));
-      toast.success(`${targets.length} OC(s) rechazada(s)`);
-      await load();
-    } catch (e: unknown) { toast.error((e as Error).message ?? 'Error al rechazar algunas OCs'); await load(); }
-  };
-
-  const handleBulkSendEmail = async () => {
-    const targets = pos.filter(p => selectedIds.has(p.id) && POST_APPROVAL.includes(p.enrichedStatus ?? p.status ?? '') && p.hasPdf);
-    let sent = 0; let failed = 0;
-    for (const p of targets) {
-      try {
-        const draft = await preparePoEmail({ poId: p.id });
-        await sendPoEmail({ poId: p.id, recipientEmail: draft.supplierEmail, subject: draft.subject, body: draft.body });
-        setPos(prev => prev.map(x => x.id === p.id ? { ...x, emailSentAt: new Date().toISOString(), emailSentTo: draft.supplierEmail } : x));
-        sent++;
-      } catch { failed++; }
-    }
-    if (sent > 0) toast.success(`${sent} email${sent !== 1 ? 's' : ''} enviado${sent !== 1 ? 's' : ''} correctamente`);
-    if (failed > 0) toast.error(`${failed} email${failed !== 1 ? 's' : ''} no pudo${failed !== 1 ? 'ron' : ''} enviarse`);
+      const d = await getOdcPasos({ filtros: limpiar(filtros), lista: { ...consultaLista, desde: 0, limite: 10000 } });
+      const lineaPeriodo = consultaLista.paso === 'pagada' ? `Pagadas: ${PERIODOS_PAGADAS.find((p) => p.clave === periodo)?.nombre.toLowerCase()}`
+        : consultaLista.parte ? `Solo ${FILTROS_ENVIADAS.find((f) => f.clave === consultaLista.parte)?.nombre.toLowerCase()}` : '';
+      await descargarExcelOdc({
+        pos: d.lista?.pos ?? [], paso: consultaLista.paso, buscar: consultaLista.buscar,
+        filtros: [textoDeFiltros(filtros, hoy), lineaPeriodo].filter(Boolean).join('; '),
+        hoy, origen: window.location.origin,
+      });
+    } catch { toast.error('No se pudo armar el Excel'); }
+    setBajando(false);
   };
 
   const openNew = () => { setEditingPO(null); setFormOpen(true); };
-  const openEdit = (po: PO) => { setDetailPO(null); setEditingPO(po); setFormOpen(true); };
-  const filterCats = (userLevel === 'Finanzas' || userLevel === 'Socios') ? CATEGORIES : userCostCenters;
-  const hasFilters = search || (categoryFilter && categoryFilter !== ' ') || projectFilter.length > 0 || !!origenFilter;
-  const toggleProjectFilter = (code: string) => {
-    setProjectFilter(prev => prev.includes(code) ? prev.filter(c => c !== code) : [...prev, code]);
-  };
+  const openEdit = (po: OdcFila) => { setDetailPO(null); setEditingPO(po); setFormOpen(true); };
+  const cambiarOrden = (o: OrdenOdc) => { if (modo) setOrdenes((x) => ({ ...x, [modo]: o })); };
+  const ponerFiltros = (f: FiltrosOdc) => setFiltros(limpiar(f));
+  const hayFiltros = cuantosFiltros(filtros) > 0;
 
-  const sectionProps = {
-    onView: setDetailPO,
-    onPdfGenerated: (id: string, pdfUrl: string) => setPos(prev => prev.map(p => p.id === id ? { ...p, pdfUrl } : p)),
-    selectedIds, onToggle: toggleSelect, onToggleBatch: toggleBatch,
-  };
+  // ── Piezas ────────────────────────────────────────────────────────────────
+  const cabeza = (
+    <div className="flex items-start justify-between gap-3">
+      <div className="flex items-center gap-3 min-w-0">
+        {!compacta && (
+          <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
+            <ShoppingCart className="w-[18px] h-[18px] text-primary" />
+          </div>
+        )}
+        <div className="min-w-0">
+          <h1 className={`${compacta ? 'text-xl' : 'text-lg'} font-bold leading-tight`}>Órdenes de compra</h1>
+          <p className="text-xs text-muted-foreground">{resumenMiTope(miAprobacion, userLevel, userCostCenters)}</p>
+        </div>
+      </div>
+      {canCreate && (
+        <Button onClick={openNew} className="gap-1.5 shrink-0 bg-[#0F3D4D] hover:bg-[#0F3D4D]/90 text-white">
+          <Plus className="w-4 h-4" /> {compacta ? 'Nueva' : 'Nueva ODC'}
+        </Button>
+      )}
+    </div>
+  );
+
+  const buscador = (
+    <div className={`relative ${compacta ? '' : 'w-96'}`}>
+      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+      <Input className={`pl-9 pr-9 ${compacta ? 'h-11 text-base rounded-xl' : 'h-9 text-sm'}`} placeholder={compacta ? 'Número, proveedor o proyecto' : 'Buscar por número, proveedor o proyecto'}
+        value={buscar} onChange={(e) => setBuscar(e.target.value)} enterKeyHint="search" aria-label="Buscar ODC" />
+      {buscar && (
+        <button onClick={() => { setBuscar(''); setBuscarYa(''); }} className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-muted-foreground hover:text-foreground" aria-label="Borrar la búsqueda">
+          <X className="w-4 h-4" />
+        </button>
+      )}
+    </div>
+  );
+
+  const totalLinea = lista && (
+    <p className="text-[13px] text-muted-foreground tabular-nums">
+      {hayFiltros || buscarYa ? 'Lo filtrado: ' : ''}<span className="font-semibold text-foreground">{lista.total.toLocaleString('es-MX')} ODC</span>
+      {lista.total > 0 && <>, <span className="font-semibold text-foreground">{textoMontos(lista.montos)}</span></>}
+    </p>
+  );
+
+  const periodoPagadas = modo === 'pagada' && (
+    <div className="inline-flex rounded-lg border border-border bg-muted/30 p-0.5">
+      {PERIODOS_PAGADAS.map((p) => (
+        <button key={p.clave} onClick={() => setPeriodo(p.clave)} aria-pressed={periodo === p.clave}
+          className={`px-3 py-1 rounded-md text-xs font-medium ${periodo === p.clave ? 'bg-background shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+          {p.nombre}
+        </button>
+      ))}
+    </div>
+  );
+
+  // Adentro de «Enviadas, pendientes de pago»: todas, sin factura (las que hay que perseguir) o con factura.
+  const partesEnviadas = resumen?.pasos.find((p) => p.clave === 'enviadas')?.partes ?? [];
+  const cuantasDeParte = (f: FiltroEnviadas) => f === 'todas'
+    ? partesEnviadas.reduce((a, x) => a + x.cantidad, 0)
+    : f === 'sin_factura'
+      ? partesEnviadas.find((x) => x.clave === 'sin_factura')?.cantidad ?? 0
+      : partesEnviadas.filter((x) => x.clave !== 'sin_factura').reduce((a, x) => a + x.cantidad, 0);
+  const parteEnviadas = modo === 'enviadas' && (
+    <div className={`inline-flex rounded-lg border border-border bg-muted/30 p-0.5 ${compacta ? 'w-full' : ''}`}>
+      {FILTROS_ENVIADAS.map((f) => (
+        <button key={f.clave} onClick={() => setParte(f.clave)} aria-pressed={parte === f.clave}
+          className={`${compacta ? 'flex-1 py-1.5' : 'py-1'} px-3 rounded-md text-xs font-medium whitespace-nowrap ${parte === f.clave ? 'bg-background shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+          {f.nombre} <span className="tabular-nums font-semibold">{cuantasDeParte(f.clave).toLocaleString('es-MX')}</span>
+        </button>
+      ))}
+    </div>
+  );
+
+  const vacio = lista && lista.total === 0 && !cargandoLista && (
+    <div className="rounded-2xl border border-dashed border-border px-6 py-10 text-center">
+      <p className="text-sm font-medium">
+        {buscarYa ? `Ninguna ODC con «${buscarYa}»` : hayFiltros ? 'Ninguna ODC con estos filtros' : modo === 'pagada' && periodo !== 'todas' ? 'Ninguna pagada en este periodo' : modo === 'enviadas' && parte !== 'todas' ? `Ninguna ${parte === 'sin_factura' ? 'sin factura' : 'con factura'}` : 'No hay ODC en este paso'}
+      </p>
+      {hayFiltros && <Button variant="link" className="mt-1" onClick={() => setFiltros({})}>Quitar los filtros</Button>}
+    </div>
+  );
+
+  const verMasBoton = lista?.hayMas && (
+    <div className="flex justify-center pt-2">
+      <Button variant="outline" onClick={verMas} disabled={cargandoMas} className="gap-1.5">
+        {cargandoMas && <Loader2 className="w-4 h-4 animate-spin" />}
+        Ver {Math.min(POR_PARTE, lista.total - lista.pos.length)} más (quedan {(lista.total - lista.pos.length).toLocaleString('es-MX')})
+      </Button>
+    </div>
+  );
+
+  const cargandoTarjetas = (
+    <div className="space-y-2.5">{[1, 2, 3].map((i) => <Skeleton key={i} className={compacta ? 'h-32 w-full rounded-2xl' : 'h-12 w-full'} />)}</div>
+  );
+
+  const tarjetas = lista && (
+    <div className={`space-y-2.5 ${cargandoLista ? 'opacity-60 transition-opacity' : ''}`}>
+      {lista.pos.map((o, i) => {
+        const nuevoGrupo = !!lista.grupos && (i === 0 || (lista.pos[i - 1].projectCode ?? '') !== (o.projectCode ?? ''));
+        const g = nuevoGrupo ? lista.grupos?.find((x) => x.proyecto === (o.projectCode ?? '')) : undefined;
+        return (
+          <div key={o.id}>
+            {nuevoGrupo && <EncabezadoProyecto proyecto={o.projectCode ?? ''} cantidad={g?.cantidad ?? 0} montos={g?.montos ?? []} nombre={nombreProyecto(o.projectCode ?? '')} />}
+            <OdcTarjeta o={o} hoy={hoy} mostrarPaso={modo === 'todas'} seleccionando={seleccionando} seleccionada={seleccion.has(o.id)}
+              onAbrir={setDetailPO} onToggle={toggle} />
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const errorAviso = error && (
+    <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm flex items-center justify-between gap-3">
+      <span>No se pudieron traer las ODC. Revisa tu conexión.</span>
+      <Button size="sm" variant="outline" onClick={recargar}>Reintentar</Button>
+    </div>
+  );
+
+  let cuerpo: ReactNode;
+  if (compacta && modo && modo !== 'todas') {
+    // ── Celular: las órdenes de un paso ─────────────────────────────────────
+    cuerpo = (
+      <div className="space-y-3">
+        <div className="flex items-center gap-1 -ml-2">
+          <button onClick={volver} className="p-2 rounded-lg text-[#0F3D4D] dark:text-white hover:bg-muted" aria-label="Volver a los pasos"><ChevronLeft className="w-6 h-6" /></button>
+          <span className="mr-1.5"><IconoPaso clave={modo} tamano="sm" /></span>
+          <h1 className="text-xl font-bold flex-1 min-w-0 leading-tight">{nombreDelPaso(modo)}</h1>
+          {lista && <span className="rounded-full bg-[#0F3D4D]/[0.08] dark:bg-white/10 px-2.5 py-0.5 text-sm font-bold tabular-nums">{lista.total.toLocaleString('es-MX')}</span>}
+        </div>
+        {explicaPaso(modo) && <p className="text-xs text-muted-foreground -mt-1">{explicaPaso(modo)}</p>}
+        <FiltrosChips filtros={filtros} onCambiar={ponerFiltros} onAbrir={() => setFiltrosAbiertos(true)}
+          orden={orden} onOrden={cambiarOrden} ordenDeOmision={ordenDeOmision(modo)} agrupar={agrupar} onAgrupar={setAgrupar} />
+        {periodoPagadas}
+        {parteEnviadas}
+        {totalLinea}
+        {errorAviso}
+        {cargandoLista && !lista ? cargandoTarjetas : (vacio || tarjetas)}
+        {verMasBoton}
+        {lista && lista.total > 0 && (
+          <div className="flex items-center justify-between pt-1 text-sm font-semibold text-[#0F3D4D] dark:text-white">
+            <button onClick={bajarExcel} disabled={bajando} className="inline-flex items-center gap-1.5 py-2">
+              {bajando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Bajar a Excel
+            </button>
+            <button onClick={() => (seleccionando ? limpiarSeleccion() : setSeleccionando(true))} className="inline-flex items-center gap-1.5 py-2">
+              <SquareCheck className="w-4 h-4" /> {seleccionando ? 'Ya no seleccionar' : 'Seleccionar varias'}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  } else if (compacta) {
+    // ── Celular: la entrada (o lo que se busca) ─────────────────────────────
+    cuerpo = (
+      <div className="space-y-3.5">
+        {cabeza}
+        {buscador}
+        {errorAviso}
+        {buscarYa ? (
+          <>
+            {totalLinea}
+            {cargandoLista && !lista ? cargandoTarjetas : (vacio || tarjetas)}
+            {verMasBoton}
+          </>
+        ) : (
+          <>
+            {resumen && <TeTocaAviso teToca={resumen.teToca} compacta onIr={irAPaso} />}
+            <FiltrosChips filtros={filtros} onCambiar={ponerFiltros} onAbrir={() => setFiltrosAbiertos(true)} />
+            {resumen
+              ? <PasosLista pasos={resumen.pasos} onAbrir={irAPaso} />
+              : <div className="space-y-2">{[1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-12 w-full rounded-xl" />)}</div>}
+          </>
+        )}
+      </div>
+    );
+  } else {
+    // ── Computadora ─────────────────────────────────────────────────────────
+    cuerpo = (
+      <div className="space-y-4">
+        {cabeza}
+        <div className="flex items-center gap-2 flex-wrap">
+          {buscador}
+          <FiltrosChips filtros={filtros} onCambiar={ponerFiltros} onAbrir={() => setFiltrosAbiertos(true)} />
+        </div>
+        {errorAviso}
+        {resumen && <TeTocaAviso teToca={resumen.teToca} compacta={false} onIr={irAPaso} />}
+        {resumen
+          ? <PasosFranja pasos={resumen.pasos} activo={buscarYa ? null : pasoActivo} onElegir={irAPaso} />
+          : <div className="grid grid-cols-5 gap-2">{[1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-24 rounded-xl" />)}</div>}
+        {modo && (
+          <section className="space-y-2.5">
+            <div className="flex items-end justify-between gap-4 flex-wrap">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold flex items-center gap-2">{modo !== 'todas' && <IconoPaso clave={modo} tamano="sm" />}{modo === 'todas' ? `Resultados de «${buscarYa}»` : nombreDelPaso(modo)}</h2>
+                {explicaPaso(modo) && <p className="text-xs text-muted-foreground">{explicaPaso(modo)}</p>}
+                <div className="mt-1">{totalLinea}</div>
+              </div>
+              <div className="flex items-center gap-2">
+                {periodoPagadas}
+                {parteEnviadas}
+                {orden && <OrdenMenu orden={orden} onOrden={cambiarOrden} agrupar={modo !== 'todas' ? agrupar : undefined} onAgrupar={modo !== 'todas' ? setAgrupar : undefined} />}
+                {lista && lista.total > 0 && (
+                  <Button variant="outline" size="sm" className="gap-1.5 h-8" onClick={bajarExcel} disabled={bajando}>
+                    {bajando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />} Bajar a Excel
+                  </Button>
+                )}
+              </div>
+            </div>
+            {cargandoLista && !lista ? cargandoTarjetas : (vacio || (lista && (
+              <div className={cargandoLista ? 'opacity-60 transition-opacity' : ''}>
+                <OdcTabla pos={lista.pos} hoy={hoy} mostrarPaso={modo === 'todas'} seleccion={seleccion} puedeSeleccionar
+                  onAbrir={setDetailPO} onToggle={toggle} onToggleVarias={toggleVarias} grupos={lista.grupos} nombreProyecto={nombreProyecto} />
+              </div>
+            )))}
+            {verMasBoton}
+          </section>
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div className="p-6">
-      {/* Header */}
-      <div className="flex items-start justify-between mb-6">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center">
-            <ShoppingCart className="w-4.5 h-4.5 text-primary" />
-          </div>
-          <div>
-            <h1 className="text-lg font-bold">Órdenes de Compra</h1>
-            <p className="text-xs text-muted-foreground">{resumenMiTope(miAprobacion, userLevel, userCostCenters)}</p>
-          </div>
-        </div>
-        {canCreate && <Button onClick={openNew} className="gap-1.5"><Plus className="w-4 h-4" /> Nueva OC</Button>}
-      </div>
+    <div ref={arriba} className={compacta ? `px-4 pt-3 ${elegidas.length ? 'pb-44' : 'pb-24'}` : 'p-6'}>
+      {cuerpo}
 
-      {loading ? (
-        <div className="space-y-3">{[1, 2, 3, 4].map(i => <Skeleton key={i} className="h-12 w-full" />)}</div>
-      ) : (
-        <>
-          <StatsBar pos={pos} userLevel={userLevel} />
-
-          {/* Filters */}
-          <div className="flex items-center gap-2 mb-4 flex-wrap">
-            <div className="relative flex-1 min-w-[180px] max-w-xs">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-              <Input className="pl-9 h-9 text-sm" placeholder="Buscar OC, proveedor..." value={search} onChange={e => setSearch(e.target.value)} />
-            </div>
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button variant="outline" className="h-9 text-sm gap-1.5 font-normal">
-                  {projectFilter.length === 0 ? <span className="text-muted-foreground">Todos los proyectos</span> : <><span>Proyectos</span><Badge variant="secondary" className="px-1.5 py-0 text-xs font-semibold">{projectFilter.length}</Badge></>}
-                  <ChevronDown className="w-3.5 h-3.5 text-muted-foreground ml-1" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-72 p-2" align="start" onInteractOutside={() => setProjectSearch('')}>
-                <div className="flex items-center justify-between px-1 pb-1.5 mb-1 border-b border-border">
-                  <span className="text-xs font-semibold text-muted-foreground">Filtrar por proyecto</span>
-                  {projectFilter.length > 0 && <button onClick={() => setProjectFilter([])} className="text-xs text-primary hover:underline">Limpiar</button>}
-                </div>
-                <div className="relative mb-1.5">
-                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-                  <Input className="pl-8 h-8 text-sm" placeholder="Buscar proyecto..." value={projectSearch} onChange={e => setProjectSearch(e.target.value)} />
-                </div>
-                <div className="max-h-56 overflow-y-auto space-y-0.5">
-                  {projects.length === 0 && <p className="text-xs text-muted-foreground px-1 py-2">Sin proyectos disponibles</p>}
-                  {projects
-                    .filter(p => !projectSearch || `${p.projectCode ?? ''} ${p.fullName ?? ''}`.toLowerCase().includes(projectSearch.toLowerCase()))
-                    .map(p => (
-                      <label key={p.id} className="flex items-center gap-2.5 px-1 py-1.5 rounded hover:bg-muted cursor-pointer">
-                        <Checkbox checked={projectFilter.includes(p.projectCode ?? '')} onCheckedChange={() => toggleProjectFilter(p.projectCode ?? '')} className="shrink-0" />
-                        <span className="text-sm leading-tight">
-                          <span className="font-mono text-xs text-muted-foreground">{p.projectCode}</span>
-                          {p.fullName && <span className="text-foreground"> – {p.fullName}</span>}
-                        </span>
-                      </label>
-                    ))
-                  }
-                  {projects.length > 0 && projectSearch && projects.filter(p => `${p.projectCode ?? ''} ${p.fullName ?? ''}`.toLowerCase().includes(projectSearch.toLowerCase())).length === 0 && (
-                    <p className="text-xs text-muted-foreground px-1 py-2">Sin resultados</p>
-                  )}
-                </div>
-              </PopoverContent>
-            </Popover>
-            {filterCats.length > 1 && (
-              <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                <SelectTrigger className="h-9 text-sm w-52"><SelectValue placeholder="Rubro" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value=" ">Todos los rubros</SelectItem>
-                  {filterCats.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            )}
-            {/* Origen filter pills */}
-            <div className="flex items-center gap-1 border border-border rounded-lg p-0.5 bg-muted/30">
-              {(['', 'Sistema', 'Migrada'] as const).map(val => (
-                <button
-                  key={val || 'todas'}
-                  onClick={() => setOrigenFilter(val)}
-                  className={`px-3 py-1 rounded text-xs font-medium transition-colors ${origenFilter === val ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-                >
-                  {val === '' ? 'Todas' : val}
-                </button>
-              ))}
-            </div>
-            {hasFilters && (
-              <Button variant="ghost" size="sm" className="h-9 text-xs" onClick={() => { setSearch(''); setCategoryFilter(''); setProjectFilter([]); setOrigenFilter(''); }}>
-                Limpiar filtros
-              </Button>
-            )}
-          </div>
-
-          {/* Main tabs */}
-          <Tabs value={activeTab} onValueChange={v => setActiveTab(v as typeof activeTab)}>
-            <TabsList className="h-9 mb-4">
-              <TabsTrigger value="en_proceso" className="text-sm">En proceso</TabsTrigger>
-              <TabsTrigger value="aprobadas" className="text-sm">Aprobadas</TabsTrigger>
-              {canApprove && (
-                <TabsTrigger value="pending" className="text-sm gap-2">
-                  Pendientes de aprobación
-                  {pendingCount > 0 && <span className="bg-amber-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none">{pendingCount}</span>}
-                </TabsTrigger>
-              )}
-              <TabsTrigger value="canceladas" className="text-sm gap-2">
-                Canceladas
-                {canceladasCount > 0 && <span className="bg-destructive/15 text-destructive text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none">{canceladasCount}</span>}
-              </TabsTrigger>
-            </TabsList>
-
-            {/* ── En proceso ─────────────────────────────────────── */}
-            <TabsContent value="en_proceso" className="space-y-3 mt-0">
-              {devueltas.length > 0 && (
-                <SectionGroup title="Devueltas para corrección" icon={AlertTriangle}
-                  pos={devueltas} variant="danger" showActions={false} showAmounts={isSocios}
-                  emptyText="Sin OCs devueltas" {...sectionProps} />
-              )}
-              <SectionGroup title="Borradores" icon={Pencil} pos={borradores} showActions={false} showAmounts={isSocios}
-                emptyText="No hay borradores" {...sectionProps} />
-              <SectionGroup title="Enviadas a aprobación" icon={Clock} pos={enviadasAprobacion} showActions={false} showAmounts={isSocios}
-                emptyText="No hay OCs enviadas a aprobación" {...sectionProps} />
-            </TabsContent>
-
-            {/* ── Aprobadas ──────────────────────────────────────── */}
-            <TabsContent value="aprobadas" className="space-y-3 mt-0">
-              {/* Status pills */}
-              <div className="flex items-center gap-1 border border-border rounded-lg p-0.5 bg-muted/30 w-fit">
-                {(['', 'Aprobada', 'Factura recibida', 'Factura validada', 'Pago programado', 'Pagada'] as const).map(val => (
-                  <button
-                    key={val || 'todas'}
-                    onClick={() => setApprovedStatusFilter(val)}
-                    className={`px-3 py-1 rounded text-xs font-medium transition-colors ${approvedStatusFilter === val ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-                  >
-                    {val === '' ? 'Todas' : val}
-                  </button>
-                ))}
-              </div>
-              <SectionGroup title="Por enviar a proveedor" icon={FileText}
-                pos={porEstatus(porEnviar)}
-                showActions emptyText="No hay OCs pendientes de enviar al proveedor" {...sectionProps} />
-              <SectionGroup title="Enviadas al proveedor" icon={Mail}
-                pos={porEstatus(enviadasProveedor)}
-                showActions defaultOpen={false} emptyText="No hay OCs enviadas al proveedor" {...sectionProps} />
-              <SectionGroup title="Para alguien del equipo" icon={UserRound} hint="Se le paga a alguien de la casa: no se manda."
-                pos={porEstatus(equipoSinMandar)} hideEmpty showActions defaultOpen={false} {...sectionProps} />
-              <SectionGroup title="Moderación" icon={Mic} hint="Se pagan de otra forma: no se mandan al proveedor."
-                pos={porEstatus(moderacionSinMandar)} hideEmpty showActions defaultOpen={false} {...sectionProps} />
-              <SectionGroup title="Traídas de Monday" icon={History} hint="Historial que se manejó en Monday: no se mandan."
-                pos={porEstatus(mondaySinMandar)} hideEmpty showActions defaultOpen={false} {...sectionProps} />
-            </TabsContent>
-
-            {/* ── Canceladas ──────────────────────────────────────── */}
-            <TabsContent value="canceladas" className="space-y-3 mt-0">
-              <SectionGroup title="Canceladas" icon={XCircle} pos={canceladas} showActions={false} showAmounts={isSocios}
-                emptyText="No hay OCs canceladas" {...sectionProps} />
-            </TabsContent>
-
-            {/* ── Pendientes de aprobación (approvers) ───────────── */}
-            {canApprove && (
-              <TabsContent value="pending" className="mt-0">
-                <div className="bg-card border border-border rounded-xl overflow-hidden">
-                  <POTable pos={pendingApproval} showActions={false} showAmounts={isSocios}
-                    emptyText="No hay OCs pendientes de aprobación." {...sectionProps} />
-                  {pendingApproval.length > 0 && (
-                    <div className="px-4 py-2 border-t border-border bg-muted/20 text-xs text-muted-foreground">
-                      {pendingApproval.length} OC{pendingApproval.length !== 1 ? 's' : ''}{isSocios ? `, total ${fmtCurrency(pendingApproval.reduce((s, p) => s + (p.totalAmount ?? 0), 0))}` : ''}
-                    </div>
-                  )}
-                </div>
-              </TabsContent>
-            )}
-          </Tabs>
-        </>
+      {elegidas.length > 0 && (
+        <OdcSeleccion elegidas={elegidas} puedeAprobar={canApprove} nivel={userLevel} email={user?.email ?? ''} compacta={compacta}
+          onBorrar={borrarVarias} onAprobar={aprobarVarias} onMandarAAprobacion={mandarAAprobacion} onRechazar={regresar}
+          onMandarCorreos={mandarCorreos}
+          onPdfs={(cambios) => setLista((l) => (l ? { ...l, pos: l.pos.map((o) => (cambios[o.id] ? { ...o, pdfUrl: cambios[o.id], hasPdf: true } : o)) } : l))}
+          onLimpiar={limpiarSeleccion} />
       )}
 
-      {/* Floating bar */}
-      {selectedIds.size > 0 && (
-        <FloatingBar selectedIds={selectedIds} pos={pos} canApprove={canApprove}
-          onDelete={handleBulkDelete} onApprove={handleBulkApprove}
-          onSubmit={handleBulkSubmit} onReject={handleBulkReject}
-          onSendEmail={handleBulkSendEmail}
-          onPdfsGenerated={updates => setPos(prev => prev.map(p => updates[p.id] ? { ...p, pdfUrl: updates[p.id] } : p))}
-          onClear={clearSelection}
-        />
-      )}
+      <FiltrosHoja abierta={filtrosAbiertos} onCerrar={() => setFiltrosAbiertos(false)} filtros={filtros}
+        onAplicar={ponerFiltros} opciones={opciones} compacta={compacta} nombreProyecto={nombreProyecto} />
 
-      {/* Detail sheet */}
       <PODetailSheet po={detailPO} open={!!detailPO} onClose={() => setDetailPO(null)}
         canApprove={canApprove} userLevel={userLevel} userEmail={user?.email ?? ''} userCostCenters={userCostCenters}
         onEdit={openEdit}
-        onApprove={po => { setApproveTarget(po); }}
-        onDelete={po => { setDetailPO(null); setDeleteId(po.id); }}
+        onApprove={(po) => setApproveTarget(po)}
+        onDelete={(po) => { setDetailPO(null); setDeleteId(po.id); }}
         onUpdate={(id, changes) => {
-          setPos(prev => prev.map(p => p.id === id ? { ...p, ...changes } : p));
-          setDetailPO(prev => prev?.id === id ? { ...prev, ...changes } : prev);
+          cambiarEnLista(id, changes);
+          setDetailPO((prev) => (prev?.id === id ? { ...prev, ...changes } : prev));
+          recargar();
         }}
       />
 
-      {/* Form sheet */}
-      <POFormSheet open={formOpen} onClose={() => setFormOpen(false)} onSaved={load}
+      <POFormSheet open={formOpen} onClose={() => setFormOpen(false)} onSaved={recargar}
         po={editingPO} suppliers={suppliers} userCostCenters={userCostCenters}
         billingEntities={billingEntities} miAprobacion={miAprobacion} userEmail={user?.email ?? ''}
       />
 
-      {/* Approve confirm */}
-      <AlertDialog open={!!approveTarget} onOpenChange={v => { if (!v) setApproveTarget(null); }}>
+      <AlertDialog open={!!approveTarget} onOpenChange={(v) => { if (!v) setApproveTarget(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>¿Aprobar esta OC?</AlertDialogTitle>
+            <AlertDialogTitle>¿Aprobar esta ODC?</AlertDialogTitle>
             <AlertDialogDescription>
-              OC #{approveTarget?.poNumber} de <strong>{approveTarget?.supplierName}</strong> por {fmtCurrency(approveTarget?.totalAmount, approveTarget?.currency ?? undefined)}.
-              Cambiará a <strong>Aprobada</strong>.
+              ODC {approveTarget?.poNumber} de <strong>{approveTarget?.supplierName}</strong> por {fmtCurrency(approveTarget?.totalAmount, approveTarget?.currency ?? undefined)}.
+              Queda <strong>aprobada</strong>.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={approving}>Cancelar</AlertDialogCancel>
+            <AlertDialogCancel disabled={approving}>No</AlertDialogCancel>
             <AlertDialogAction onClick={handleApprove} disabled={approving} className="bg-emerald-600 hover:bg-emerald-700">
               {approving ? 'Aprobando...' : 'Sí, aprobar'}
             </AlertDialogAction>
@@ -950,17 +645,16 @@ export default function PurchasesPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Delete confirm */}
-      <AlertDialog open={!!deleteId} onOpenChange={v => { if (!v) setDeleteId(null); }}>
+      <AlertDialog open={!!deleteId} onOpenChange={(v) => { if (!v) setDeleteId(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>¿Eliminar esta OC?</AlertDialogTitle>
-            <AlertDialogDescription>Esta acción no se puede deshacer.</AlertDialogDescription>
+            <AlertDialogTitle>¿Eliminar esta ODC?</AlertDialogTitle>
+            <AlertDialogDescription>Se borra para siempre. No se puede deshacer.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>Cancelar</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>No</AlertDialogCancel>
             <AlertDialogAction onClick={handleDelete} disabled={deleting} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-              {deleting ? 'Eliminando...' : 'Eliminar'}
+              {deleting ? 'Eliminando...' : 'Sí, eliminar'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
