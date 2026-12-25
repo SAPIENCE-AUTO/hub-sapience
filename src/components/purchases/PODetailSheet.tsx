@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Edit2, CheckCircle2, FileText, Mail, ExternalLink, Trash2, Send, XCircle, History, Loader2, UserRound, Link2, Undo2, Ban, Check } from 'lucide-react';
+import { Edit2, CheckCircle2, FileText, Mail, ExternalLink, Trash2, Send, XCircle, History, Loader2, UserRound, Link2, Undo2, Ban, Check, Copy } from 'lucide-react';
 import PoAttachmentsSection from './PoAttachmentsSection';
 import { FacturaYPagos } from './OdcFacturaYPagos';
 import { getPoLineItems, generatePoPdf, sendPoEmail, getOdcFacturaYPagos, submitPurchaseOrder, rejectPurchaseOrder, cancelPurchaseOrder, withdrawPurchaseOrder, getPoAuditLog, preparePoEmail, getPoPdfBase64, GetPoLineItemsOutputType, GetPurchaseOrdersOutputType, GetPoAuditLogOutputType, PreparePoEmailOutputType } from 'zite-endpoints-sdk';
@@ -339,9 +339,11 @@ interface Props {
   onApprove: (po: PO) => void;
   onDelete: (po: PO) => void;
   onUpdate?: (id: string, changes: Partial<PO>) => void;
+  /** D5: hacer una ODC nueva copiando esta. */
+  onDuplicate?: (po: PO) => void;
 }
 
-export default function PODetailSheet({ po, open, onClose, canApprove, userLevel, userEmail, userCostCenters = [], onEdit, onApprove, onDelete, onUpdate }: Props) {
+export default function PODetailSheet({ po, open, onClose, canApprove, userLevel, userEmail, userCostCenters = [], onEdit, onApprove, onDelete, onUpdate, onDuplicate }: Props) {
   const [lines, setLines] = useState<LineItem[]>([]);
   const [linesLoading, setLinesLoading] = useState(false);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -668,6 +670,11 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
             {canDelete && (
               <Button variant="ghost" size="sm" className="gap-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10" onClick={() => onDelete(po)}>
                 <Trash2 className="w-3.5 h-3.5" /> A la papelera
+              </Button>
+            )}
+            {onDuplicate && userLevel !== 'Visor' && (
+              <Button variant="ghost" size="sm" className="gap-1.5 text-muted-foreground" onClick={() => { onClose(); onDuplicate(po); }}>
+                <Copy className="w-3.5 h-3.5" /> Duplicar
               </Button>
             )}
             </div>

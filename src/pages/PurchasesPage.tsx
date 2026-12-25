@@ -114,6 +114,7 @@ export default function PurchasesPage() {
   const [seleccionando, setSeleccionando] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editingPO, setEditingPO] = useState<OdcFila | null>(null);
+  const [copiaDe, setCopiaDe] = useState<OdcFila | null>(null);
   const [detailPO, setDetailPO] = useState<OdcFila | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [papeleraAbierta, setPapeleraAbierta] = useState(false);
@@ -376,8 +377,10 @@ export default function PurchasesPage() {
     setBajando(false);
   };
 
-  const openNew = () => { setEditingPO(null); setFormOpen(true); };
-  const openEdit = (po: OdcFila) => { setDetailPO(null); setEditingPO(po); setFormOpen(true); };
+  const openNew = () => { setEditingPO(null); setCopiaDe(null); setFormOpen(true); };
+  const openEdit = (po: OdcFila) => { setDetailPO(null); setCopiaDe(null); setEditingPO(po); setFormOpen(true); };
+  // D5: una ODC nueva copiada de otra (por ejemplo, incentivos de la siguiente ola).
+  const openDuplicate = (po: OdcFila) => { setDetailPO(null); setEditingPO(null); setCopiaDe(po); setFormOpen(true); };
   const cambiarOrden = (o: OrdenOdc) => { if (modo) setOrdenes((x) => ({ ...x, [modo]: o })); };
   const ponerFiltros = (f: FiltrosOdc) => setFiltros(limpiar(f));
   const hayFiltros = cuantosFiltros(filtros) > 0;
@@ -620,6 +623,7 @@ export default function PurchasesPage() {
       <PODetailSheet po={detailPO} open={!!detailPO} onClose={() => setDetailPO(null)}
         canApprove={canApprove} userLevel={userLevel} userEmail={user?.email ?? ''} userCostCenters={userCostCenters}
         onEdit={openEdit}
+        onDuplicate={openDuplicate}
         onApprove={(po) => setApproveTarget(po)}
         onDelete={(po) => { setDetailPO(null); setDeleteId(po.id); }}
         onUpdate={(id, changes) => {
@@ -630,7 +634,7 @@ export default function PurchasesPage() {
       />
 
       <POFormSheet open={formOpen} onClose={() => setFormOpen(false)} onSaved={recargar}
-        po={editingPO} suppliers={suppliers} userCostCenters={userCostCenters}
+        po={editingPO} copiaDe={copiaDe} suppliers={suppliers} userCostCenters={userCostCenters}
         billingEntities={billingEntities} miAprobacion={miAprobacion} userEmail={user?.email ?? ''}
       />
 

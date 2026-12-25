@@ -242,6 +242,31 @@ await prueba('mandar a aprobación: le llega aviso al celular al siguiente escal
   assert.match(llegaron[0].aviso.cuerpo, /Incentivos Polar, \$45,000 \(Reclutamiento e Incentivos\)/);
 });
 
+await prueba('aviso a quien la creó (D4): al aprobarla y al regresarla, con el motivo; nunca a uno mismo', async () => {
+  llegaron.length = 0;
+  const a = await odc();
+  await ep.aprobar.run({ id: a }, ctxDe.headRecl);
+  await new Promise((res) => setTimeout(res, 50));
+  assert.deepEqual(llegaron.map((x) => x.endpoint), ['aparato-coord']);
+  assert.match(llegaron[0].aviso.titulo, /^ODC RI-\d+ aprobada$/);
+  assert.match(llegaron[0].aviso.cuerpo, /la aprobó\. Sigue mandarla al proveedor\./);
+  assert.equal(llegaron[0].aviso.ruta, `/admin/ordenes?abrir=${a}`);
+
+  llegaron.length = 0;
+  const r = await odc();
+  await ep.devolver.run({ id: r, comments: 'Falta la cotización del proveedor' }, ctxDe.headRecl);
+  await new Promise((res) => setTimeout(res, 50));
+  assert.deepEqual(llegaron.map((x) => x.endpoint), ['aparato-coord']);
+  assert.match(llegaron[0].aviso.titulo, /te la regresaron para corregir/);
+  assert.match(llegaron[0].aviso.cuerpo, /: Falta la cotización del proveedor$/);
+
+  llegaron.length = 0;
+  const mia = await odc({ status: 'Borrador', created_by: gente.headRecl.email, total_amount: 5_000 });
+  await ep.aprobar.run({ id: mia }, ctxDe.headRecl);
+  await new Promise((res) => setTimeout(res, 50));
+  assert.deepEqual(llegaron, [], 'quien la creó y la aprobó no recibe aviso de sí mismo');
+});
+
 await prueba('devolver: con las mismas reglas que aprobar', async () => {
   await rechaza(async () => ep.devolver.run({ id: await odc({ total_amount: 40_000 }), comments: 'falta algo' }, ctxDe.headRecl), 'La revisa alguien con tope mayor');
   const p = await odc();

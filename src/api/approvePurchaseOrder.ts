@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createEndpoint, PurchaseOrders, PoLineItems, PoAuditLog, ZiteError } from '../../server/compat';
 import { publishEvent } from '../lib/ably';
-import { cargarContexto, personaDesdeUsuario, revisarParaPersona } from '../serverUtils/compras/aprobacion';
+import { avisarAQuienLaCreo, cargarContexto, personaDesdeUsuario, revisarParaPersona } from '../serverUtils/compras/aprobacion';
 
 // Aprobar una ODC (dic 2026, ver src/lib/compras/topes.ts): el tope sale de la tabla área × nivel o de una excepción personal
 // con motivo (A1, A2); las ODC en dólares se pasan a pesos (A8); quien recibe el dinero no la aprueba (P1); Sergio tiene
@@ -49,6 +49,9 @@ export default createEndpoint({
         ...(esBorradorPropio ? { comments: 'La creó y la aprobó en un paso: cabía en su tope.' } : {}),
       },
     });
+
+    // D4: aviso al celular a quien la creó (si no fue quien la aprobó).
+    avisarAQuienLaCreo({ id: input.id, poNumber: po.poNumber, createdBy: po.createdBy }, 'aprobada', { email, nombre: userName });
 
     try { await publishEvent('purchases:global', 'po.changed', { id: input.id, action: 'approved', senderEmail: email, timestamp: new Date().toISOString() }); } catch { /* silent */ }
     return { success: true };

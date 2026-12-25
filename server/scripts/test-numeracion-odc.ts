@@ -152,6 +152,14 @@ await prueba('si el guardado falla no queda la transacción abierta ni se gasta 
   assert.ok(sentencias.some(x => /^rollback$/i.test(x)), 'no hizo rollback');
   assert.equal(await numeroDe((await crear()).id), 'OC-03002');
 });
+await prueba('duplicar (D5): la copia sale con su propio número y el historial dice de cuál se copió', async () => {
+  const r = await callado(() => savePurchaseOrder.run({ supplierName: 'Proveedora Uno', category: 'Logística', totalAmount: 1000, currency: 'MXN', copiaDe: 'LG-03044' }, ctx)) as { id: string };
+  const numero = await numeroDe(r.id);
+  assert.notEqual(numero, 'LG-03044');
+  assert.match(numero, /^LG-\d+$/);
+  const h = await pg.query<{ comments: string | null }>(`select comments from po_audit_logs where purchase_order_id = $1 and action = 'Creada'`, [r.id]);
+  assert.equal(h.rows[0]?.comments, 'Se hizo copiando la ODC LG-03044.');
+});
 await prueba('quien solo puede ver (Visor) sigue sin poder crear', async () => {
   const visor = { user: { id: 'u2', email: 'visor@ejemplo.test', purchaseLevel: 'Visor' } } as any;
   await assert.rejects(() => callado(() => savePurchaseOrder.run({ supplierName: 'Proveedora Uno', category: 'Otros' }, visor)), /No tienes permisos/);

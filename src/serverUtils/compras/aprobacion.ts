@@ -197,4 +197,31 @@ export async function avisarQuienSigue(
   }
 }
 
+/**
+ * D4 (24-dic-2026): aviso al celular a quien creó la ODC cuando se la aprueban o se la regresan para corregir. No se avisa a
+ * uno mismo («Guardar y aprobar» de un borrador propio). Lleva la misma etiqueta que el aviso de «por aprobar», así que
+ * reemplaza al anterior en vez de apilarse. Devuelve si se mandó.
+ */
+export function avisarAQuienLaCreo(
+  po: { id: string; poNumber?: string | number | null; createdBy?: string | null },
+  que: 'aprobada' | 'regresada',
+  quien: { email: string; nombre: string },
+  motivo?: string,
+): boolean {
+  const creador = String(po.createdBy ?? '').trim().toLowerCase();
+  if (!creador || creador === quien.email.trim().toLowerCase()) return false;
+  const numero = String(po.poNumber ?? '').trim();
+  const corto = (t: string) => (t.length > 140 ? `${t.slice(0, 139).trimEnd()}…` : t);
+  void avisarA([creador], {
+    titulo: (que === 'aprobada' ? `ODC ${numero} aprobada` : `ODC ${numero}: te la regresaron para corregir`).replace(/\s+/g, ' '),
+    cuerpo: que === 'aprobada'
+      ? `${quien.nombre} la aprobó. Sigue mandarla al proveedor.`
+      : corto(`${quien.nombre}: ${(motivo ?? '').trim() || 'revisa los comentarios en la ODC.'}`),
+    etiqueta: `odc-${po.id}`,
+    ruta: `/admin/ordenes?abrir=${po.id}`,
+    siempre: true,
+  }).catch((err) => console.warn('[odc] no se pudo avisar a quien la creó:', (err as Error).message));
+  return true;
+}
+
 export { tieneLibertadTotal };

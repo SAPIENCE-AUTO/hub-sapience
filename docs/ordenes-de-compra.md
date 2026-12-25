@@ -142,6 +142,20 @@ Cómo se usa:
 - Regla pura en `src/lib/compras/saldoOdc.ts` (`netoDeFactura`, `saldoDeOdc`); la usan la lista
   (`computeEnrichedStatus` en `lista.ts`) y el endpoint. Pantalla: `components/purchases/OdcFacturaYPagos.tsx`.
 
+## Duplicar y avisos a quien la creó (etapa 3, D5 y D4)
+
+- **Duplicar (D5)**: «Duplicar» en la ventana de cada ODC (no lo ve quien solo consulta) abre una ODC nueva con lo mismo
+  que la original: proveedor, proyecto, rubro, moneda, condiciones, tipo, a quién se factura, descripción y líneas. La
+  fecha es la de hoy y las notas van vacías (cada orden lleva las suyas). Un aviso arriba del formulario dice de cuál
+  se copió y pide revisar cantidades y montos. Se guarda con su propio número y su historial dice «Se hizo copiando la
+  ODC …». Sirve, por ejemplo, para los incentivos de la siguiente ola.
+- **Aviso a quien la creó (D4)**: cuando alguien aprueba la ODC, a quien la creó le llega al celular «ODC … aprobada»
+  con quién la aprobó y que sigue mandarla al proveedor. Cuando se la regresan, «te la regresaron para corregir» con
+  el comentario. Al tocarlo abre la ODC. No se avisa a uno mismo (cuando quien la creó la aprueba con «Guardar y
+  aprobar»). El aviso a quien aprueba ya existía (`avisarQuienSigue`); los dos usan la misma etiqueta, así que el nuevo
+  reemplaza al anterior en vez de apilarse. Función: `avisarAQuienLaCreo` en `src/serverUtils/compras/aprobacion.ts`.
+- De paso: la fecha de una ODC nueva sale con la hora de México (antes, después de las 6 de la tarde salía la de mañana).
+
 ## Dónde vive
 
 - Reglas puras: `src/lib/compras/topes.ts` (también las usa la pantalla). Candados de la etapa 1 (cancelar, borrar,
@@ -171,7 +185,9 @@ Cómo se usa:
 
 ## Pruebas
 
-- `server/scripts/test-odc-aprobaciones.ts`: reglas y endpoints de aprobación, contra PGlite, con tipo de cambio y avisos de mentira.
+- `server/scripts/test-odc-aprobaciones.ts`: reglas y endpoints de aprobación, contra PGlite, con tipo de cambio y avisos de mentira
+  (también el aviso a quien la creó).
+- `server/scripts/test-numeracion-odc.ts`: la numeración, y que una copia salga con su propio número y lo diga su historial.
 - `server/scripts/test-odc-candados.ts`: candados de la etapa 1.
 - `server/scripts/test-odc-pasos.ts`: los pasos, qué le falta, filtros, búsqueda, orden, totales, «Te toca», la lista
   por partes, que dé las mismas ODC que la lista de antes y el Excel.
@@ -186,5 +202,4 @@ Cómo se usa:
 
 - L1: ODC que solo vea cierta gente. El 24-dic-2026 Sergio decidió dejar la visibilidad como está por ahora.
 - El mecanismo de pago de moderación va a cambiar (Sergio): cuando se decida, revisar el grupo «Moderación».
-- Etapa 3, lo que sigue: D5 (duplicar), D4 (aviso a quien la creó cuando se aprueba o se regresa) y D6 (ligar
-  anticipo y cierre, pide una columna nueva en la base).
+- Etapa 3, lo que sigue: D6 (ligar anticipo y cierre, pide una columna nueva en la base).

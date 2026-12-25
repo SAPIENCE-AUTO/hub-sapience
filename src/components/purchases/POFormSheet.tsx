@@ -8,10 +8,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import SearchableSelect from '@/components/SearchableSelect';
 import { CATEGORIES } from '../../lib/constants';
-import { Trash2, Plus, AlertTriangle, Send, CheckCircle2, UserRound, Undo2 } from 'lucide-react';
+import { Trash2, Plus, AlertTriangle, Send, CheckCircle2, UserRound, Undo2, Copy } from 'lucide-react';
 import { savePurchaseOrder, submitPurchaseOrder, approvePurchaseOrder, getPoLineItems, GetPurchaseOrdersOutputType } from 'zite-endpoints-sdk';
 import { toast } from 'sonner';
 import { faltantesOdc, lineaVacia } from '../../lib/compras/odcReglas';
+import { hoyLocal } from '../../lib/compras/pasos';
 import { alcanza, areaDeOdc, enPesos, quienRecibe, type MiAprobacionOdc, type Tope } from '../../lib/compras/topes';
 import { useProject } from '@/context/ProjectContext';
 
@@ -44,12 +45,14 @@ interface Props {
   /** Tus topes, el tipo de cambio y quiénes del equipo reciben dinero (getPurchaseOrders.miAprobacion). */
   miAprobacion?: MiAprobacionOdc;
   userEmail?: string;
+  /** D5: ODC nueva copiada de esta (proveedor, proyecto, rubro, condiciones, descripción y líneas; fecha de hoy, sin notas). */
+  copiaDe?: PO | null;
 }
 
 /** Guardar como borrador, mandar a aprobación, o aprobar de una vez si cabe en tu tope (A3). */
 type Modo = 'borrador' | 'enviar' | 'aprobar';
 
-export default function POFormSheet({ open, onClose, onSaved, po, suppliers, userCostCenters, billingEntities, miAprobacion, userEmail = '' }: Props) {
+export default function POFormSheet({ open, onClose, onSaved, po, suppliers, userCostCenters, billingEntities, miAprobacion, userEmail = '', copiaDe = null }: Props) {
   const { projects } = useProject();
   const [saving, setSaving] = useState(false);
   const [savingAndSubmitting, setSavingAndSubmitting] = useState(false);
@@ -80,9 +83,25 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
       getPoLineItems({ poId: po.id })
         .then(d => setLineItems(d.lineItems.length > 0 ? d.lineItems : [newLine()]))
         .catch(() => setLineItems([newLine()]));
+    } else if (copiaDe) {
+      // D5: lo mismo que la original, con fecha de hoy y sin notas (cada orden lleva las suyas). Las líneas se copian sin su id,
+      // así que se guardan como líneas nuevas de la ODC nueva.
+      setForm({
+        projectCode: copiaDe.projectCode ?? '', supplierName: copiaDe.supplierName ?? '',
+        issueDate: hoyLocal(), category: copiaDe.category ?? defaultCat,
+        paymentTerms: copiaDe.paymentTerms ?? '', currency: copiaDe.currency ?? 'MXN', notes: '',
+        serviceDescription: copiaDe.serviceDescription ?? '', billingEntity: copiaDe.billingEntity ?? '',
+        orderType: copiaDe.orderType ?? 'Normal',
+      });
+      setLineItems([newLine()]);
+      getPoLineItems({ poId: copiaDe.id })
+        .then(d => setLineItems(d.lineItems.length > 0
+          ? d.lineItems.map((l: LineItem) => ({ description: l.description, category: l.category, quantity: l.quantity, unitPrice: l.unitPrice, total: l.total }))
+          : [newLine()]))
+        .catch(() => setLineItems([newLine()]));
     } else {
       setForm({
-        projectCode: '', supplierName: '', issueDate: new Date().toISOString().split('T')[0],
+        projectCode: '', supplierName: '', issueDate: hoyLocal(),
         category: defaultCat, paymentTerms: '', currency: 'MXN', notes: '',
         serviceDescription: '', billingEntity: '', orderType: 'Normal',
       });
@@ -91,7 +110,7 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
     setDeletedIds([]);
     setCreadaId(null);
     setIntento(false);
-  }, [open, po?.id]);
+  }, [open, po?.id, copiaDe?.id]);
 
   const updateLine = (i: number, field: keyof LineItem, value: string | number) => {
     setLineItems(prev => prev.map((l, idx) => {
@@ -124,7 +143,7 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
     if (andSubmit) setSavingAndSubmitting(true); else setSaving(true);
     let guardadaId: string | null = null;
     try {
-      const result = await savePurchaseOrder({ id: idActual, ...datos, totalAmount: total, lineItems: lineas, deletedLineItemIds: borradas });
+      const result = await savePurchaseOrder({ id: idActual, ...datos, totalAmount: total, lineItems: lineas, deletedLineItemIds: borradas, ...(!idActual && copiaDe ? { copiaDe: String(copiaDe.poNumber ?? '') } : {}) });
       guardadaId = result?.id ?? null;
       if (modo === 'aprobar' && result?.id) {
         await approvePurchaseOrder({ id: result.id });
@@ -187,11 +206,21 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
       <Dialog open={open} onOpenChange={v => { if (!v) onClose(); }}>
         <DialogContent className="max-w-4xl w-full p-0 gap-0 flex flex-col max-h-[90vh]" onInteractOutside={e => e.preventDefault()}>
           <DialogHeader className="px-6 py-4 border-b flex-shrink-0">
-            <DialogTitle className="text-base">{po ? `Editar OC #${po.poNumber}` : 'Nueva Orden de Compra'}</DialogTitle>
+            <DialogTitle className="text-base">{po ? `Editar OC #${po.poNumber}` : copiaDe ? `Nueva ODC, copia de ${copiaDe.poNumber}` : 'Nueva Orden de Compra'}</DialogTitle>
           </DialogHeader>
 
           <div className="flex-1 min-h-0 overflow-y-auto">
             <div className="px-6 py-5 space-y-5">
+
+              {/* D5: al duplicar, qué se copió y qué revisar. */}
+              {!po && copiaDe && (
+                <div className="flex items-start gap-2.5 px-4 py-3 rounded-lg bg-sky-50 border border-sky-200 dark:bg-sky-950/40 dark:border-sky-800 text-sky-900 dark:text-sky-200">
+                  <Copy className="w-4 h-4 shrink-0 mt-0.5" />
+                  <p className="text-sm leading-snug">
+                    Copiamos todo de la {copiaDe.poNumber} menos la fecha y las notas. Revisa cantidades y montos antes de guardar: se guarda con su propio número.
+                  </p>
+                </div>
+              )}
 
               {/* D7: al corregir una ODC que te regresaron, el comentario de quien la regresó a la vista. */}
               {po?.status === 'Borrador' && po.rejectionReason && (

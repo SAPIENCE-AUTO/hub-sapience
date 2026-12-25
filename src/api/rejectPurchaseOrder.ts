@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createEndpoint, PurchaseOrders, PoAuditLog, ZiteError } from '../../server/compat';
 import { publishEvent } from '../lib/ably';
-import { cargarContexto, personaDesdeUsuario, revisarParaPersona } from '../serverUtils/compras/aprobacion';
+import { avisarAQuienLaCreo, cargarContexto, personaDesdeUsuario, revisarParaPersona } from '../serverUtils/compras/aprobacion';
 
 export default createEndpoint({
   authenticated: true,
@@ -12,7 +12,7 @@ export default createEndpoint({
   }),
   outputSchema: z.object({ success: z.boolean() }),
   execute: async ({ input, context }) => {
-    const po = await PurchaseOrders.findOne({ id: input.id, fields: ['status', 'category', 'totalAmount', 'currency', 'supplierName', 'poNumber'] });
+    const po = await PurchaseOrders.findOne({ id: input.id, fields: ['status', 'category', 'totalAmount', 'currency', 'supplierName', 'poNumber', 'createdBy'] });
     if (!po) throw new ZiteError({ code: 'NOT_FOUND', message: 'Orden de compra no encontrada' });
     if (po.status !== 'Enviada a aprobación') throw new ZiteError({ code: 'BAD_REQUEST', message: 'Solo se pueden rechazar OCs en estatus Enviada a aprobación' });
 
@@ -35,6 +35,9 @@ export default createEndpoint({
         poNumber: String(po.poNumber ?? ''),
       },
     });
+
+    // D4: aviso al celular a quien la creó, con lo que hay que corregir.
+    avisarAQuienLaCreo({ id: input.id, poNumber: po.poNumber, createdBy: po.createdBy }, 'regresada', { email: context.user!.email, nombre: userName }, input.comments);
 
     try { await publishEvent('purchases:global', 'po.changed', { id: input.id, action: 'rejected', senderEmail: context.user!.email, timestamp: new Date().toISOString() }); } catch { /* silent */ }
     return { success: true };

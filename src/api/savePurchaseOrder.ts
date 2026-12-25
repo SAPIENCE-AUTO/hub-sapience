@@ -30,11 +30,13 @@ export default createEndpoint({
     orderType: z.string().optional(),
     lineItems: z.array(lineItemInput).optional(),
     deletedLineItemIds: z.array(z.string()).optional(),
+    /** D5: número de la ODC de la que se copió, solo para dejarlo en el historial de la nueva. */
+    copiaDe: z.string().max(40).optional(),
   }),
   outputSchema: z.object({ success: z.boolean(), id: z.string() }),
   execute: async ({ input, context }) => {
     const level = context.user!.purchaseLevel ?? 'Creador';
-    const { id, lineItems, deletedLineItemIds, orderType, ...rest } = input;
+    const { id, lineItems, deletedLineItemIds, orderType, copiaDe, ...rest } = input;
     const fields = { ...rest, ...(orderType !== undefined ? { tipoDeOc: orderType } : {}) };
     const userName = [context.user!.firstName, context.user!.lastName].filter(Boolean).join(' ') || context.user!.email;
 
@@ -116,6 +118,7 @@ export default createEndpoint({
           userEmail: context.user!.email,
           userName,
           poNumber,
+          ...(copiaDe?.trim() ? { comments: `Se hizo copiando la ODC ${copiaDe.trim()}.` } : {}),
         },
       });
     }
