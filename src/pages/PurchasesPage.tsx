@@ -15,7 +15,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { Plus, Search, ShoppingCart, FileText, Loader2, Mail, CheckCircle2, Trash2, ChevronDown, X, Send, XCircle, AlertTriangle, Clock, Pencil, Ban, Database, AlertCircle, Archive } from 'lucide-react';
+import { Plus, Search, ShoppingCart, FileText, Loader2, Mail, CheckCircle2, Trash2, ChevronDown, X, Send, XCircle, AlertTriangle, Clock, Pencil, Ban, Database, AlertCircle, Archive, Mic, UserRound, History } from 'lucide-react';
 import { toast } from 'sonner';
 import POFormSheet from '../components/purchases/POFormSheet';
 import PODetailSheet from '../components/purchases/PODetailSheet';
@@ -273,8 +273,12 @@ function POTable({ pos, onView, onPdfGenerated, selectedIds, onToggle, onToggleB
 
 // ── Collapsible section group ─────────────────────────────────────────────────
 function SectionGroup({ title, icon: Icon, pos, onView, onPdfGenerated, selectedIds, onToggle, onToggleBatch,
-  defaultOpen = false, variant = 'default', showActions = true, showAmounts = true, emptyText }: {
+  defaultOpen = false, variant = 'default', showActions = true, showAmounts = true, emptyText, hint, hideEmpty = false }: {
   title: string; icon: React.ElementType; pos: PO[];
+  /** Una línea que explica el grupo, junto al título. */
+  hint?: string;
+  /** Si no hay ninguna, el grupo no se muestra. */
+  hideEmpty?: boolean;
   onView: (p: PO) => void; onPdfGenerated: (id: string, url: string) => void;
   selectedIds: Set<string>; onToggle: (id: string) => void;
   onToggleBatch: (ids: string[], add: boolean) => void;
@@ -283,6 +287,7 @@ function SectionGroup({ title, icon: Icon, pos, onView, onPdfGenerated, selected
   const [open, setOpen] = useState(defaultOpen);
   const totalAmt = pos.reduce((s, p) => s + (p.totalAmount ?? 0), 0);
   const isDanger = variant === 'danger';
+  if (hideEmpty && pos.length === 0) return null;
   return (
     <Collapsible open={open} onOpenChange={setOpen}
       className={`rounded-xl overflow-hidden border ${isDanger ? 'border-destructive/30' : 'border-border'}`}>
@@ -295,6 +300,7 @@ function SectionGroup({ title, icon: Icon, pos, onView, onPdfGenerated, selected
             {pos.length}
           </span>
           {showAmounts && <span className="text-xs text-muted-foreground font-medium">{fmtCurrency(totalAmt)}</span>}
+          {hint && <span className="hidden sm:inline text-xs text-muted-foreground truncate">{hint}</span>}
           <ChevronDown className={`w-4 h-4 text-muted-foreground ml-auto transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
         </button>
       </CollapsibleTrigger>
@@ -303,7 +309,7 @@ function SectionGroup({ title, icon: Icon, pos, onView, onPdfGenerated, selected
           onToggle={onToggle} onToggleBatch={onToggleBatch} showActions={showActions} showAmounts={showAmounts} emptyText={emptyText} />
         {pos.length > 0 && (
           <div className="px-4 py-2 border-t border-border bg-muted/20 text-xs text-muted-foreground">
-            {pos.length} OC{pos.length !== 1 ? 's' : ''}{showAmounts ? ` · Total: ${fmtCurrency(totalAmt)}` : ''}
+            {pos.length} OC{pos.length !== 1 ? 's' : ''}{showAmounts ? `, total ${fmtCurrency(totalAmt)}` : ''}
           </div>
         )}
       </CollapsibleContent>
@@ -591,7 +597,14 @@ export default function PurchasesPage() {
   const postApproval = useMemo(() => baseFiltered.filter(p => POST_APPROVAL.includes(p.enrichedStatus ?? p.status ?? '')), [baseFiltered]);
   const sortByDate = (a: PO, b: PO) => (b.issueDate ?? '').localeCompare(a.issueDate ?? '');
   const [approvedStatusFilter, setApprovedStatusFilter] = useState('');
-  const porEnviar = useMemo(() => postApproval.filter(p => !p.emailSentAt).sort(sortByDate), [postApproval]);
+  const porEstatus = (lista: PO[]) => approvedStatusFilter ? lista.filter(p => (p.enrichedStatus ?? p.status) === approvedStatusFilter) : lista;
+  // Lo que nunca se manda al proveedor sale de «Por enviar»: moderación (se paga de otra forma), lo traído de Monday
+  // (historial que se manejó allá) y lo que es para alguien del equipo (se le paga a alguien de la casa).
+  const sinMandar = useMemo(() => postApproval.filter(p => !p.emailSentAt).sort(sortByDate), [postApproval]);
+  const moderacionSinMandar = useMemo(() => sinMandar.filter(p => p.category === 'Moderaciones'), [sinMandar]);
+  const mondaySinMandar = useMemo(() => sinMandar.filter(p => p.category !== 'Moderaciones' && p.origen === 'Migrada'), [sinMandar]);
+  const equipoSinMandar = useMemo(() => sinMandar.filter(p => p.category !== 'Moderaciones' && p.origen !== 'Migrada' && !!p.paraEquipo), [sinMandar]);
+  const porEnviar = useMemo(() => sinMandar.filter(p => p.category !== 'Moderaciones' && p.origen !== 'Migrada' && !p.paraEquipo), [sinMandar]);
   const enviadasProveedor = useMemo(() => postApproval.filter(p => !!p.emailSentAt).sort(sortByDate), [postApproval]);
   // Pending approver tab
   // Primero las que tú puedes aprobar; el número de la pestaña cuenta solo esas.
@@ -852,11 +865,17 @@ export default function PurchasesPage() {
                 ))}
               </div>
               <SectionGroup title="Por enviar a proveedor" icon={FileText}
-                pos={approvedStatusFilter ? porEnviar.filter(p => (p.enrichedStatus ?? p.status) === approvedStatusFilter) : porEnviar}
+                pos={porEstatus(porEnviar)}
                 showActions emptyText="No hay OCs pendientes de enviar al proveedor" {...sectionProps} />
               <SectionGroup title="Enviadas al proveedor" icon={Mail}
-                pos={approvedStatusFilter ? enviadasProveedor.filter(p => (p.enrichedStatus ?? p.status) === approvedStatusFilter) : enviadasProveedor}
+                pos={porEstatus(enviadasProveedor)}
                 showActions defaultOpen={false} emptyText="No hay OCs enviadas al proveedor" {...sectionProps} />
+              <SectionGroup title="Para alguien del equipo" icon={UserRound} hint="Se le paga a alguien de la casa: no se manda."
+                pos={porEstatus(equipoSinMandar)} hideEmpty showActions defaultOpen={false} {...sectionProps} />
+              <SectionGroup title="Moderación" icon={Mic} hint="Se pagan de otra forma: no se mandan al proveedor."
+                pos={porEstatus(moderacionSinMandar)} hideEmpty showActions defaultOpen={false} {...sectionProps} />
+              <SectionGroup title="Traídas de Monday" icon={History} hint="Historial que se manejó en Monday: no se mandan."
+                pos={porEstatus(mondaySinMandar)} hideEmpty showActions defaultOpen={false} {...sectionProps} />
             </TabsContent>
 
             {/* ── Canceladas ──────────────────────────────────────── */}
@@ -873,7 +892,7 @@ export default function PurchasesPage() {
                     emptyText="No hay OCs pendientes de aprobación." {...sectionProps} />
                   {pendingApproval.length > 0 && (
                     <div className="px-4 py-2 border-t border-border bg-muted/20 text-xs text-muted-foreground">
-                      {pendingApproval.length} OC{pendingApproval.length !== 1 ? 's' : ''}{isSocios ? ` · Total: ${fmtCurrency(pendingApproval.reduce((s, p) => s + (p.totalAmount ?? 0), 0))}` : ''}
+                      {pendingApproval.length} OC{pendingApproval.length !== 1 ? 's' : ''}{isSocios ? `, total ${fmtCurrency(pendingApproval.reduce((s, p) => s + (p.totalAmount ?? 0), 0))}` : ''}
                     </div>
                   )}
                 </div>

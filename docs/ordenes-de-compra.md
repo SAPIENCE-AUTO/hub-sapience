@@ -29,12 +29,22 @@ Guía viva del módulo `/admin/ordenes`. Lo que aquí se describe lo decidió Se
 - **Quien recibe el dinero no aprueba (P1).** Una ODC es «para alguien del equipo» si su proveedor está ligado a un
   usuario (`suppliers.user_id`, campo «Es del equipo» en la ficha del proveedor) o si el nombre del proveedor es
   idéntico al nombre completo de alguien del Hub (sin acentos ni mayúsculas). Marcar a alguien como del equipo lo
-  hace cualquiera. Quitarlo o cambiarlo, solo un Owner o un Socio.
+  hace cualquiera. Quitarlo o cambiarlo, solo un Owner o un Socio. El 24-dic-2026 se ligaron los 12 proveedores del
+  catálogo que eran personas del equipo.
 - **A quién le llega (A4).** Al mandar a aprobación le llega un aviso al celular (y la campana) a la gente del
   siguiente escalón: quienes pueden aprobarla con el tope más chico que alcanza. Si nadie alcanza, a Sergio. El aviso
   abre la ODC (`/admin/ordenes?abrir=<id>`).
 - **«Guardar y aprobar» (A3).** Si una ODC tuya cabe en tu tope, se aprueba en un paso y queda en su historial.
 - **P4.** La ventana de la ODC dice para quién es y quién la puede aprobar.
+
+## La lista de aprobadas
+
+«Por enviar a proveedor» solo junta las ODC aprobadas que de verdad hay que mandar. Las que nunca se mandan van en
+grupos cerrados aparte (nada se borra; siguen contando en los costos por proyecto):
+
+- **Para alguien del equipo**: se le paga a alguien de la casa.
+- **Moderación**: se paga de otra forma (decisión de Sergio, 24-dic-2026).
+- **Traídas de Monday** (`origen = 'Migrada'`): historial que se manejó allá. El 24-dic-2026 eran 321, sin contar moderación.
 
 ## Dónde vive
 
@@ -60,7 +70,7 @@ Guía viva del módulo `/admin/ordenes`. Lo que aquí se describe lo decidió Se
 
 ## Pendiente
 
-- Ligar a su usuario los proveedores que son del equipo (espera la lista de Sergio).
-- L1: ODC que solo vea cierta gente (falta decidir quién y cuáles).
+- L1: ODC que solo vea cierta gente. El 24-dic-2026 Sergio decidió dejar la visibilidad como está por ahora.
+- El mecanismo de pago de moderación va a cambiar (Sergio): cuando se decida, revisar el grupo «Moderación».
 - Papelera de ODC borradas (E8: la tabla ya existe, faltan endpoints y pantalla).
 - Etapa 2 (L2 a L11) y etapa 3 (D1, D4 a D8).
