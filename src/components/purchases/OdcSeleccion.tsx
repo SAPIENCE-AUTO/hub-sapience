@@ -16,7 +16,7 @@ import { motivoNoSePuedeBorrar } from '../../lib/compras/odcReglas';
 import { sumarPorMoneda, textoMontos } from '../../lib/compras/pasos';
 import type { OdcFila } from './odcTipos';
 
-const DESPUES_DE_APROBAR = ['Aprobada', 'Factura recibida', 'Factura validada', 'Pago programado', 'Pagada'];
+const DESPUES_DE_APROBAR = ['Aprobada', 'Factura recibida', 'Factura validada', 'Pago programado', 'Pago parcial', 'Pagada'];
 
 /** Si esta persona puede borrar la ODC: las mismas reglas que deletePurchaseOrder. */
 export function sePuedeBorrar(o: OdcFila, nivel: string, email: string): boolean {

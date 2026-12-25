@@ -5,10 +5,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Progress } from '@/components/ui/progress';
-import { Edit2, CheckCircle2, FileText, Mail, ExternalLink, Trash2, CreditCard, Send, XCircle, History, Loader2, UserRound, Link2, Undo2, Ban, Check } from 'lucide-react';
+import { Edit2, CheckCircle2, FileText, Mail, ExternalLink, Trash2, Send, XCircle, History, Loader2, UserRound, Link2, Undo2, Ban, Check } from 'lucide-react';
 import PoAttachmentsSection from './PoAttachmentsSection';
-import { getPoLineItems, generatePoPdf, sendPoEmail, getPayments, submitPurchaseOrder, rejectPurchaseOrder, cancelPurchaseOrder, withdrawPurchaseOrder, getPoAuditLog, preparePoEmail, getPoPdfBase64, GetPoLineItemsOutputType, GetPurchaseOrdersOutputType, GetPaymentsOutputType, GetPoAuditLogOutputType, PreparePoEmailOutputType } from 'zite-endpoints-sdk';
+import { FacturaYPagos } from './OdcFacturaYPagos';
+import { getPoLineItems, generatePoPdf, sendPoEmail, getOdcFacturaYPagos, submitPurchaseOrder, rejectPurchaseOrder, cancelPurchaseOrder, withdrawPurchaseOrder, getPoAuditLog, preparePoEmail, getPoPdfBase64, GetPoLineItemsOutputType, GetPurchaseOrdersOutputType, GetPoAuditLogOutputType, PreparePoEmailOutputType } from 'zite-endpoints-sdk';
 import { toast } from 'sonner';
 import { fmtCurrency } from '../../lib/format';
 import { puedeActuarSobreOdc, motivoNoSePuedeCancelar, avisoPagosProgramados, motivoNoSePuedeBorrar, motivoNoSePuedeRetirar } from '../../lib/compras/odcReglas';
@@ -16,14 +16,11 @@ import { HITOS_ODC, hoyLocal, lineaDeOdc, pasoDeOdc, queLeFalta, type OdcConFech
 
 type PO = GetPurchaseOrdersOutputType['pos'][0];
 type LineItem = GetPoLineItemsOutputType['lineItems'][0];
-type Payment = GetPaymentsOutputType['payments'][0];
+/** Un pago de esta ODC (getOdcFacturaYPagos, sin cuentas de banco). */
+type Payment = { id: string; status?: string; amount?: number; currency?: string; paymentDate?: string; dueDate?: string; method?: string };
+type FacturaOdc = { id: string; numero?: string; estado?: string; monto?: number; moneda?: string; subtotal?: number; iva?: number; retencionIsr?: number; retencionIva?: number; neto: number; llego?: string; notaRevision?: string; comentarioProveedor?: string };
+type SaldoVista = { seDebe: number; base: 'factura' | 'odc'; pagado: number; programado: number; falta: number; estado: 'sin_pagos' | 'parcial' | 'pagada'; retencionSinAnotar?: { monto: number; tipo: string } };
 type AuditEntry = GetPoAuditLogOutputType['entries'][0];
-
-const PAYMENT_STATUS_STYLES: Record<string, string> = {
-  'Programado': 'bg-yellow-100 text-yellow-700',
-  'Realizado': 'bg-green-100 text-green-700',
-  'Cancelado': 'bg-red-100 text-red-700',
-};
 
 const STATUS_STYLES: Record<string, string> = {
   'Borrador': 'bg-muted text-muted-foreground',
@@ -32,6 +29,7 @@ const STATUS_STYLES: Record<string, string> = {
   'Factura recibida': 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300',
   'Factura validada': 'bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300',
   'Pago programado': 'bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300',
+  'Pago parcial': 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
   'Pagada': 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
   'Cancelada': 'bg-destructive/10 text-destructive',
 };
@@ -347,6 +345,8 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
   const [lines, setLines] = useState<LineItem[]>([]);
   const [linesLoading, setLinesLoading] = useState(false);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [facturas, setFacturas] = useState<FacturaOdc[] | null>(null);
+  const [saldo, setSaldo] = useState<SaldoVista | null>(null);
   const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
@@ -395,9 +395,13 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
       .then(d => setLines(d.lineItems))
       .catch(() => setLines([]))
       .finally(() => setLinesLoading(false));
-    getPayments({}).then(d => {
-      setPayments(d.payments.filter(p => p.poId === po.id));
-    }).catch(() => setPayments([]));
+    // D1: la factura y los pagos de ESTA ODC, con el saldo (antes se bajaban todos los pagos del Hub).
+    setFacturas(null); setSaldo(null);
+    getOdcFacturaYPagos({ poId: po.id }).then((d: { facturas: FacturaOdc[]; pagos: { id: string; estado?: string; monto?: number; moneda?: string; fecha?: string; para?: string; metodo?: string }[]; saldo: SaldoVista }) => {
+      setFacturas(d.facturas);
+      setSaldo(d.saldo);
+      setPayments(d.pagos.map(p => ({ id: p.id, status: p.estado, amount: p.monto, currency: p.moneda, paymentDate: p.fecha, dueDate: p.para, method: p.metodo })));
+    }).catch(() => { setPayments([]); setFacturas([]); });
     getPoAuditLog({ poId: po.id })
       .then(d => setAuditLog(d.entries))
       .catch(() => setAuditLog([]))
@@ -508,7 +512,7 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
   const mostrarCancelar = canCancel && !(status === 'Borrador' && canDelete);
   // D7: retirar de aprobación, quien la creó (o Socios) mientras nadie la haya aprobado.
   const canWithdraw = !isReadOnly && !motivoNoSePuedeRetirar({ status, createdBy: po.createdBy, email: userEmail, nivel: userLevel });
-  const postAprobacion = status !== 'Cancelada' && ['Aprobada', 'Factura recibida', 'Factura validada', 'Pago programado', 'Pagada'].includes(po.enrichedStatus ?? status);
+  const postAprobacion = status !== 'Cancelada' && ['Aprobada', 'Factura recibida', 'Factura validada', 'Pago programado', 'Pago parcial', 'Pagada'].includes(po.enrichedStatus ?? status);
   const avisoPagos = avisoPagosProgramados(payments);
   const correoAviso = (localEmailSentAt ?? po.emailSentAt) ? (localEmailSentTo ?? po.emailSentTo ?? '') : '';
   const pdfUrl = localPdfUrl;
@@ -629,77 +633,8 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
               <LinesTable lines={lines} currency={po.currency ?? undefined} loading={linesLoading} />
             </div>
 
-            {/* Payments */}
-            {(() => {
-              const realized = payments.filter(p => p.status === 'Realizado').reduce((s, p) => s + (p.amount ?? 0), 0);
-              const total = po.totalAmount ?? 0;
-              const pct = total > 0 ? Math.min(100, (realized / total) * 100) : 0;
-              return (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2">
-                    <CreditCard className="w-3.5 h-3.5 text-muted-foreground" />
-                    <p className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium">Pagos</p>
-                  </div>
-                  {payments.length === 0 ? (
-                    <p className="text-sm text-muted-foreground italic">Sin pagos registrados</p>
-                  ) : (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-xs mb-1">
-                        <span className="text-muted-foreground">Pagado: <span className="font-bold text-foreground">{fmtCurrency(realized, po.currency ?? undefined)}</span></span>
-                        <span className="text-muted-foreground">Total: {fmtCurrency(total, po.currency ?? undefined)}</span>
-                      </div>
-                      <Progress value={pct} className="h-1.5 mb-3" />
-                      <div className="border rounded-lg divide-y divide-border overflow-hidden">
-                        {payments.map(p => (
-                          <div key={p.id} className="flex items-center justify-between px-3 py-2 text-xs hover:bg-muted/20">
-                            <div className="flex items-center gap-2">
-                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${PAYMENT_STATUS_STYLES[p.status ?? ''] ?? 'bg-muted text-muted-foreground'}`}>{p.status}</span>
-                              <span className="text-muted-foreground">{fmtDate(p.paymentDate)}</span>
-                              {p.method && <span className="text-muted-foreground">{p.method}</span>}
-                            </div>
-                            <span className="font-bold">{fmtCurrency(p.amount, p.currency ?? undefined)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-
-            {emailSentAt && (
-              <div className="flex flex-wrap gap-2">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300 text-xs font-medium border border-blue-200 dark:border-blue-800">
-                  <Mail className="w-3.5 h-3.5" /> Se le mandó a {emailSentTo} el {fmtDateTime(emailSentAt)}
-                </span>
-              </div>
-            )}
-
-            {/* PDF Preview — abajo, después de las líneas y los pagos (D8) */}
-            {(generatingPdf || pdfPreviewLoading || pdfBase64Preview) && (
-              <div className="space-y-2">
-                <p className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5" /> Vista previa del PDF
-                </p>
-                {generatingPdf || pdfPreviewLoading ? (
-                  <div className="relative h-[450px] w-full rounded-lg border border-border overflow-hidden">
-                    <Skeleton className="h-full w-full rounded-lg" />
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        {generatingPdf ? 'Generando PDF...' : 'Cargando preview...'}
-                      </div>
-                    </div>
-                  </div>
-                ) : pdfBase64Preview ? (
-                  <iframe
-                    src={`data:application/pdf;base64,${pdfBase64Preview}#toolbar=0&navpanes=0`}
-                    className="h-[450px] w-full rounded-lg border border-border"
-                    title={`OC-${po.poNumber}.pdf`}
-                  />
-                ) : null}
-              </div>
-            )}
+            {/* D1: la factura y los pagos, con lo que se debe, lo pagado y lo que falta */}
+            <FacturaYPagos facturas={facturas} pagos={payments} saldo={saldo} moneda={po.currency ?? 'MXN'} />
 
             {/* Evidencias y adjuntos */}
             <PoAttachmentsSection

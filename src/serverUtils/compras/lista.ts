@@ -9,6 +9,7 @@
 //
 // Se lee con cuatro consultas en paralelo (órdenes, facturas, pagos y la bitácora), sin tope de renglones: antes las facturas y
 // los pagos se leían con un tope de 2,000 y, con 944 pagos, faltaba poco para que se perdieran algunos sin aviso.
+import { saldoDeOdc, type FacturaParaSaldo, type SaldoOdc } from '../../lib/compras/saldoOdc';
 import { z } from 'zod';
 import { pool } from '../../../server/compat';
 import { cargarContexto, personaDesdeUsuario, quienRecibeOdc, resumenAprobacion, type ContextoAprobacion, type PersonaHub } from './aprobacion';
@@ -60,6 +61,8 @@ export const odcSchema = z.object({
   facturaAt: z.string().optional(),
   pagoProgramadoPara: z.string().optional(),
   pagadaAt: z.string().optional(),
+  /** D1: lo que falta pagar cuando ya se pagó una parte («Pago parcial»). */
+  faltaPorPagar: z.number().optional(),
 });
 export type OdcDeLista = z.infer<typeof odcSchema> & { paso: ClavePaso };
 
@@ -68,10 +71,12 @@ export function computeEnrichedStatus(
   baseStatus: string | undefined,
   poInvoices: { status?: string }[],
   poPayments: { status?: string }[],
+  /** D1: con el saldo, un pago que no cubre lo que se debe deja la ODC en «Pago parcial» (src/lib/compras/saldoOdc.ts). */
+  saldo?: SaldoOdc,
 ): string {
   const status = baseStatus ?? 'Borrador';
   if (status === 'Borrador' || status === 'Cancelada') return status;
-  if (poPayments.some(p => p.status === 'Realizado')) return 'Pagada';
+  if (poPayments.some(p => p.status === 'Realizado')) return saldo?.estado === 'parcial' ? 'Pago parcial' : 'Pagada';
   if (poPayments.some(p => p.status === 'Programado')) return 'Pago programado';
   if (poInvoices.some(i => i.status === 'Validada')) return 'Factura validada';
   if (poInvoices.some(i => i.status === 'Pendiente' || i.status === 'En revisión')) return 'Factura recibida';
@@ -120,6 +125,22 @@ export interface OdcVisibles {
   yo: PersonaHub;
 }
 
+/** Si una persona ve una ODC: 'no', 'consulta' (solo para ver) o 'si'. La misma regla para la lista y para cada ODC. */
+export function comoVeLaOdc(
+  p: { nivel: string; areas: string[]; correo: string },
+  o: { createdBy?: unknown; category?: unknown },
+): 'no' | 'consulta' | 'si' {
+  const area = String(o.category ?? '');
+  const deEl = String(o.createdBy ?? '').trim().toLowerCase() === p.correo;
+  if (p.nivel === 'Visor') return p.areas.length && p.areas.includes(area) ? 'consulta' : 'no';
+  if (p.nivel === 'Creador') {
+    if (deEl) return 'si';
+    return p.areas.length > 0 && p.areas.includes(area) ? 'consulta' : 'no';
+  }
+  if (p.nivel === 'Aprobador' && p.areas.length > 0) return !o.category || p.areas.includes(area) ? 'si' : 'no';
+  return 'si';
+}
+
 /** Todas las ODC que la persona puede ver, con su estado de factura y pago, su paso y sus fechas. */
 export async function cargarOdcVisibles(usuario: Record<string, unknown>): Promise<OdcVisibles> {
   const nivel = String(usuario.purchaseLevel ?? 'Creador');
@@ -137,13 +158,13 @@ export async function cargarOdcVisibles(usuario: Record<string, unknown>): Promi
          from purchase_orders`,
     ).then((r) => r.rows as FilaOdc[]),
     pool.query(
-      `select po_id, status, coalesce(upload_date, created_at) as fecha
+      `select po_id, status, coalesce(upload_date, created_at) as fecha, amount, subtotal, iva_amount, retencion_isr, retencion_iva
          from supplier_invoices where po_id is not null and po_id <> ''`,
-    ).then((r) => r.rows as { po_id: string; status: string | null; fecha: unknown }[]),
+    ).then((r) => r.rows as { po_id: string; status: string | null; fecha: unknown; amount: unknown; subtotal: unknown; iva_amount: unknown; retencion_isr: unknown; retencion_iva: unknown }[]),
     pool.query(
-      `select po_id, status, payment_date::text as payment_date, due_date::text as due_date, updated_at
+      `select po_id, status, amount, payment_date::text as payment_date, due_date::text as due_date, updated_at
          from payments where type = 'Pago a proveedor' and po_id is not null and po_id <> ''`,
-    ).then((r) => r.rows as { po_id: string; status: string | null; payment_date: string | null; due_date: string | null; updated_at: unknown }[]),
+    ).then((r) => r.rows as { po_id: string; status: string | null; amount: unknown; payment_date: string | null; due_date: string | null; updated_at: unknown }[]),
     pool.query(
       `select purchase_order_id::text as id,
               max("timestamp") filter (where action in ('Enviada a aprobación', 'Enviada')) as enviada,
@@ -160,33 +181,28 @@ export async function cargarOdcVisibles(usuario: Record<string, unknown>): Promi
   ]);
 
   // Quién ve qué.
-  const deQuien = (f: FilaOdc) => String(f.created_by ?? '').trim().toLowerCase();
   const soloConsulta = new Set<string>();
-  let visibles: FilaOdc[];
-  if (nivel === 'Visor') {
-    visibles = areas.length ? ordenes.filter((f) => areas.includes(String(f.category ?? ''))) : [];
-    visibles.forEach((f) => soloConsulta.add(f.id));
-  } else if (nivel === 'Creador') {
-    visibles = ordenes.filter((f) => deQuien(f) === correo || (areas.length > 0 && areas.includes(String(f.category ?? ''))));
-    visibles.forEach((f) => { if (deQuien(f) !== correo) soloConsulta.add(f.id); });
-  } else if (nivel === 'Aprobador' && areas.length > 0) {
-    visibles = ordenes.filter((f) => !f.category || areas.includes(String(f.category)));
-  } else {
-    visibles = ordenes;
+  const visibles: FilaOdc[] = [];
+  for (const f of ordenes) {
+    const v = comoVeLaOdc({ nivel, areas, correo }, { createdBy: f.created_by, category: f.category });
+    if (v === 'no') continue;
+    visibles.push(f);
+    if (v === 'consulta') soloConsulta.add(f.id);
   }
 
   // Facturas y pagos de cada ODC.
-  const facturasDe = new Map<string, { status?: string; fecha?: string }[]>();
+  const num = (v: unknown) => (v == null ? null : Number(v));
+  const facturasDe = new Map<string, ({ status?: string; fecha?: string } & FacturaParaSaldo)[]>();
   for (const f of facturas) {
     const lista = facturasDe.get(f.po_id) ?? [];
-    lista.push({ status: texto(f.status), fecha: fecha(f.fecha) });
+    lista.push({ status: texto(f.status), fecha: fecha(f.fecha), amount: num(f.amount), subtotal: num(f.subtotal), ivaAmount: num(f.iva_amount), retencionIsr: num(f.retencion_isr), retencionIva: num(f.retencion_iva) });
     facturasDe.set(f.po_id, lista);
   }
-  const pagosDe = new Map<string, { status?: string; dia?: string; para?: string }[]>();
+  const pagosDe = new Map<string, { status?: string; dia?: string; para?: string; amount: number | null }[]>();
   for (const p of pagos) {
     const lista = pagosDe.get(p.po_id) ?? [];
     const cambio = fecha(p.updated_at);
-    lista.push({ status: texto(p.status), dia: texto(p.payment_date) ?? cambio, para: texto(p.payment_date) ?? texto(p.due_date) });
+    lista.push({ status: texto(p.status), dia: texto(p.payment_date) ?? cambio, para: texto(p.payment_date) ?? texto(p.due_date), amount: num(p.amount) });
     pagosDe.set(p.po_id, lista);
   }
   const fechasDe = new Map(bitacora.map((b) => [b.id, { enviada: fecha(b.enviada), aprobada: fecha(b.aprobada) }]));
@@ -209,6 +225,9 @@ export async function cargarOdcVisibles(usuario: Record<string, unknown>): Promi
     const susPagos = pagosDe.get(f.id) ?? [];
     const status = texto(f.status);
     const proveedor = texto(f.supplier_name);
+    const saldo = susPagos.some((p) => p.status === 'Realizado')
+      ? saldoDeOdc({ totalOdc: f.total_amount == null ? null : Number(f.total_amount), facturas: susFacturas, pagos: susPagos })
+      : undefined;
     const base = {
       id: f.id,
       poNumber: String(f.po_number ?? ''),
@@ -217,7 +236,7 @@ export async function cargarOdcVisibles(usuario: Record<string, unknown>): Promi
       issueDate: texto(f.issue_date),
       totalAmount: f.total_amount == null ? undefined : Number(f.total_amount),
       status,
-      enrichedStatus: computeEnrichedStatus(status, susFacturas, susPagos),
+      enrichedStatus: computeEnrichedStatus(status, susFacturas, susPagos, saldo),
       invoiceStatus: getBestInvoiceStatus(susFacturas),
       paymentStatus: getBestPaymentStatus(susPagos),
       notes: texto(f.notes),
@@ -248,6 +267,7 @@ export async function cargarOdcVisibles(usuario: Record<string, unknown>): Promi
       facturaAt: susFacturas.filter((x) => x.status === 'Pendiente' || x.status === 'En revisión').reduce<string | undefined>((m, x) => mayor(m, x.fecha), undefined),
       pagoProgramadoPara: susPagos.filter((x) => x.status === 'Programado').reduce<string | undefined>((m, x) => menor(m, x.para), undefined),
       pagadaAt: susPagos.filter((x) => x.status === 'Realizado').reduce<string | undefined>((m, x) => mayor(m, x.dia), undefined),
+      faltaPorPagar: saldo?.estado === 'parcial' ? saldo.falta : undefined,
     };
     return { ...base, paso: pasoDeOdc(base) };
   });

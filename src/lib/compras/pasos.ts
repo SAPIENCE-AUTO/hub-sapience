@@ -98,14 +98,14 @@ export function pasoDeOdc(o: OdcParaPaso): ClavePaso {
   if (o.origen === 'Migrada' && !o.invoiceStatus && !o.paymentStatus) return 'monday';
   const e = o.enrichedStatus || status;
   if (e === 'Pagada') return 'pagada';
-  if (e === 'Pago programado' || e === 'Factura validada' || e === 'Factura recibida') return 'enviadas';
+  if (e === 'Pago programado' || e === 'Pago parcial' || e === 'Factura validada' || e === 'Factura recibida') return 'enviadas';
   return o.emailSentAt ? 'enviadas' : 'por_mandar';
 }
 
 /** En qué parte de «Enviadas» va: sin factura, con factura por revisar o por pagar. */
 export function parteDeEnviada(o: OdcParaPaso): ParteEnviada {
   const e = o.enrichedStatus || o.status || '';
-  if (e === 'Pago programado' || e === 'Factura validada') return 'por_pagar';
+  if (e === 'Pago programado' || e === 'Pago parcial' || e === 'Factura validada') return 'por_pagar';
   if (e === 'Factura recibida') return 'por_revisar';
   return 'sin_factura';
 }
@@ -165,6 +165,9 @@ export interface OdcConFechas extends OdcParaPaso {
   pagoProgramadoPara?: string;
   /** Cuándo se pagó (el último pago hecho). */
   pagadaAt?: string;
+  /** D1: lo que falta pagar cuando ya se pagó una parte («Pago parcial»). */
+  faltaPorPagar?: number;
+  currency?: string;
   aprobacion?: { puedo: boolean; motivo?: string; aprueban: string[] };
 }
 
@@ -203,6 +206,12 @@ export function queLeFalta(o: OdcConFechas, hoy: string, paso: ClavePaso = pasoD
       }
       if (parte === 'por_pagar') {
         const para = dia(o.pagoProgramadoPara);
+        if ((o.enrichedStatus || '') === 'Pago parcial') {
+          const falta = o.faltaPorPagar ? ` ${textoMontos([{ moneda: o.currency || 'MXN', total: o.faltaPorPagar }])}` : '';
+          // pagoProgramadoPara solo sale de pagos programados (con un pago hecho, paymentStatus dice «Realizado»).
+          if (para) return { texto: `Se pagó una parte; falta${falta}, programado para el ${fechaCorta(para, hoy)}`, tono: para < hoy ? 'alerta' : 'normal' };
+          return { texto: `Se pagó una parte; falta${falta}`, tono: 'normal' };
+        }
         if (o.paymentStatus === 'Programado' && para) {
           if (para < hoy) return { texto: `El pago era para el ${fechaCorta(para, hoy)}`, tono: 'alerta' };
           return { texto: `Pago programado para el ${fechaCorta(para, hoy)}`, tono: 'normal' };
@@ -425,7 +434,7 @@ export function lineaDeOdc(o: OdcConFechas, hoy: string, paso: ClavePaso = pasoD
   if (e === 'Pagada') return { actual: HITOS_ODC.length - 1, estado: 'pagada', texto: 'Pagada' };
   let actual = 1;
   if (status === 'Borrador' || status === 'Enviada a aprobación') actual = 0;
-  else if (e === 'Pago programado' || e === 'Factura validada' || e === 'Factura recibida') actual = 3;
+  else if (e === 'Pago programado' || e === 'Pago parcial' || e === 'Factura validada' || e === 'Factura recibida') actual = 3;
   else if (o.emailSentAt) actual = 2;
   const atrasada = queLeFalta(o, hoy, paso).tono === 'alerta';
   return { actual, estado: atrasada ? 'atrasada' : 'en_curso', texto: `Va en: ${HITOS_ODC[actual]}` };

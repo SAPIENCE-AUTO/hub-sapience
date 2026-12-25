@@ -118,6 +118,30 @@ Cómo se usa:
     a aprobarla, o por qué tú no puedes.
   - El formulario de edición va en una columna en el celular.
 
+## Factura y pagos dentro de la ODC, con el saldo (etapa 3, D1)
+
+- En la ventana de cada ODC, el bloque «Factura y pagos» dice cuánto **se debe**, cuánto **se pagó** y cuánto
+  **falta**, con una barra (verde oscuro lo pagado, dorado lo programado y para cuándo). Abajo va cada factura del
+  proveedor (también la rechazada, en rojo, con el motivo que se anotó al revisarla) y cada pago (pagado, programado o
+  cancelado, con su fecha y método).
+- **Lo que se debe** es la factura neta de retenciones (sin contar las rechazadas); si todavía no hay factura, el total
+  de la ODC. Hay facturas guardadas ya netas y otras con IVA antes de retenciones: si el desglose (subtotal, IVA,
+  retenciones) cuadra con la segunda forma, se restan las retenciones.
+- **«Pagada»** ahora quiere decir que lo pagado cubre lo que se debe (con hasta 5 % o un peso de diferencia por
+  redondeos). Si se pagó menos y la diferencia coincide con una retención conocida (honorarios, RESICO con IVA
+  retenido, flete o RESICO) que no se anotó en la factura, también cuenta como pagada y la ventana lo explica. Si no,
+  la ODC queda **«Pago parcial»**: va en «Enviadas, pendientes de pago», con factura, y la línea dice «Se pagó una
+  parte; falta $X».
+- Revisado contra producción el 24-dic-2026: de las 841 ODC con algún pago hecho, 840 siguen «Pagada» (10 de ellas
+  con una retención sin anotar en la factura) y solo una, pagada a la mitad, pasa a «Pago parcial».
+- Antes la ventana bajaba **todos** los pagos del Hub, con cuentas de banco, a cualquier persona, y se quedaba con los
+  de esa ODC. Ahora `getOdcFacturaYPagos` trae solo los de esa ODC, a quien puede verla (la misma regla que la lista,
+  `comoVeLaOdc` en `lista.ts`), y sin cuentas de banco.
+- Los anticipos son ODC aparte (`tipo_de_oc`), así que el pago de un anticipo no marca pagado el cierre. Ligar el
+  anticipo con su cierre para que el cierre descuente lo ya pagado es D6.
+- Regla pura en `src/lib/compras/saldoOdc.ts` (`netoDeFactura`, `saldoDeOdc`); la usan la lista
+  (`computeEnrichedStatus` en `lista.ts`) y el endpoint. Pantalla: `components/purchases/OdcFacturaYPagos.tsx`.
+
 ## Dónde vive
 
 - Reglas puras: `src/lib/compras/topes.ts` (también las usa la pantalla). Candados de la etapa 1 (cancelar, borrar,
@@ -154,11 +178,13 @@ Cómo se usa:
 - `server/scripts/test-odc-papelera.ts`: borrar manda a la papelera; regresar deja la ODC igual (id, líneas, historial
   y adjuntos); número ocupado; quién ve y regresa qué; lo que no se puede borrar; el conteo de la pantalla; retirar de
   aprobación.
+- `server/scripts/test-odc-saldo.ts`: lo neto de una factura; pagada contra la factura, con retención sin anotar, a
+  medias o sin factura; «Pago parcial» en los pasos y en la lista; el endpoint (factura rechazada con su motivo, sin
+  cuentas de banco, y quien no ve la ODC no ve sus pagos).
 
 ## Pendiente
 
 - L1: ODC que solo vea cierta gente. El 24-dic-2026 Sergio decidió dejar la visibilidad como está por ahora.
 - El mecanismo de pago de moderación va a cambiar (Sergio): cuando se decida, revisar el grupo «Moderación».
-- Etapa 3, lo que sigue: D1 (factura y pagos dentro de la ODC, con saldo; un anticipo pagado no la marca «Pagada»),
-  D5 (duplicar), D4 (aviso a quien la creó cuando se aprueba o se regresa) y D6 (ligar anticipo y cierre, pide una
-  columna nueva en la base).
+- Etapa 3, lo que sigue: D5 (duplicar), D4 (aviso a quien la creó cuando se aprueba o se regresa) y D6 (ligar
+  anticipo y cierre, pide una columna nueva en la base).
