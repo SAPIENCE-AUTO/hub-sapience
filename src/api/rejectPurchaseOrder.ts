@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { createEndpoint, PurchaseOrders, PoAuditLog, ZiteError } from '../../server/compat';
 import { publishEvent } from '../lib/ably';
+import { cargarContexto, personaDesdeUsuario, revisarParaPersona } from '../serverUtils/compras/aprobacion';
 
 export default createEndpoint({
   authenticated: true,
@@ -11,19 +12,14 @@ export default createEndpoint({
   }),
   outputSchema: z.object({ success: z.boolean() }),
   execute: async ({ input, context }) => {
-    const level = context.user!.purchaseLevel ?? 'Creador';
-    if (level !== 'Aprobador' && level !== 'Finanzas' && level !== 'Socios') throw new ZiteError({ code: 'FORBIDDEN', message: 'No tienes permisos para rechazar órdenes de compra' });
-
-    const po = await PurchaseOrders.findOne({ id: input.id, fields: ['status', 'category', 'poNumber'] });
+    const po = await PurchaseOrders.findOne({ id: input.id, fields: ['status', 'category', 'totalAmount', 'currency', 'supplierName', 'poNumber'] });
     if (!po) throw new ZiteError({ code: 'NOT_FOUND', message: 'Orden de compra no encontrada' });
     if (po.status !== 'Enviada a aprobación') throw new ZiteError({ code: 'BAD_REQUEST', message: 'Solo se pueden rechazar OCs en estatus Enviada a aprobación' });
 
-    if (level === 'Aprobador') {
-      const costCenters = context.user!.costCenters ?? [];
-      if (po.category && !costCenters.includes(po.category)) {
-        throw new ZiteError({ code: 'FORBIDDEN', message: 'Solo puedes rechazar OCs de tu área' });
-      }
-    }
+    // La devuelve quien la puede aprobar (mismas reglas que approvePurchaseOrder.ts: tope por área y nivel, y nunca quien recibe el dinero).
+    const ctx = await cargarContexto([po.currency]);
+    const revision = revisarParaPersona(personaDesdeUsuario(context.user as Record<string, unknown>), po, ctx);
+    if (!revision.puede) throw new ZiteError({ code: 'FORBIDDEN', message: (revision.motivo ?? 'No puedes devolver esta ODC.').replace('La aprueba', 'La revisa') });
 
     await PurchaseOrders.update({ id: input.id, record: { status: 'Borrador', rejectionReason: input.comments } });
 

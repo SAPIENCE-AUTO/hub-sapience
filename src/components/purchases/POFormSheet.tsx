@@ -8,10 +8,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import SearchableSelect from '@/components/SearchableSelect';
 import { CATEGORIES } from '../../lib/constants';
-import { Trash2, Plus, AlertTriangle, Send } from 'lucide-react';
-import { savePurchaseOrder, submitPurchaseOrder, getPoLineItems, GetPurchaseOrdersOutputType } from 'zite-endpoints-sdk';
+import { Trash2, Plus, AlertTriangle, Send, CheckCircle2, UserRound } from 'lucide-react';
+import { savePurchaseOrder, submitPurchaseOrder, approvePurchaseOrder, getPoLineItems, GetPurchaseOrdersOutputType } from 'zite-endpoints-sdk';
 import { toast } from 'sonner';
 import { faltantesOdc, lineaVacia } from '../../lib/compras/odcReglas';
+import { alcanza, areaDeOdc, enPesos, quienRecibe, type MiAprobacionOdc, type Tope } from '../../lib/compras/topes';
 import { useProject } from '@/context/ProjectContext';
 
 type PO = GetPurchaseOrdersOutputType['pos'][0];
@@ -40,9 +41,15 @@ interface Props {
   open: boolean; onClose: () => void; onSaved: () => void;
   po: PO | null; suppliers: Supplier[]; userCostCenters: string[];
   billingEntities: BillingEntity[];
+  /** Tus topes, el tipo de cambio y quiénes del equipo reciben dinero (getPurchaseOrders.miAprobacion). */
+  miAprobacion?: MiAprobacionOdc;
+  userEmail?: string;
 }
 
-export default function POFormSheet({ open, onClose, onSaved, po, suppliers, userCostCenters, billingEntities }: Props) {
+/** Guardar como borrador, mandar a aprobación, o aprobar de una vez si cabe en tu tope (A3). */
+type Modo = 'borrador' | 'enviar' | 'aprobar';
+
+export default function POFormSheet({ open, onClose, onSaved, po, suppliers, userCostCenters, billingEntities, miAprobacion, userEmail = '' }: Props) {
   const { projects } = useProject();
   const [saving, setSaving] = useState(false);
   const [savingAndSubmitting, setSavingAndSubmitting] = useState(false);
@@ -105,7 +112,8 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
 
   // `datos` viene aparte cuando hay que guardar un cambio recién hecho al formulario (E6: «Cambiar a Anticipo
   // y guardar» guardaba el tipo anterior porque leía el formulario de antes del cambio).
-  const doSave = async (andSubmit = false, datos: FormState = form) => {
+  const doSave = async (modo: Modo = 'borrador', datos: FormState = form) => {
+    const andSubmit = modo !== 'borrador';
     setIntento(true);
     const faltan = faltantesOdc(datos, lineItems);
     if (faltan.length > 0) { toast.error(faltan[0]); return; }
@@ -118,9 +126,13 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
     try {
       const result = await savePurchaseOrder({ id: idActual, ...datos, totalAmount: total, lineItems: lineas, deletedLineItemIds: borradas });
       guardadaId = result?.id ?? null;
-      if (andSubmit && result?.id) {
-        await submitPurchaseOrder({ id: result.id });
-        toast.success('OC creada y enviada a aprobación');
+      if (modo === 'aprobar' && result?.id) {
+        await approvePurchaseOrder({ id: result.id });
+        toast.success('ODC guardada y aprobada');
+      } else if (modo === 'enviar' && result?.id) {
+        const r = await submitPurchaseOrder({ id: result.id });
+        const aprueban: string[] = r?.aprueban ?? [];
+        toast.success(aprueban.length ? `ODC enviada a aprobación. Le llegó aviso a: ${aprueban.join(', ')}` : 'OC creada y enviada a aprobación');
       } else {
         toast.success(po ? 'OC actualizada' : 'OC guardada como borrador');
       }
@@ -133,7 +145,7 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
         setDeletedIds([]);
         getPoLineItems({ poId: guardadaId }).then(d => { if (d.lineItems.length > 0) setLineItems(d.lineItems); }).catch(() => {});
         onSaved();
-        toast.error(`La ODC quedó guardada como borrador, pero no se pudo mandar a aprobación: ${msg}`);
+        toast.error(`La ODC quedó guardada como borrador, pero no se pudo ${modo === 'aprobar' ? 'aprobar' : 'mandar a aprobación'}: ${msg}`);
       } else {
         toast.error(msg);
       }
@@ -141,11 +153,12 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
     if (andSubmit) setSavingAndSubmitting(false); else setSaving(false);
   };
 
-  const [pendingSubmit, setPendingSubmit] = useState(false);
+  const [pendingSubmit, setPendingSubmit] = useState<Modo>('borrador');
 
-  const handleSave = (andSubmit = false) => {
-    if (detectsAnticipo(form)) { setPendingSubmit(andSubmit); setAnticipo(true); return; }
-    doSave(andSubmit);
+  const handleSave = (modo: Modo = 'borrador') => {
+    setPendingSubmit(modo);
+    if (detectsAnticipo(form)) { setAnticipo(true); return; }
+    doSave(modo);
   };
 
   const handleFixAndSave = () => {
@@ -156,6 +169,16 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
   };
 
   const allowedCats = userCostCenters.length > 0 ? userCostCenters : CATEGORIES;
+
+  // A3 y P1: «Guardar y aprobar» si la ODC cabe en tu tope de esa área y no es para ti. El servidor lo vuelve a revisar.
+  const para = miAprobacion ? quienRecibe(form.supplierName, miAprobacion.equipo) : null;
+  const esParaMi = !!para && !!userEmail && para.email.toLowerCase() === userEmail.toLowerCase();
+  const miTope = miAprobacion?.topes[areaDeOdc(form.category)] as Tope | undefined;
+  const totalEnPesos = miAprobacion ? enPesos(total, form.currency, miAprobacion.tiposDeCambio) : null;
+  const esBorradorMio = !po || (po.status === 'Borrador' && (po.createdBy ?? '').toLowerCase() === userEmail.toLowerCase());
+  const puedeAprobarla = !!miAprobacion && esBorradorMio && total > 0 && !!form.category && (
+    miAprobacion.libertadTotal || (!esParaMi && !!miTope && totalEnPesos !== null && alcanza(miTope, totalEnPesos))
+  );
   const faltan = intento ? faltantesOdc(form, lineItems) : [];
   const showBanner = detectsAnticipo(form);
 
@@ -323,21 +346,34 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
               <ul className="list-disc pl-4 space-y-0.5">{faltan.map(f => <li key={f}>{f}</li>)}</ul>
             </div>
           )}
-          <DialogFooter className="px-6 py-4 border-t flex gap-2 flex-shrink-0">
+          {para && (
+            <div className="px-6 py-2.5 border-t bg-violet-50 text-violet-900 dark:bg-violet-950/40 dark:text-violet-100 text-xs flex items-center gap-2 flex-shrink-0">
+              <UserRound className="w-3.5 h-3.5 flex-shrink-0" />
+              {esParaMi && !miAprobacion?.libertadTotal
+                ? 'Esta ODC es para ti: la tiene que aprobar otra persona con tope suficiente.'
+                : `Es para alguien del equipo: ${para.nombre}. ${para.nombre} no la puede aprobar.`}
+            </div>
+          )}
+          <DialogFooter className="px-6 py-4 border-t flex flex-wrap gap-2 flex-shrink-0">
             <Button variant="ghost" onClick={onClose} disabled={saving || savingAndSubmitting}>Cancelar</Button>
             {po ? (
-              <Button onClick={() => handleSave(false)} disabled={saving} className="gap-1.5">
+              <Button variant={puedeAprobarla ? 'outline' : 'default'} onClick={() => handleSave('borrador')} disabled={saving || savingAndSubmitting} className="gap-1.5">
                 {saving ? 'Guardando...' : 'Actualizar OC'}
               </Button>
             ) : (
               <>
-                <Button variant="outline" onClick={() => handleSave(false)} disabled={saving || savingAndSubmitting} className="gap-1.5">
+                <Button variant="outline" onClick={() => handleSave('borrador')} disabled={saving || savingAndSubmitting} className="gap-1.5">
                   {saving ? 'Guardando...' : 'Guardar borrador'}
                 </Button>
-                <Button onClick={() => handleSave(true)} disabled={saving || savingAndSubmitting} className="gap-1.5">
-                  {savingAndSubmitting ? 'Enviando...' : <><Send className="w-3.5 h-3.5" /> Guardar y enviar a aprobación</>}
+                <Button variant={puedeAprobarla ? 'outline' : 'default'} onClick={() => handleSave('enviar')} disabled={saving || savingAndSubmitting} className="gap-1.5">
+                  {savingAndSubmitting && pendingSubmit !== 'aprobar' ? 'Enviando...' : <><Send className="w-3.5 h-3.5" /> Guardar y enviar a aprobación</>}
                 </Button>
               </>
+            )}
+            {puedeAprobarla && (
+              <Button onClick={() => handleSave('aprobar')} disabled={saving || savingAndSubmitting} className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white">
+                {savingAndSubmitting && pendingSubmit === 'aprobar' ? 'Aprobando...' : <><CheckCircle2 className="w-3.5 h-3.5" /> Guardar y aprobar</>}
+              </Button>
             )}
           </DialogFooter>
         </DialogContent>

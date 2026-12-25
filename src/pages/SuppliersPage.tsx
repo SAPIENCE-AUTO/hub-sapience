@@ -11,16 +11,20 @@ import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Toaster } from '@/components/ui/sonner';
 import { toast } from 'sonner';
-import { Building2, Plus, Pencil, ShoppingCart, Mail, Phone, MapPin, Landmark, FileText, Tag, Link2, Copy, RefreshCw, ExternalLink, GitMerge, Search, X } from 'lucide-react';
+import { Building2, Plus, Pencil, ShoppingCart, Mail, Phone, MapPin, Landmark, FileText, Tag, Link2, Copy, RefreshCw, ExternalLink, GitMerge, Search, X, UserRound } from 'lucide-react';
 import SupplierDuplicatesDialog from '@/components/SupplierDuplicatesDialog';
 import { CATEGORIES, CAT_STYLES } from '../lib/constants';
 
 type Supplier = GetAdminDataOutputType['suppliers'][0];
+type PersonaEquipo = { id: string; nombre: string };
+const NO_ES_DEL_EQUIPO = '__no__';
 
 const emptyForm = {
   supplierName: '', identifier: '', taxId: '', taxRegime: '', personType: '',
   address: '', country: '', contactName: '', email: '', phone: '',
   bankName: '', bankAccount: '', notes: '', categories: [] as string[],
+  /** «Es del equipo»: id del usuario, o '' si no es del equipo. */
+  userId: '',
 };
 type FormData = typeof emptyForm & { id?: string };
 
@@ -158,8 +162,9 @@ function PortalAccessDialog({ supplier, open, onOpenChange, onRefresh }: {
 }
 
 // ── Unified Supplier Dialog ───────────────────────────────────────────────────
-function SupplierDialog({ supplier, open, onOpenChange, initialMode, onSaved, onPortal }: {
+function SupplierDialog({ supplier, open, onOpenChange, initialMode, onSaved, onPortal, equipo }: {
   supplier: Supplier | null;
+  equipo: PersonaEquipo[];
   open: boolean;
   onOpenChange: (v: boolean) => void;
   initialMode: 'view' | 'edit';
@@ -187,6 +192,7 @@ function SupplierDialog({ supplier, open, onOpenChange, initialMode, onSaved, on
         bankAccount: supplier.bankAccount ?? '',
         notes: supplier.notes ?? '',
         categories: supplier.categories ?? [],
+        userId: supplier.userId ?? '',
       } : { ...emptyForm });
     }
   }, [open, supplier, initialMode]);
@@ -207,8 +213,12 @@ function SupplierDialog({ supplier, open, onOpenChange, initialMode, onSaved, on
     onOpenChange(false);
     onSaved(data);
     toast.success(supplier?.id ? 'Proveedor actualizado' : 'Proveedor creado');
-    saveSupplier({ ...form, id: supplier?.id }).catch(() => {
-      toast.error('Error al guardar. Los cambios pueden no haberse guardado.');
+    // «Es del equipo» solo viaja si cambió: quitarlo o cambiarlo lo hace un Owner o un Socio (lo revisa el servidor).
+    const { userId, ...resto } = form;
+    const cambioEquipo = userId !== (supplier?.userId ?? '');
+    saveSupplier({ ...resto, id: supplier?.id, ...(cambioEquipo ? { userId: userId || null } : {}) }).catch((e: Error) => {
+      toast.error(e?.message || 'Error al guardar. Los cambios pueden no haberse guardado.');
+      if (supplier?.id && cambioEquipo) onSaved({ ...data, userId: supplier.userId ?? '' }); // se regresa como estaba
     });
   };
 
@@ -222,6 +232,7 @@ function SupplierDialog({ supplier, open, onOpenChange, initialMode, onSaved, on
 
   const cats = supplier?.categories ?? form.categories;
   const isNew = !supplier;
+  const delEquipo = supplier?.userId ? equipo.find((p) => p.id === supplier.userId)?.nombre ?? 'alguien del equipo' : null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -238,6 +249,11 @@ function SupplierDialog({ supplier, open, onOpenChange, initialMode, onSaved, on
                   {isNew ? 'Nuevo proveedor' : (supplier.supplierName || 'Sin nombre')}
                 </DialogTitle>
                 {!isNew && mode === 'view' && <PersonTypeBadge type={supplier.personType} />}
+                {!isNew && mode === 'view' && delEquipo && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium border bg-violet-100 text-violet-800 border-violet-200 dark:bg-violet-950/50 dark:text-violet-200 dark:border-violet-800">
+                    <UserRound className="w-3 h-3" /> Del equipo: {delEquipo}
+                  </span>
+                )}
                 {mode === 'edit' && !isNew && (
                   <span className="text-xs text-muted-foreground font-normal">— editando</span>
                 )}
@@ -403,6 +419,17 @@ function SupplierDialog({ supplier, open, onOpenChange, initialMode, onSaved, on
                 <Label>Cuenta bancaria</Label>
                 <Input value={form.bankAccount} onChange={f('bankAccount')} placeholder="Número de cuenta o CLABE" />
               </div>
+              <div className="col-span-2 space-y-1.5">
+                <Label>Es del equipo</Label>
+                <Select value={form.userId || NO_ES_DEL_EQUIPO} onValueChange={v => setForm(p => ({ ...p, userId: v === NO_ES_DEL_EQUIPO ? '' : v }))}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_ES_DEL_EQUIPO}>No, es un proveedor externo</SelectItem>
+                    {equipo.map(p => <SelectItem key={p.id} value={p.id}>{p.nombre}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">Si a este proveedor se le paga a una persona del Hub, escógela: esa persona no podrá aprobar sus ODC.</p>
+              </div>
               <div className="col-span-2 space-y-2">
                 <Label>Rubros</Label>
                 <div className="grid grid-cols-2 gap-2">
@@ -454,6 +481,7 @@ function SupplierDialog({ supplier, open, onOpenChange, initialMode, onSaved, on
 // ── Page ──────────────────────────────────────────────────────────────────────
 export default function SuppliersPage() {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [equipo, setEquipo] = useState<PersonaEquipo[]>([]);
   const [loading, setLoading] = useState(true);
   const [filterCat, setFilterCat] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -465,7 +493,7 @@ export default function SuppliersPage() {
 
   const load = (silent = false) => {
     if (!silent) setLoading(true);
-    getAdminData({}).then(d => { setSuppliers(d.suppliers); if (!silent) setLoading(false); });
+    getAdminData({}).then(d => { setSuppliers(d.suppliers); setEquipo(d.equipo ?? []); if (!silent) setLoading(false); });
   };
   useEffect(() => { load(); }, []);
 
@@ -492,10 +520,11 @@ export default function SuppliersPage() {
 
   const handleSaved = (data: FormData) => {
     if (data.id) {
-      setSuppliers(prev => prev.map(s => s.id === data.id ? { ...s, ...data, id: s.id } : s));
+      const conEquipo = { ...data, userId: data.userId || undefined };
+      setSuppliers(prev => prev.map(s => s.id === data.id ? { ...s, ...conEquipo, id: s.id } : s));
       setActiveSupplier(prev => {
         if (!prev || prev.id !== data.id) return prev;
-        return { ...prev, ...data, id: prev.id, poCount: prev.poCount, totalSpent: prev.totalSpent };
+        return { ...prev, ...conEquipo, id: prev.id, poCount: prev.poCount, totalSpent: prev.totalSpent };
       });
     } else {
       const tempId = `temp-${Date.now()}`;
@@ -504,7 +533,7 @@ export default function SuppliersPage() {
         taxId: data.taxId, taxRegime: data.taxRegime, personType: data.personType,
         address: data.address, country: data.country, contactName: data.contactName,
         email: data.email, phone: data.phone, bankName: data.bankName,
-        bankAccount: data.bankAccount, notes: data.notes, categories: data.categories,
+        bankAccount: data.bankAccount, notes: data.notes, categories: data.categories, userId: data.userId || undefined,
         poCount: 0, totalSpent: 0, accessToken: undefined, portalPassword: undefined,
       };
       setSuppliers(prev => [newSupplier, ...prev]);
@@ -666,6 +695,7 @@ export default function SuppliersPage() {
         initialMode={supplierMode}
         onSaved={handleSaved}
         onPortal={openPortalFor}
+        equipo={equipo}
       />
 
       <PortalAccessDialog

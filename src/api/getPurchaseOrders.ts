@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { createEndpoint, PurchaseOrders, PurchaseOrdersRecordType, Suppliers, BillingEntities, SupplierInvoices, Payments, pool } from '../../server/compat';
+import { cargarContexto, personaDesdeUsuario, quienRecibeOdc, resumenAprobacion } from '../serverUtils/compras/aprobacion';
+import { tieneLibertadTotal, topesDe } from '../lib/compras/topes';
 
 const poSchema = z.object({
   id: z.string(),
@@ -29,6 +31,14 @@ const poSchema = z.object({
   readOnly: z.boolean().optional(),
   rejectionReason: z.string().optional(),
   origen: z.string().optional(),
+  /** P4: el nombre de la persona del equipo que recibe el dinero, si es para alguien del equipo. */
+  paraEquipo: z.string().optional(),
+  /** Solo en las que esperan aprobación: si tú la puedes aprobar, por qué no, y quién sí. */
+  aprobacion: z.object({
+    puedo: z.boolean(),
+    motivo: z.string().optional(),
+    aprueban: z.array(z.string()),
+  }).optional(),
 });
 
 function computeEnrichedStatus(
@@ -91,6 +101,13 @@ export default createEndpoint({
     })),
     userLevel: z.string(),
     userCostCenters: z.array(z.string()),
+    /** Tus topes (A1, A2, A5), los tipos de cambio del día (A8) y quiénes del equipo reciben dinero (P1), para que la pantalla decida el botón. */
+    miAprobacion: z.object({
+      libertadTotal: z.boolean(),
+      topes: z.record(z.string(), z.object({ monto: z.number().nullable(), fuente: z.string(), motivo: z.string().optional() })),
+      tiposDeCambio: z.record(z.string(), z.number()),
+      equipo: z.array(z.object({ email: z.string(), nombre: z.string(), proveedores: z.array(z.string()) })),
+    }).optional(),
   }),
   execute: async ({ input, context }) => {
     const purchaseLevel = context.user!.purchaseLevel ?? 'Creador';
@@ -175,7 +192,20 @@ export default createEndpoint({
     const paymentsByPo: Record<string, { status?: string }[]> = {};
     payments.forEach(pmt => { if (pmt.poId) (paymentsByPo[pmt.poId] ??= []).push({ status: pmt.status }); });
 
+    // Aprobaciones (dic 2026): si falla (por ejemplo, falta la tabla de topes), la lista sale igual, sin estos datos.
+    let ctx: Awaited<ReturnType<typeof cargarContexto>> | null = null;
+    try { ctx = await cargarContexto(pos.map(p => p.currency)); } catch (err) {
+      console.warn('[odc] la lista sale sin datos de aprobación:', (err as Error).message);
+    }
+    const yo = personaDesdeUsuario(context.user as Record<string, unknown>);
+
     return {
+      miAprobacion: ctx ? {
+        libertadTotal: tieneLibertadTotal(yo.email),
+        topes: Object.fromEntries(Object.entries(topesDe(yo, ctx.tabla)).map(([a, t]) => [a, { monto: t.monto, fuente: t.fuente, ...(t.motivo ? { motivo: t.motivo } : {}) }])),
+        tiposDeCambio: ctx.tipos,
+        equipo: ctx.equipo,
+      } : undefined,
       pos: pos.map(p => {
         const poInvoices = invoicesByPo[p.id] ?? [];
         const poPayments = paymentsByPo[p.id] ?? [];
@@ -207,6 +237,8 @@ export default createEndpoint({
           readOnly: readOnlySet.has(p.id),
           rejectionReason: p.rejectionReason,
           origen: p.origen,
+          paraEquipo: ctx ? quienRecibeOdc(p.supplierName, ctx)?.nombre : undefined,
+          aprobacion: ctx && p.status === 'Enviada a aprobación' ? resumenAprobacion(yo, p, ctx) : undefined,
         };
       }),
       suppliers: suppliers.map(s => ({ id: s.id, supplierName: s.supplierName ?? '' })),

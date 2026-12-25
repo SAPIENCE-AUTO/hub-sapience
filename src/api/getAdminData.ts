@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { createEndpoint, PurchaseOrders, PoLineItems, Suppliers } from '../../server/compat';
+import { createEndpoint, PurchaseOrders, PoLineItems, Suppliers, Users } from '../../server/compat';
 
 const poSchema = z.object({
   id: z.string(),
@@ -26,6 +26,8 @@ const lineItemSchema = z.object({
 
 const supplierSchema = z.object({
   id: z.string(),
+  /** Si este proveedor es una persona del equipo: su usuario. Así no aprueba la ODC donde recibe el dinero. */
+  userId: z.string().optional(),
   supplierName: z.string().optional(),
   identifier: z.string().optional(),
   taxId: z.string().optional(),
@@ -54,10 +56,12 @@ export default createEndpoint({
     purchaseOrders: z.array(poSchema),
     lineItems: z.array(lineItemSchema),
     suppliers: z.array(supplierSchema),
+    /** La gente del Hub, para escoger en «Es del equipo». Solo id y nombre. */
+    equipo: z.array(z.object({ id: z.string(), nombre: z.string() })),
   }),
   execute: async ({ input }) => {
     const poFilters = input.projectCode ? { projectCode: input.projectCode } : {};
-    const [posResult, suppliersResult, itemsResult] = await Promise.all([
+    const [posResult, suppliersResult, itemsResult, usersResult] = await Promise.all([
       PurchaseOrders.findAll({
         filters: poFilters,
         fields: ['id', 'poNumber', 'projectCode', 'supplierName', 'issueDate', 'totalAmount', 'status', 'pdfUrl', 'notes'],
@@ -65,6 +69,7 @@ export default createEndpoint({
       }),
       Suppliers.findAll({ limit: 500 }),
       PoLineItems.findAll({ limit: 1000 }),
+      Users.findAll({ fields: ['id', 'firstName', 'lastName'], limit: 1000 }),
     ]);
 
     const poIds = new Set(posResult.records.map(p => p.id));
@@ -82,6 +87,7 @@ export default createEndpoint({
       const stats = statsMap[s.supplierName ?? ''] ?? { poCount: 0, totalSpent: 0 };
       return {
         id: s.id,
+        userId: (s.userId as unknown as string[] | undefined)?.[0],
         supplierName: s.supplierName,
         identifier: s.identifier,
         taxId: s.taxId,
@@ -107,6 +113,10 @@ export default createEndpoint({
       purchaseOrders: posResult.records,
       lineItems: filteredItems,
       suppliers,
+      equipo: usersResult.records
+        .map((u) => ({ id: u.id, nombre: `${u.firstName ?? ''} ${u.lastName ?? ''}`.trim() }))
+        .filter((u) => u.nombre)
+        .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')),
     };
   },
 });

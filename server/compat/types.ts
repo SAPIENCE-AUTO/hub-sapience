@@ -24,6 +24,7 @@ export interface UsersRecordType {
   widgetLayout?: string;
   activeChannel?: string;
   cotizacionRubros?: string[];
+  topeMotivo?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -137,6 +138,7 @@ export interface SuppliersRecordType {
   country?: string;
   accessToken?: string;
   portalPassword?: string;
+  userId?: string[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -928,6 +930,29 @@ export interface BolsaDealsRecordType {
   bolsa?: string[];
   deal?: string[];
   rol?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TopesAprobacionRecordType {
+  id: string;
+  area?: string;
+  rol?: string;
+  monto?: number;
+  updatedBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface OdcPapeleraRecordType {
+  id: string;
+  poId?: string;
+  poNumber?: string;
+  datos?: any;
+  lineas?: any;
+  borradaPor?: string;
+  borradaEn?: string;
+  restauradaEn?: string;
   createdAt?: string;
   updatedAt?: string;
 }

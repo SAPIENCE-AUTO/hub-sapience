@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Progress } from '@/components/ui/progress';
-import { Edit2, CheckCircle2, FileText, Mail, ExternalLink, Trash2, CreditCard, Send, XCircle, History, Loader2 } from 'lucide-react';
+import { Edit2, CheckCircle2, FileText, Mail, ExternalLink, Trash2, CreditCard, Send, XCircle, History, Loader2, UserRound } from 'lucide-react';
 import PoAttachmentsSection from './PoAttachmentsSection';
 import { getPoLineItems, generatePoPdf, sendPoEmail, getPayments, submitPurchaseOrder, rejectPurchaseOrder, cancelPurchaseOrder, getPoAuditLog, preparePoEmail, getPoPdfBase64, GetPoLineItemsOutputType, GetPurchaseOrdersOutputType, GetPaymentsOutputType, GetPoAuditLogOutputType, PreparePoEmailOutputType } from 'zite-endpoints-sdk';
 import { toast } from 'sonner';
@@ -436,8 +436,9 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
     if (!po) return;
     setSubmitting(true);
     try {
-      await submitPurchaseOrder({ id: po.id });
-      toast.success('OC enviada a aprobación correctamente');
+      const r = await submitPurchaseOrder({ id: po.id });
+      const aprueban: string[] = r?.aprueban ?? [];
+      toast.success(aprueban.length ? `Enviada a aprobación. Le llegó aviso a: ${aprueban.join(', ')}` : 'OC enviada a aprobación correctamente');
       onUpdate?.(po.id, { status: 'Enviada a aprobación' });
       setAuditLoading(true);
       getPoAuditLog({ poId: po.id }).then(d => setAuditLog(d.entries)).finally(() => setAuditLoading(false));
@@ -494,8 +495,9 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
   const motivoNoBorrar = motivoNoSePuedeBorrar({ emailSentAt: localEmailSentAt ?? po.emailSentAt, tieneFacturas: !!po.invoiceStatus, tienePagos: payments.length > 0 || !!po.paymentStatus });
   const canDelete = !motivoNoBorrar && ((isCreator && status === 'Borrador') || (userLevel === 'Finanzas' && status === 'Borrador') || userLevel === 'Socios');
   const canSubmit = status === 'Borrador' && !isReadOnly && (isCreator || userLevel === 'Finanzas' || userLevel === 'Socios');
-  const canApproveThis = canApprove && status === 'Enviada a aprobación';
-  const canReject = canApprove && status === 'Enviada a aprobación';
+  // El servidor dice si tú puedes aprobar esta ODC (tope por área y nivel, y nunca quien recibe el dinero).
+  const canApproveThis = canApprove && status === 'Enviada a aprobación' && po.aprobacion?.puedo !== false;
+  const canReject = canApproveThis;
   const isSameArea = po.category ? userCostCenters.includes(po.category) : false;
   const isHighLevel = userLevel === 'Finanzas' || userLevel === 'Socios';
   // E3: cancelar y mandar al proveedor, solo quien puede actuar sobre la ODC (nunca quien solo consulta).
@@ -561,6 +563,30 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
                 <p className="text-sm font-medium leading-snug">Este anticipo deberá descontarse en la OC de cierre del proyecto.</p>
               </div>
             )}
+
+            {/* P4: para alguien del equipo, y quién la aprueba */}
+            {(() => { const esParaMi = !!po.aprobacion?.motivo?.includes('es para ti'); return (po.paraEquipo || (status === 'Enviada a aprobación' && po.aprobacion)) && (
+              <div className="flex items-start gap-2.5 px-4 py-3 rounded-lg bg-violet-50 border border-violet-200 dark:bg-violet-950/40 dark:border-violet-800">
+                <UserRound className="w-4 h-4 text-violet-600 dark:text-violet-300 flex-shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  {po.paraEquipo && (
+                    <p className="text-sm font-semibold text-violet-900 dark:text-violet-100">
+                      {esParaMi
+                        ? 'Esta ODC es para ti: la tiene que aprobar otra persona con tope suficiente.'
+                        : `Es para alguien del equipo: ${po.paraEquipo}. ${po.paraEquipo} no la puede aprobar.`}
+                    </p>
+                  )}
+                  {status === 'Enviada a aprobación' && po.aprobacion && (
+                    <p className="text-xs text-violet-900/80 dark:text-violet-100/80 leading-relaxed">
+                      {po.aprobacion.aprueban.length > 0
+                        ? `La pueden aprobar: ${po.aprobacion.aprueban.slice(0, 4).join(', ')}${po.aprobacion.aprueban.length > 4 ? ` y ${po.aprobacion.aprueban.length - 4} más` : ''}.`
+                        : 'Nadie tiene tope suficiente para aprobarla: revisa los topes en Configuración.'}
+                      {canApprove && !po.aprobacion.puedo && po.aprobacion.motivo && !esParaMi ? ` ${po.aprobacion.motivo}` : ''}
+                    </p>
+                  )}
+                </div>
+              </div>
+            ); })()}
 
             {/* Rejection notice */}
             {status === 'Borrador' && po.rejectionReason && (

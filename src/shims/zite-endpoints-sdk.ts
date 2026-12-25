@@ -215,6 +215,8 @@ export const analyzeRecruitmentStatus = (input?: any): Promise<any> => call('ana
 export const approveDeal = (input?: any): Promise<any> => call('approveDeal', input);
 export const approveExpense = (input?: any): Promise<any> => call('approveExpense', input);
 export const approvePurchaseOrder = (input?: any): Promise<any> => call('approvePurchaseOrder', input);
+export const getTopesAprobacion = (input?: any): Promise<any> => call('getTopesAprobacion', input);
+export const saveTopeAprobacion = (input?: any): Promise<any> => call('saveTopeAprobacion', input);
 export const approveSelectedCotizaciones = (input?: any): Promise<any> => call('approveSelectedCotizaciones', input);
 export const assignArchivedFolderProject = (input?: any): Promise<any> => call('assignArchivedFolderProject', input);
 export const assignPilarToDeals = (input?: any): Promise<any> => call('assignPilarToDeals', input);

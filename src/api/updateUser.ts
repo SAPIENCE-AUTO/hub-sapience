@@ -17,7 +17,10 @@ export default createEndpoint({
     accessOtros: z.string().optional(),
     purchaseLevel: z.string().optional(),
     costCenters: z.array(z.string()).optional(),
-    maxApprovalAmount: z.number().optional(),
+    /** null = quitar la excepción personal. */
+    maxApprovalAmount: z.number().nullable().optional(),
+    /** Motivo de la excepción personal de tope (A2). Sin motivo, manda la tabla de topes. '' lo quita. */
+    topeMotivo: z.string().max(200).optional(),
     visiblePages: z.array(z.string()).optional(),
     dashboardWidgets: z.array(z.string()).optional(),
     hiddenFromChat: z.boolean().optional(),
@@ -44,6 +47,16 @@ export default createEndpoint({
     // no hay una opción real de "vaciar" estos selects en la UI.
     const orUndef = (v?: string) => (v === '' ? undefined : v);
 
+    // La excepción personal de tope cambia cuánto dinero aprueba alguien: solo la pone o la quita un Owner o un Socio.
+    let tocaExcepcion = input.topeMotivo !== undefined || input.maxApprovalAmount === null;
+    if (!tocaExcepcion && input.maxApprovalAmount !== undefined) {
+      const antes = await Users.findOne({ id: input.id, fields: ['maxApprovalAmount', 'topeMotivo'] as never }) as unknown as { maxApprovalAmount?: number | null; topeMotivo?: string | null } | null;
+      tocaExcepcion = !!antes?.topeMotivo?.trim() && Number(antes.maxApprovalAmount ?? NaN) !== input.maxApprovalAmount;
+    }
+    if (tocaExcepcion && u.role !== 'Owner' && u.role !== 'Socio') {
+      throw new ZiteError({ code: 'FORBIDDEN', message: 'La excepción personal de tope la cambia un Owner o un Socio.' });
+    }
+
     await Users.update({
       id: input.id,
       record: {
@@ -59,6 +72,7 @@ export default createEndpoint({
         purchaseLevel: orUndef(input.purchaseLevel),
         costCenters: input.costCenters,
         maxApprovalAmount: input.maxApprovalAmount,
+        ...(input.topeMotivo !== undefined ? { topeMotivo: input.topeMotivo.trim() || null } : {}),
         visiblePages: input.visiblePages,
         dashboardWidgets: input.dashboardWidgets,
         hiddenFromChat: input.hiddenFromChat,

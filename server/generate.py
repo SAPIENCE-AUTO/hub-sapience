@@ -113,6 +113,13 @@ EXTRA_COLUMNS = {
     # migración sobre la tabla ya existente vive en
     # server/scripts/add-board-column-export-label.ts (ALTER TABLE, no se ejecuta sola).
     'BoardColumns': [('exportLabel', 'export_label', 'text', 'text')],
+    # Órdenes de compra, aprobaciones (dic 2026): el tope de cada quien sale de la tabla topes_aprobacion (área × nivel, ver
+    # EXTRA_TABLES). `maxApprovalAmount` de Users, que ya existía, pasa a ser una EXCEPCIÓN personal y solo cuenta si trae su
+    # motivo en `topeMotivo` (por ejemplo, alguien que aprueba en todas las áreas, o la cuenta de prueba en $0).
+    # `userId` de Suppliers marca que ese proveedor es una persona del equipo: así quien recibe el dinero nunca aprueba su
+    # propia ODC. El ALTER real vive en server/scripts/add-odc-aprobaciones.ts (no se ejecuta solo).
+    'Users': [('topeMotivo', 'tope_motivo', 'text', 'text')],
+    'Suppliers': [('userId', 'user_id', 'uuid', 'link', dict(target='users'))],
     # Vínculo Proyecto↔Deal con permisos granulares (sep 2026): vincular un
     # proyecto a un deal (para ver su presupuesto por rubro) pasó a ser una
     # acción manual y exclusiva de Sergio (ver linkProjectDeal.ts) — al
@@ -702,6 +709,55 @@ EXTRA_TABLES = {
         many={},
         name='BolsaDeals',
     ),
+    # Topes de aprobación de ODC por área y nivel (dic 2026): una fila por área × rol del usuario (Owner, Socio, Head, Líder,
+    # Coordinador, Analista). `monto` null = sin límite; 0 = no aprueba (crea y manda a aprobación). Reemplaza a la vieja
+    # approval_limits de Zite, que buscaba un nivel («Aprobador») que su propia tabla no tenía y nunca se aplicó. Se edita en
+    # Configuración. El CREATE real y los montos de arranque viven en server/scripts/add-odc-aprobaciones.ts.
+    'TopesAprobacion': dict(
+        table='topes_aprobacion',
+        cols=[
+            dict(prop='id', col='id', pg='uuid', kind='text', extra='pk'),
+            dict(prop='area', col='area', pg='text', kind='text', extra=None),
+            dict(prop='rol', col='rol', pg='text', kind='text', extra=None),
+            dict(prop='monto', col='monto', pg='numeric(14,2)', kind='number', extra=None),
+            dict(prop='updatedBy', col='updated_by', pg='text', kind='text', extra=None),
+            dict(prop='createdAt', col='created_at', pg='timestamptz', kind='datetime', extra='now'),
+            dict(prop='updatedAt', col='updated_at', pg='timestamptz', kind='datetime', extra='now'),
+        ],
+        checks=[
+            "  constraint topes_aprobacion_area_chk check (\"area\" in ('Reclutamiento e Incentivos', 'Logística', 'Moderaciones', 'Management', 'Otros'))",
+            "  constraint topes_aprobacion_rol_chk check (\"rol\" in ('Owner', 'Socio', 'Head', 'Líder', 'Coordinador', 'Analista'))",
+            "  constraint topes_aprobacion_monto_chk check (\"monto\" is null or \"monto\" >= 0)",
+        ],
+        notes=[],
+        many={},
+        name='TopesAprobacion',
+    ),
+    # Papelera de ODC (dic 2026): borrar una ODC guarda aquí una copia completa (la ODC y sus líneas) antes de quitarla, y desde
+    # aquí se puede regresar con el mismo id y número. Solo se borran ODC sin factura, sin pago y nunca mandadas (ver
+    # src/lib/compras/odcReglas.ts), así que nada más apunta a ellas. Sin enlace a purchase_orders a propósito: la ODC ya no está.
+    # El CREATE real vive en server/scripts/add-odc-aprobaciones.ts.
+    'OdcPapelera': dict(
+        table='odc_papelera',
+        cols=[
+            dict(prop='id', col='id', pg='uuid', kind='text', extra='pk'),
+            dict(prop='poId', col='po_id', pg='uuid', kind='text', extra=None),
+            dict(prop='poNumber', col='po_number', pg='text', kind='text', extra=None),
+            dict(prop='datos', col='datos', pg='jsonb', kind='json', extra=None),
+            dict(prop='lineas', col='lineas', pg='jsonb', kind='json', extra=None),
+            dict(prop='borradaPor', col='borrada_por', pg='text', kind='text', extra=None),
+            dict(prop='borradaEn', col='borrada_en', pg='timestamptz', kind='datetime', extra='now'),
+            dict(prop='restauradaEn', col='restaurada_en', pg='timestamptz', kind='datetime', extra=None),
+            dict(prop='createdAt', col='created_at', pg='timestamptz', kind='datetime', extra='now'),
+            dict(prop='updatedAt', col='updated_at', pg='timestamptz', kind='datetime', extra='now'),
+        ],
+        checks=[
+            "  constraint odc_papelera_datos_chk check (\"datos\" is not null)",
+        ],
+        notes=[],
+        many={},
+        name='OdcPapelera',
+    ),
 }
 canon.update(EXTRA_TABLES)
 
@@ -852,6 +908,10 @@ create index on deal_pilares (pilar_id);
 create unique index bolsas_nombre_uniq on bolsas (lower(trim(nombre)));
 create unique index bolsa_deals_deal_uniq on bolsa_deals (deal_id);
 create index on bolsa_deals (bolsa_id);
+-- topes de aprobación: una fila por área y nivel. Papelera de ODC: se busca por ODC. Proveedor ligado a una persona del equipo.
+create unique index topes_aprobacion_area_rol_uniq on topes_aprobacion (area, rol);
+create index on odc_papelera (po_id);
+create index on suppliers (user_id);
 create index on collection_processes (client_entity_id);
 -- facturas por deal (nov 2026): se listan por deal, y un folio fiscal (UUID del
 -- CFDI) identifica UNA sola factura — parcial, para que las que aún no lo tienen

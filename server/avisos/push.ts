@@ -103,6 +103,8 @@ export interface Aviso {
   etiqueta: string;
   /** Al tocarlo: abrir esta conversación o canal del chat. */
   canalDelChat?: string;
+  /** Al tocarlo: abrir esta página del Hub (por ejemplo una ODC por aprobar). Solo rutas internas, que empiezan con «/». */
+  ruta?: string;
   /** Mostrarlo aunque el Hub esté a la vista (la prueba). Si no, con el Hub a la vista avisa el propio Hub. */
   siempre?: boolean;
 }

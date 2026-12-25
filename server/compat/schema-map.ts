@@ -33,6 +33,7 @@ export const SCHEMA: Record<string, TableDef> = {
       widgetLayout: { col: 'widget_layout', kind: 'text' },
       activeChannel: { col: 'active_channel', kind: 'text' },
       cotizacionRubros: { col: 'cotizacion_rubros', kind: 'array' },
+      topeMotivo: { col: 'tope_motivo', kind: 'text' },
       createdAt: { col: 'created_at', kind: 'datetime' },
       updatedAt: { col: 'updated_at', kind: 'datetime' }
     },
@@ -156,6 +157,7 @@ export const SCHEMA: Record<string, TableDef> = {
       country: { col: 'country', kind: 'text' },
       accessToken: { col: 'access_token', kind: 'text' },
       portalPassword: { col: 'portal_password', kind: 'text' },
+      userId: { col: 'user_id', kind: 'link', target: 'users' },
       createdAt: { col: 'created_at', kind: 'datetime' },
       updatedAt: { col: 'updated_at', kind: 'datetime' }
     },
@@ -1048,6 +1050,33 @@ export const SCHEMA: Record<string, TableDef> = {
       bolsa: { col: 'bolsa_id', kind: 'link', target: 'bolsas' },
       deal: { col: 'deal_id', kind: 'link', target: 'deals' },
       rol: { col: 'rol', kind: 'text' },
+      createdAt: { col: 'created_at', kind: 'datetime' },
+      updatedAt: { col: 'updated_at', kind: 'datetime' }
+    },
+  },
+  TopesAprobacion: {
+    table: 'topes_aprobacion',
+    fields: {
+      id: { col: 'id', kind: 'text' },
+      area: { col: 'area', kind: 'text' },
+      rol: { col: 'rol', kind: 'text' },
+      monto: { col: 'monto', kind: 'number' },
+      updatedBy: { col: 'updated_by', kind: 'text' },
+      createdAt: { col: 'created_at', kind: 'datetime' },
+      updatedAt: { col: 'updated_at', kind: 'datetime' }
+    },
+  },
+  OdcPapelera: {
+    table: 'odc_papelera',
+    fields: {
+      id: { col: 'id', kind: 'text' },
+      poId: { col: 'po_id', kind: 'text' },
+      poNumber: { col: 'po_number', kind: 'text' },
+      datos: { col: 'datos', kind: 'json' },
+      lineas: { col: 'lineas', kind: 'json' },
+      borradaPor: { col: 'borrada_por', kind: 'text' },
+      borradaEn: { col: 'borrada_en', kind: 'datetime' },
+      restauradaEn: { col: 'restaurada_en', kind: 'datetime' },
       createdAt: { col: 'created_at', kind: 'datetime' },
       updatedAt: { col: 'updated_at', kind: 'datetime' }
     },

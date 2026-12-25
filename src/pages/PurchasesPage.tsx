@@ -24,7 +24,19 @@ import { useRealtimePurchaseOrders } from '@/hooks/useRealtimePurchaseOrders';
 import { CATEGORIES } from '../lib/constants';
 import { fmtCurrency } from '../lib/format';
 
+import type { MiAprobacionOdc } from '../lib/compras/topes';
 type PO = GetPurchaseOrdersOutputType['pos'][0];
+type MiAprobacion = MiAprobacionOdc;
+
+/** Encabezado: cuánto apruebas y en qué áreas (A1, A2, A5). */
+function resumenMiTope(mi: MiAprobacion | undefined, nivel: string, areas: string[]): string {
+  if (!mi) return areas.length ? `Nivel ${nivel}, áreas: ${areas.join(', ')}` : `Nivel ${nivel}`;
+  if (mi.libertadTotal) return 'Apruebas cualquier ODC, sin límite.';
+  const conTope = Object.entries(mi.topes).filter(([, t]) => t.monto === null || t.monto > 0);
+  if (conTope.length === 0) return areas.length ? `Creas ODC de ${areas.join(', ')} y las mandas a aprobación.` : 'Creas ODC y las mandas a aprobación.';
+  const partes = conTope.map(([a, t]) => `${a} ${t.monto === null ? 'sin límite' : `hasta ${fmtCurrency(t.monto)}`}`);
+  return `Apruebas: ${partes.join(', ')}. Lo que pase de ahí le llega a quien sigue.`;
+}
 type Supplier = GetPurchaseOrdersOutputType['suppliers'][0];
 
 const POST_APPROVAL = ['Aprobada', 'Factura recibida', 'Factura validada', 'Pago programado', 'Pagada'];
@@ -308,7 +320,7 @@ function FloatingBar({ selectedIds, pos, canApprove, onDelete, onApprove, onSubm
 }) {
   const selected = pos.filter(p => selectedIds.has(p.id));
   const noPdfCount = selected.filter(p => !p.pdfUrl && p.status !== 'Borrador' && p.status !== 'Enviada a aprobación').length;
-  const approvableCount = selected.filter(p => p.status === 'Enviada a aprobación').length;
+  const approvableCount = selected.filter(p => p.status === 'Enviada a aprobación' && p.aprobacion?.puedo !== false).length;
   const submittableCount = selected.filter(p => p.status === 'Borrador' && !p.readOnly).length;
   const emailableCount = selected.filter(p => POST_APPROVAL.includes(p.enrichedStatus ?? p.status ?? '') && p.hasPdf).length;
   const [generatingPdfs, setGeneratingPdfs] = useState(false);
@@ -466,6 +478,7 @@ export default function PurchasesPage() {
   const [loading, setLoading] = useState(true);
   const [userLevel, setUserLevel] = useState('Creador');
   const [userCostCenters, setUserCostCenters] = useState<string[]>([]);
+  const [miAprobacion, setMiAprobacion] = useState<MiAprobacion | undefined>(undefined);
   const [activeTab, setActiveTab] = useState<'en_proceso' | 'aprobadas' | 'pending' | 'canceladas'>('en_proceso');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -493,7 +506,14 @@ export default function PurchasesPage() {
     try {
       const d = await getPurchaseOrders({});
       setPos(d.pos); setSuppliers(d.suppliers); setBillingEntities(d.billingEntities);
-      setUserLevel(d.userLevel); setUserCostCenters(d.userCostCenters);
+      setUserLevel(d.userLevel); setUserCostCenters(d.userCostCenters); setMiAprobacion(d.miAprobacion);
+      // Desde el aviso del celular (A4): /admin/ordenes?abrir=<id> abre esa ODC.
+      const abrir = new URLSearchParams(window.location.search).get('abrir');
+      if (abrir) {
+        const encontrada = (d.pos as PO[]).find(p => p.id === abrir);
+        if (encontrada) { setDetailPO(encontrada); if (encontrada.status === 'Enviada a aprobación') setActiveTab('pending'); }
+        window.history.replaceState(null, '', window.location.pathname);
+      }
     } catch { toast.error('Error al cargar las OCs'); }
     setLoading(false);
     clearSelection();
@@ -511,6 +531,7 @@ export default function PurchasesPage() {
         setPos(d.pos);
         setUserLevel(d.userLevel);
         setUserCostCenters(d.userCostCenters);
+        setMiAprobacion(d.miAprobacion);
       }).catch(() => { /* silent */ });
     },
   });
@@ -524,6 +545,7 @@ export default function PurchasesPage() {
         setPos(d.pos);
         setUserLevel(d.userLevel);
         setUserCostCenters(d.userCostCenters);
+        setMiAprobacion(d.miAprobacion);
       } catch { /* silent */ }
     };
     const id = setInterval(poll, 300000);
@@ -532,7 +554,10 @@ export default function PurchasesPage() {
 
   useEffect(() => { clearSelection(); setApprovedStatusFilter(''); }, [search, categoryFilter, projectFilter, origenFilter, activeTab]);
 
-  const canApprove = userLevel === 'Aprobador' || userLevel === 'Finanzas' || userLevel === 'Socios';
+  // Aprueba quien tiene tope en alguna de sus áreas (tabla de topes o excepción personal, ver src/lib/compras/topes.ts).
+  const canApprove = miAprobacion
+    ? miAprobacion.libertadTotal || Object.values(miAprobacion.topes).some(t => t.monto === null || t.monto > 0)
+    : userLevel === 'Aprobador' || userLevel === 'Finanzas' || userLevel === 'Socios';
   const canCreate = userLevel !== 'Visor';
   const isSocios = userLevel === 'Socios';
 
@@ -569,8 +594,10 @@ export default function PurchasesPage() {
   const porEnviar = useMemo(() => postApproval.filter(p => !p.emailSentAt).sort(sortByDate), [postApproval]);
   const enviadasProveedor = useMemo(() => postApproval.filter(p => !!p.emailSentAt).sort(sortByDate), [postApproval]);
   // Pending approver tab
-  const pendingApproval = useMemo(() => baseFiltered.filter(p => p.status === 'Enviada a aprobación'), [baseFiltered]);
-  const pendingCount = useMemo(() => pos.filter(p => p.status === 'Enviada a aprobación').length, [pos]);
+  // Primero las que tú puedes aprobar; el número de la pestaña cuenta solo esas.
+  const pendingApproval = useMemo(() => baseFiltered.filter(p => p.status === 'Enviada a aprobación')
+    .sort((a, b) => Number(b.aprobacion?.puedo !== false) - Number(a.aprobacion?.puedo !== false)), [baseFiltered]);
+  const pendingCount = useMemo(() => pos.filter(p => p.status === 'Enviada a aprobación' && p.aprobacion?.puedo !== false).length, [pos]);
   // Canceladas
   const canceladas = useMemo(() => baseFiltered.filter(p => p.status === 'Cancelada'), [baseFiltered]);
   const canceladasCount = useMemo(() => pos.filter(p => p.status === 'Cancelada').length, [pos]);
@@ -632,7 +659,7 @@ export default function PurchasesPage() {
   };
 
   const handleBulkApprove = async () => {
-    const targets = pos.filter(p => selectedIds.has(p.id) && p.status === 'Enviada a aprobación');
+    const targets = pos.filter(p => selectedIds.has(p.id) && p.status === 'Enviada a aprobación' && p.aprobacion?.puedo !== false);
     try {
       await Promise.all(targets.map(p => approvePurchaseOrder({ id: p.id })));
       toast.success(`${targets.length} OC(s) aprobada(s)`);
@@ -643,8 +670,9 @@ export default function PurchasesPage() {
   const handleBulkSubmit = async () => {
     const targets = pos.filter(p => selectedIds.has(p.id) && p.status === 'Borrador' && !p.readOnly);
     try {
-      await Promise.all(targets.map(p => submitPurchaseOrder({ id: p.id })));
-      toast.success(`${targets.length} OC(s) enviada(s) a aprobación`);
+      const res = await Promise.all(targets.map(p => submitPurchaseOrder({ id: p.id })));
+      const aprueban = [...new Set(res.flatMap((r: { aprueban?: string[] }) => r?.aprueban ?? []))];
+      toast.success(`${targets.length} OC(s) enviada(s) a aprobación${aprueban.length ? `. Les llegó aviso a: ${aprueban.join(', ')}` : ''}`);
       await load();
     } catch (e: unknown) { toast.error((e as Error).message ?? 'Error al enviar algunas OCs'); await load(); }
   };
@@ -697,7 +725,7 @@ export default function PurchasesPage() {
           </div>
           <div>
             <h1 className="text-lg font-bold">Órdenes de Compra</h1>
-            <p className="text-xs text-muted-foreground">Nivel: <span className="font-medium text-foreground">{userLevel}</span>{userCostCenters.length > 0 && ` · ${userCostCenters.join(', ')}`}</p>
+            <p className="text-xs text-muted-foreground">{resumenMiTope(miAprobacion, userLevel, userCostCenters)}</p>
           </div>
         </div>
         {canCreate && <Button onClick={openNew} className="gap-1.5"><Plus className="w-4 h-4" /> Nueva OC</Button>}
@@ -881,7 +909,7 @@ export default function PurchasesPage() {
       {/* Form sheet */}
       <POFormSheet open={formOpen} onClose={() => setFormOpen(false)} onSaved={load}
         po={editingPO} suppliers={suppliers} userCostCenters={userCostCenters}
-        billingEntities={billingEntities}
+        billingEntities={billingEntities} miAprobacion={miAprobacion} userEmail={user?.email ?? ''}
       />
 
       {/* Approve confirm */}

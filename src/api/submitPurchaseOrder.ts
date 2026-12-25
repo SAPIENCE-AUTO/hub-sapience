@@ -1,16 +1,18 @@
 import { z } from 'zod';
 import { createEndpoint, PurchaseOrders, PoLineItems, PoAuditLog, ZiteError } from '../../server/compat';
 import { publishEvent } from '../lib/ably';
+import { avisarQuienSigue, cargarContexto } from '../serverUtils/compras/aprobacion';
 
 export default createEndpoint({
   authenticated: true,
   description: 'Submit a purchase order for approval (Borrador → Enviada a aprobación)',
   inputSchema: z.object({ id: z.string() }),
-  outputSchema: z.object({ success: z.boolean() }),
+  // aprueban: a quién le llegó el aviso (A4). Vacío si nadie con tope suficiente la puede aprobar.
+  outputSchema: z.object({ success: z.boolean(), aprueban: z.array(z.string()).optional() }),
   execute: async ({ input, context }) => {
     const level = context.user!.purchaseLevel ?? 'Creador';
 
-    const po = await PurchaseOrders.findOne({ id: input.id, fields: ['status', 'createdBy', 'supplierName', 'totalAmount', 'poNumber'] });
+    const po = await PurchaseOrders.findOne({ id: input.id, fields: ['status', 'createdBy', 'supplierName', 'totalAmount', 'currency', 'category', 'poNumber'] });
     if (!po) throw new ZiteError({ code: 'NOT_FOUND', message: 'Orden de compra no encontrada' });
     if (po.status !== 'Borrador') throw new ZiteError({ code: 'BAD_REQUEST', message: 'Solo se pueden enviar OCs en estatus Borrador' });
 
@@ -41,6 +43,15 @@ export default createEndpoint({
     });
 
     try { await publishEvent('purchases:global', 'po.changed', { id: input.id, action: 'submitted', senderEmail: context.user!.email, timestamp: new Date().toISOString() }); } catch { /* silent */ }
-    return { success: true };
+
+    // A4: le llega al celular a quien sigue con tope suficiente en esa área. Si esto falla, la ODC ya quedó enviada igual.
+    let aprueban: string[] = [];
+    try {
+      const ctx = await cargarContexto([po.currency]);
+      aprueban = await avisarQuienSigue({ ...po, id: input.id }, ctx, context.user!.email);
+    } catch (err) {
+      console.warn('[odc] no se pudo calcular a quién le toca aprobar:', (err as Error).message);
+    }
+    return { success: true, aprueban };
   },
 });

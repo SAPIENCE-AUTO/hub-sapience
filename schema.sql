@@ -44,6 +44,7 @@ create table users (
   widget_layout                 text,
   active_channel                text,
   cotizacion_rubros             text[],
+  tope_motivo                   text,
   created_at                    timestamptz not null default now(),
   updated_at                    timestamptz not null default now(),
   constraint users_role_chk check ("role" is null or "role" in ('Owner', 'Socio', 'Head', 'Líder', 'Coordinador', 'Analista')),
@@ -111,33 +112,6 @@ create trigger recruitment_rows_set_updated before update on recruitment_rows fo
 -- una enumeración real, es un log de lo que se ha escrito. No falló al cargar
 -- porque los valores existentes ya calzaban, pero el primer status nuevo que
 -- escriba un reclutador habría rebotado en producción sin explicación aparente.
-
--- ─── Suppliers ─────────────────────────────────────────────────
-create table suppliers (
-  id                            uuid primary key default gen_random_uuid(),
-  supplier_name                 text,
-  tax_id                        text,
-  contact_name                  text,
-  email                         text,
-  phone                         text,
-  bank_name                     text,
-  bank_account                  text,
-  notes                         text,
-  categories                    text[],
-  identifier                    text,
-  address                       text,
-  tax_regime                    text,
-  person_type                   text,
-  country                       text,
-  access_token                  text,
-  portal_password               text,
-  created_at                    timestamptz not null default now(),
-  updated_at                    timestamptz not null default now(),
-  constraint suppliers_categories_chk check ("categories" is null or "categories" <@ array['Reclutamiento e Incentivos', 'Logística', 'Moderaciones', 'Management', 'Otros', 'RECLUTAMIENTO', 'MODERADORES']::text[]),
-  constraint suppliers_tax_regime_chk check ("tax_regime" is null or "tax_regime" in ('General de Ley Personas Morales', 'RESICO', 'Régimen de Incorporación Fiscal', 'Actividades Empresariales y Profesionales', 'Sueldos y Salarios', 'Arrendamiento', 'Sin obligaciones fiscales', 'Otro', 'Persona Física con Actividad Empresarial')),
-  constraint suppliers_person_type_chk check ("person_type" is null or "person_type" in ('Física', 'Moral'))
-);
-create trigger suppliers_set_updated before update on suppliers for each row execute function set_updated_at();
 
 -- ─── Purchase Orders ───────────────────────────────────────────
 create table purchase_orders (
@@ -615,6 +589,37 @@ create table bolsas (
 );
 create trigger bolsas_set_updated before update on bolsas for each row execute function set_updated_at();
 
+-- ─── TopesAprobacion ───────────────────────────────────────────
+create table topes_aprobacion (
+  id                            uuid primary key default gen_random_uuid(),
+  area                          text,
+  rol                           text,
+  monto                         numeric(14,2),
+  updated_by                    text,
+  created_at                    timestamptz not null default now(),
+  updated_at                    timestamptz not null default now(),
+  constraint topes_aprobacion_area_chk check ("area" in ('Reclutamiento e Incentivos', 'Logística', 'Moderaciones', 'Management', 'Otros')),
+  constraint topes_aprobacion_rol_chk check ("rol" in ('Owner', 'Socio', 'Head', 'Líder', 'Coordinador', 'Analista')),
+  constraint topes_aprobacion_monto_chk check ("monto" is null or "monto" >= 0)
+);
+create trigger topes_aprobacion_set_updated before update on topes_aprobacion for each row execute function set_updated_at();
+
+-- ─── OdcPapelera ───────────────────────────────────────────────
+create table odc_papelera (
+  id                            uuid primary key default gen_random_uuid(),
+  po_id                         uuid,
+  po_number                     text,
+  datos                         jsonb,
+  lineas                        jsonb,
+  borrada_por                   text,
+  borrada_en                    timestamptz not null default now(),
+  restaurada_en                 timestamptz,
+  created_at                    timestamptz not null default now(),
+  updated_at                    timestamptz not null default now(),
+  constraint odc_papelera_datos_chk check ("datos" is not null)
+);
+create trigger odc_papelera_set_updated before update on odc_papelera for each row execute function set_updated_at();
+
 -- ─── CRM Items ─────────────────────────────────────────────────
 create table crm_items (
   id                            uuid primary key default gen_random_uuid(),
@@ -634,6 +639,34 @@ create table crm_items (
   constraint crm_items_status_chk check ("status" is null or "status" in ('Prospecto', 'Propuesta enviada', 'Negociación', 'Ganado', 'Perdido'))
 );
 create trigger crm_items_set_updated before update on crm_items for each row execute function set_updated_at();
+
+-- ─── Suppliers ─────────────────────────────────────────────────
+create table suppliers (
+  id                            uuid primary key default gen_random_uuid(),
+  supplier_name                 text,
+  tax_id                        text,
+  contact_name                  text,
+  email                         text,
+  phone                         text,
+  bank_name                     text,
+  bank_account                  text,
+  notes                         text,
+  categories                    text[],
+  identifier                    text,
+  address                       text,
+  tax_regime                    text,
+  person_type                   text,
+  country                       text,
+  access_token                  text,
+  portal_password               text,
+  user_id                       uuid references users(id) on delete set null,
+  created_at                    timestamptz not null default now(),
+  updated_at                    timestamptz not null default now(),
+  constraint suppliers_categories_chk check ("categories" is null or "categories" <@ array['Reclutamiento e Incentivos', 'Logística', 'Moderaciones', 'Management', 'Otros', 'RECLUTAMIENTO', 'MODERADORES']::text[]),
+  constraint suppliers_tax_regime_chk check ("tax_regime" is null or "tax_regime" in ('General de Ley Personas Morales', 'RESICO', 'Régimen de Incorporación Fiscal', 'Actividades Empresariales y Profesionales', 'Sueldos y Salarios', 'Arrendamiento', 'Sin obligaciones fiscales', 'Otro', 'Persona Física con Actividad Empresarial')),
+  constraint suppliers_person_type_chk check ("person_type" is null or "person_type" in ('Física', 'Moral'))
+);
+create trigger suppliers_set_updated before update on suppliers for each row execute function set_updated_at();
 
 -- ─── Invoices ──────────────────────────────────────────────────
 create table invoices (
@@ -1270,6 +1303,10 @@ create index on deal_pilares (pilar_id);
 create unique index bolsas_nombre_uniq on bolsas (lower(trim(nombre)));
 create unique index bolsa_deals_deal_uniq on bolsa_deals (deal_id);
 create index on bolsa_deals (bolsa_id);
+-- topes de aprobación: una fila por área y nivel. Papelera de ODC: se busca por ODC. Proveedor ligado a una persona del equipo.
+create unique index topes_aprobacion_area_rol_uniq on topes_aprobacion (area, rol);
+create index on odc_papelera (po_id);
+create index on suppliers (user_id);
 create index on collection_processes (client_entity_id);
 -- facturas por deal (nov 2026): se listan por deal, y un folio fiscal (UUID del
 -- CFDI) identifica UNA sola factura — parcial, para que las que aún no lo tienen

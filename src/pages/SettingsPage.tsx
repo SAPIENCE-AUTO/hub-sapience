@@ -29,6 +29,7 @@ import { COST_CENTERS } from '../lib/constants';
 import { fmtCurrency } from '../lib/format';
 import NavPreviewDialog from '../components/NavPreviewDialog';
 import ActivityTab from '../components/settings/ActivityTab';
+import TopesAprobacionTab from '../components/compras/TopesAprobacionTab';
 
 type UserRecord = GetUsersOutputType['users'][0];
 type LimitRecord = GetApprovalLimitsOutputType['limits'][0];
@@ -97,6 +98,7 @@ function UserEditSheet({
   const [accessOtros, setAccessOtros] = useState('Sin acceso');
   const [purchaseLevel, setPurchaseLevel] = useState('');
   const [maxApprovalAmount, setMaxApprovalAmount] = useState('');
+  const [topeMotivo, setTopeMotivo] = useState('');
   const [costCenters, setCostCenters] = useState<string[]>([]);
   const [useGlobalPages, setUseGlobalPages] = useState(true);
   const [visiblePages, setVisiblePages] = useState<string[]>([]);
@@ -121,6 +123,7 @@ function UserEditSheet({
     setAccessOtros(user.accessOtros ?? 'Sin acceso');
     setPurchaseLevel(user.purchaseLevel ?? '');
     setMaxApprovalAmount(user.maxApprovalAmount != null ? String(user.maxApprovalAmount) : '');
+    setTopeMotivo(user.topeMotivo ?? '');
     setCostCenters(user.costCenters ?? []);
     const pages = user.visiblePages ?? [];
     setUseGlobalPages(pages.length === 0);
@@ -151,6 +154,9 @@ function UserEditSheet({
     try {
       const parsedMax = maxApprovalAmount.trim() !== '' && !isNaN(parseFloat(maxApprovalAmount))
         ? parseFloat(maxApprovalAmount) : undefined;
+      // La excepción personal de tope (monto + motivo) solo la cambia un Owner o un Socio: se manda solo si cambió.
+      const motivoCambio = topeMotivo.trim() !== (user.topeMotivo ?? '').trim();
+      const quitarMonto = parsedMax === undefined && user.maxApprovalAmount != null && maxApprovalAmount.trim() === '';
       const pagesToSave = useGlobalPages ? [] : visiblePages;
       const widgetsToSave = useAllWidgets ? [] : dashboardWidgets;
       await updateUser({
@@ -158,7 +164,8 @@ function UserEditSheet({
         firstName: firstName.trim() || undefined,
         lastName: lastName.trim() || undefined,
         role, departamento, accessComercial, accessOperacion, accessAdmin, accessFinanzas, accessOtros,
-        purchaseLevel, costCenters, maxApprovalAmount: parsedMax, visiblePages: pagesToSave,
+        purchaseLevel, costCenters, maxApprovalAmount: quitarMonto ? null : parsedMax, visiblePages: pagesToSave,
+        ...(motivoCambio ? { topeMotivo: topeMotivo.trim() } : {}),
         dashboardWidgets: widgetsToSave,
         hiddenFromChat,
         cotizacionRubros,
@@ -170,12 +177,13 @@ function UserEditSheet({
         lastName: lastName.trim() || undefined,
         role, departamento, accessComercial, accessOperacion, accessAdmin, accessFinanzas, accessOtros,
         purchaseLevel, costCenters, maxApprovalAmount: parsedMax, visiblePages: pagesToSave,
+        topeMotivo: topeMotivo.trim() || undefined,
         dashboardWidgets: widgetsToSave,
         hiddenFromChat,
         cotizacionRubros,
       } as any);
       onClose();
-    } catch { toast.error('Error al guardar'); }
+    } catch (e) { toast.error((e as Error).message || 'Error al guardar'); }
     setSaving(false);
   };
 
@@ -312,19 +320,31 @@ function UserEditSheet({
                 </Select>
               </div>
 
-              {/* Monto máximo */}
+              {/* Excepción personal de tope (A2): reemplaza a la tabla de topes en todas sus áreas, solo si trae motivo */}
               <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-foreground/80">Monto máximo personal</span>
+                <span className="text-sm font-medium text-foreground/80">Excepción personal de tope</span>
                 <div className="relative w-40">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground pointer-events-none">$</span>
                   <Input
                     type="number" min={0}
                     className="h-8 text-xs pl-6 w-40"
-                    placeholder="Sin límite"
+                    placeholder="Sin excepción"
                     value={maxApprovalAmount}
                     onChange={e => setMaxApprovalAmount(e.target.value)}
                   />
                 </div>
+              </div>
+              <div className="space-y-1">
+                <Input
+                  className="h-8 text-xs"
+                  placeholder="Motivo de la excepción (sin motivo, manda la tabla de topes)"
+                  value={topeMotivo}
+                  maxLength={200}
+                  onChange={e => setTopeMotivo(e.target.value)}
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  Con motivo, este monto reemplaza a la tabla de topes en todas sus áreas. Lo cambia un Owner o un Socio.
+                </p>
               </div>
 
               {/* Centros de costo */}
@@ -1256,8 +1276,8 @@ function ApprovalLimitsTab() {
     <div>
       <div className="flex items-center justify-between px-6 py-4 border-b border-border">
         <div>
-          <p className="text-sm font-semibold">Límites de aprobación por rubro</p>
-          <p className="text-xs text-muted-foreground">Define el monto máximo que cada nivel puede aprobar por centro de costo</p>
+          <p className="text-sm font-semibold">Límites de aprobación de gastos</p>
+          <p className="text-xs text-muted-foreground">El monto máximo que cada nivel aprueba en gastos, por centro de costo. Las órdenes de compra usan la tabla de arriba.</p>
         </div>
         <Button size="sm" className="gap-1.5" onClick={() => { setEditingLimit(null); setDialogOpen(true); }}>
           <Plus className="w-3.5 h-3.5" /> Agregar límite
@@ -1903,6 +1923,9 @@ export default function SettingsPage() {
         </TabsContent>
 
         <TabsContent value="limites">
+          <div className="bg-card border border-border rounded-xl overflow-hidden mb-6">
+            <TopesAprobacionTab />
+          </div>
           <div className="bg-card border border-border rounded-xl overflow-hidden">
             <ApprovalLimitsTab />
           </div>
