@@ -19,7 +19,7 @@ import {
   PiColumnsDuotone, PiSparkleDuotone, PiCompassDuotone, PiKanbanDuotone, PiUserFocusDuotone, PiMicrophoneDuotone,
   PiBuildingsDuotone, PiShoppingCartDuotone, PiTruckDuotone, PiCreditCardDuotone, PiHandCoinsDuotone, PiBankDuotone,
   PiInvoiceDuotone, PiCoinsDuotone, PiReceiptDuotone, PiWalletDuotone, PiChartPieSliceDuotone, PiChartLineUpDuotone,
-  PiSquaresFourDuotone, PiTableDuotone, PiGearSixDuotone, PiCloudArrowUpDuotone,
+  PiSquaresFourDuotone, PiTableDuotone, PiGearSixDuotone, PiCloudArrowUpDuotone, PiPiggyBankDuotone, PiUsersFourDuotone,
 } from 'react-icons/pi';
 import hubMark from '../assets/hub-mark.svg';
 import { useProject } from '../context/ProjectContext';
@@ -36,6 +36,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { isPageVisible, ROUTE_TO_PAGE_KEY } from '../lib/pageVisibility';
 import { TABLERO_EMAILS } from '../lib/tablero/acceso';
 import { COBRANZA_TAMBIEN_PARA } from '../lib/cobranza/acceso';
+import { VEN_MIS_PAGOS, VEN_PAGOS_EQUIPO } from '@/lib/cuentas/reglas';
 import { BUSCADOR_SOLO_PARA } from '../lib/busqueda/acceso';
 import { useActivityTracker } from '../hooks/useActivityTracker';
 import PendingSavesBar from './PendingSavesBar';
@@ -123,6 +124,7 @@ export const NAV_SECTIONS: NavSection[] = [
     roles: ALL_ROLES,
     items: [
       { to: '/mis-pendientes', icon: PiListChecksDuotone, label: 'Mis Pendientes', emails: ['sergio@sapience.com.mx'] },
+      { to: '/mis-pagos', icon: PiPiggyBankDuotone, label: 'Mis pagos', emails: VEN_MIS_PAGOS },
     ],
   },
   {
@@ -183,6 +185,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { to: '/admin/proveedores', icon: PiTruckDuotone, label: 'Proveedores' },
       { to: '/admin/pagos',       icon: PiCreditCardDuotone, label: 'Pagos a proveedores' },
       { to: '/admin/pagos-management', icon: PiHandCoinsDuotone, label: 'Pagos de management', emails: ['sergio@sapience.com.mx'] },
+      { to: '/admin/pagos-equipo', icon: PiUsersFourDuotone, label: 'Pagos del equipo', emails: VEN_PAGOS_EQUIPO },
       { to: '/admin/facturas-proveedores', icon: PiInvoiceDuotone, label: 'Facturas de proveedores' },
       { to: '/admin/cobranza',    icon: PiCoinsDuotone, label: 'Cobranza', roles: ['Owner'], purchaseLevels: ['Finanzas'], emails: [...COBRANZA_TAMBIEN_PARA] },
       { to: '/admin/gastos',      icon: PiReceiptDuotone, label: 'Comprobación de gastos' },

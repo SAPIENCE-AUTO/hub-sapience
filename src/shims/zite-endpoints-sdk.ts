@@ -396,6 +396,14 @@ export const regresarOdcDePapelera = (input?: any): Promise<any> => call('regres
 export const withdrawPurchaseOrder = (input?: any): Promise<any> => call('withdrawPurchaseOrder', input);
 export const getOdcFacturaYPagos = (input?: any): Promise<any> => call('getOdcFacturaYPagos', input);
 export const getOdcAnticipos = (input?: any): Promise<any> => call('getOdcAnticipos', input);
+export const getMisPagos = (input?: any): Promise<any> => call('getMisPagos', input);
+export const saveModeracion = (input?: any): Promise<any> => call('saveModeracion', input);
+export const deleteModeracion = (input?: any): Promise<any> => call('deleteModeracion', input);
+export const validateModeraciones = (input?: any): Promise<any> => call('validateModeraciones', input);
+export const getPagosEquipo = (input?: any): Promise<any> => call('getPagosEquipo', input);
+export const savePersonaCuenta = (input?: any): Promise<any> => call('savePersonaCuenta', input);
+export const saveTarifasModeracion = (input?: any): Promise<any> => call('saveTarifasModeracion', input);
+export const closeManagementCuenta = (input?: any): Promise<any> => call('closeManagementCuenta', input);
 export const getObservationChatMessages = (input?: any): Promise<any> => call('getObservationChatMessages', input);
 export const getObservationChatToken = (input?: any): Promise<any> => call('getObservationChatToken', input);
 export const getObservationRoomPublic = (input?: any): Promise<any> => call('getObservationRoomPublic', input);

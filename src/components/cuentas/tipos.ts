@@ -1,0 +1,65 @@
+// Lo que llega de los endpoints de «Mis pagos» y «Pagos del equipo», tal como lo usa la pantalla (ver src/serverUtils/cuentas/esquemas.ts).
+import type { EstadoModeracion, Moneda, ModeracionCuenta, Movimiento, ResumenCuenta, Tarifa } from '@/lib/cuentas/reglas';
+
+export interface PersonaCuenta {
+  id: string;
+  nombre: string;
+  email: string;
+  nivelId: string | null;
+  nivel?: string;
+  recibeManagement: boolean;
+  saldoInicial: number;
+  configurada: boolean;
+}
+export interface Fijo { monto: number; desde: string }
+export interface EnCamino { repartoId: string; codigo: string; proyecto?: string; estado?: string; porcentaje: number; monto: number; moneda: Moneda }
+export interface CuentaDePersona {
+  persona: PersonaCuenta;
+  tarifa: Tarifa;
+  fijos: Fijo[];
+  cuenta: ResumenCuenta & { movimientos: Movimiento[] };
+  enCamino: EnCamino[];
+}
+export interface PorValidar extends ModeracionCuenta { persona?: string; monto: number | null; precioVigente: number | null; puedo: boolean }
+export interface ProyectoParaRegistrar { id: string; codigo: string; nombre?: string; estado?: string; liderId: string | null; lider?: string }
+export interface SesionesDelDia { codigo: string; fecha: string; cuantas: number }
+
+export interface MisPagos {
+  sinTablas: boolean;
+  hoy: string;
+  inicio: string;
+  esAdmin: boolean;
+  esYo: boolean;
+  cuenta: CuentaDePersona | null;
+  porValidar: PorValidar[];
+  proyectos: ProyectoParaRegistrar[];
+  sesiones: SesionesDelDia[];
+  tipos: string[];
+  /** Solo para Ricardo, Luis y Sergio: a quién pueden mirar con «Ver como». */
+  personas: { id: string; nombre: string; configurada: boolean }[];
+}
+
+export interface PersonaDelCierre { userId: string | null; nombre: string; porcentaje: number; monto: number; cuenta: boolean; motivo?: string }
+export interface FilaEquipo { persona: PersonaCuenta; fijoActual: number; fijos: Fijo[]; cuenta: Omit<ResumenCuenta, 'movimientos'> }
+export interface Nivel { id: string; nombre: string; orden: number; precios: Tarifa; personas: number }
+export interface ManagementPorCerrar {
+  repartoId: string; codigo: string; nombre?: string; estado?: string; moneda: Moneda; presupuesto: number; personas: PersonaDelCierre[];
+}
+export interface ManagementCerrado {
+  repartoId: string; codigo: string; nombre?: string; cerradoAt: string; cerradoPor?: string; cuenta: boolean; moneda?: Moneda; personas: PersonaDelCierre[];
+}
+export interface PagosEquipo {
+  sinTablas: boolean;
+  hoy: string;
+  inicio: string;
+  tipos: string[];
+  yoId: string;
+  filas?: FilaEquipo[];
+  usuarios?: { id: string; nombre: string; email: string }[];
+  porValidar?: PorValidar[];
+  niveles?: Nivel[];
+  porCerrar?: ManagementPorCerrar[];
+  cerrados?: ManagementCerrado[];
+}
+
+export type { EstadoModeracion, Moneda, ModeracionCuenta, Movimiento };

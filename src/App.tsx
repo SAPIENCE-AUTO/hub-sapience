@@ -13,6 +13,8 @@ import PaymentsPage from './pages/PaymentsPage';
 import IndicadoresPage from './pages/IndicadoresPage';
 import BuscarGentePage from './pages/BuscarGentePage';
 import PagosManagementPage from './pages/PagosManagementPage';
+import MisPagosPage from './pages/MisPagosPage';
+import PagosEquipoPage from './pages/PagosEquipoPage';
 import UserAdminPage from './pages/UserAdminPage';
 import PurchasesPage from './pages/PurchasesPage';
 import ProjectsPage from './pages/ProjectsPage';
@@ -109,6 +111,7 @@ export default function App() {
                 <Route index element={null} />
                 <Route path="dashboard" element={<DashboardPage />} />
                 <Route path="mis-pendientes" element={<MisPendientesPage />} />
+                <Route path="mis-pagos" element={<MisPagosPage />} />
                 <Route path="indicadores" element={<IndicadoresPage />} />
 
                 <Route path="comercial/crm"       element={<CommercialPage />} />
@@ -132,6 +135,7 @@ export default function App() {
                 <Route path="admin/proveedores" element={<SuppliersPage />} />
                 <Route path="admin/pagos"       element={<PaymentsPage />} />
                 <Route path="admin/pagos-management" element={<PagosManagementPage />} />
+                <Route path="admin/pagos-equipo" element={<PagosEquipoPage />} />
                 <Route path="admin/facturas-proveedores" element={<SupplierInvoicesPage />} />
                 <Route path="admin/cobranza"    element={<CobranzaPage />} />
                 <Route path="finanzas/cotizaciones" element={<Navigate to="/comercial/cotizaciones" replace />} />
