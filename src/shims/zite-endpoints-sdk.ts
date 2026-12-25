@@ -395,6 +395,7 @@ export const getOdcPapelera = (input?: any): Promise<any> => call('getOdcPapeler
 export const regresarOdcDePapelera = (input?: any): Promise<any> => call('regresarOdcDePapelera', input);
 export const withdrawPurchaseOrder = (input?: any): Promise<any> => call('withdrawPurchaseOrder', input);
 export const getOdcFacturaYPagos = (input?: any): Promise<any> => call('getOdcFacturaYPagos', input);
+export const getOdcAnticipos = (input?: any): Promise<any> => call('getOdcAnticipos', input);
 export const getObservationChatMessages = (input?: any): Promise<any> => call('getObservationChatMessages', input);
 export const getObservationChatToken = (input?: any): Promise<any> => call('getObservationChatToken', input);
 export const getObservationRoomPublic = (input?: any): Promise<any> => call('getObservationRoomPublic', input);

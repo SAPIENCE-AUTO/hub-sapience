@@ -188,6 +188,7 @@ export const SCHEMA: Record<string, TableDef> = {
       pdfFile: { col: 'pdf_file', kind: 'json' },
       pdfBase64: { col: 'pdf_base64', kind: 'text' },
       origen: { col: 'origen', kind: 'text' },
+      descuentaEn: { col: 'descuenta_en', kind: 'text' },
       createdAt: { col: 'created_at', kind: 'datetime' },
       updatedAt: { col: 'updated_at', kind: 'datetime' }
     },

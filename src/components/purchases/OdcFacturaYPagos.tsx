@@ -2,10 +2,11 @@
 // una barra, la factura del proveedor (también la rechazada, con su motivo) y cada pago. Datos de getOdcFacturaYPagos;
 // la regla del saldo está en src/lib/compras/saldoOdc.ts.
 import type { ReactNode } from 'react';
-import { CheckCircle2, FileText, Receipt } from 'lucide-react';
+import { CheckCircle2, FileText, Link2, Receipt } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { fmtCurrency } from '../../lib/format';
 import { diaLocal, fechaCorta, hoyLocal } from '../../lib/compras/pasos';
+import { servicioCompleto } from '../../lib/compras/anticipo';
 
 const TEAL = '#0F3D4D';
 const DORADO = '#F4C025';
@@ -13,6 +14,7 @@ const DORADO = '#F4C025';
 type Factura = { id: string; numero?: string; estado?: string; monto?: number; moneda?: string; subtotal?: number; iva?: number; retencionIsr?: number; retencionIva?: number; neto: number; llego?: string; notaRevision?: string; comentarioProveedor?: string };
 type Pago = { id: string; status?: string; amount?: number; currency?: string; paymentDate?: string; dueDate?: string; method?: string };
 type Saldo = { seDebe: number; base: 'factura' | 'odc'; pagado: number; programado: number; falta: number; estado: 'sin_pagos' | 'parcial' | 'pagada'; retencionSinAnotar?: { monto: number; tipo: string } };
+type Ligada = { id: string; poNumber: string; tipo?: string; status?: string; total: number; moneda: string; saldo: Saldo; concepto?: string; fecha?: string };
 
 const ESTADO_FACTURA: Record<string, { texto: string; clase: string }> = {
   Validada: { texto: 'Revisada', clase: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' },
@@ -36,7 +38,14 @@ function Cifra({ titulo, valor, nota, clase = '' }: { titulo: string; valor: Rea
   );
 }
 
-export function FacturaYPagos({ facturas, pagos, saldo, moneda }: { facturas: Factura[] | null; pagos: Pago[]; saldo: Saldo | null; moneda: string }) {
+export function FacturaYPagos({ facturas, pagos, saldo, moneda, anticipos, descuentaEn, onAbrirOtra }: {
+  facturas: Factura[] | null; pagos: Pago[]; saldo: Saldo | null; moneda: string;
+  /** D6: los anticipos que descuenta esta orden. */
+  anticipos?: Ligada[];
+  /** D6: si esta ODC es un anticipo, la orden donde se descuenta. */
+  descuentaEn?: Ligada;
+  onAbrirOtra?: (id: string) => void;
+}) {
   const hoy = hoyLocal();
   const dinero = (x?: number, m?: string) => fmtCurrency(x ?? 0, m || moneda);
   const dia = (f?: string) => { const d = diaLocal(f); return d ? fechaCorta(d, hoy) : ''; };
@@ -49,6 +58,54 @@ export function FacturaYPagos({ facturas, pagos, saldo, moneda }: { facturas: Fa
         <Receipt className="w-3.5 h-3.5 text-muted-foreground" />
         <p className="text-[11px] text-muted-foreground uppercase tracking-wide font-medium">Factura y pagos</p>
       </div>
+
+      {/* D6: los anticipos que descuenta esta orden (y todo junto), o la orden donde se descuenta este anticipo. */}
+      {saldo && (anticipos?.length || descuentaEn) ? (() => {
+        const lista = anticipos?.length ? anticipos : [descuentaEn!];
+        const titulo = anticipos?.length
+          ? (anticipos.length === 1 ? 'Descuenta este anticipo' : `Descuenta ${anticipos.length} anticipos`)
+          : 'Este anticipo se descuenta en';
+        const juntos = anticipos?.length && anticipos.every((a) => a.moneda === moneda)
+          ? servicioCompleto([...anticipos.map((a) => a.saldo), saldo])
+          : null;
+        return (
+          <div className="rounded-xl border border-violet-200 bg-violet-50/60 dark:border-violet-900 dark:bg-violet-950/20 px-4 py-3 space-y-2">
+            <div className="flex items-center gap-2">
+              <Link2 className="w-3.5 h-3.5 text-violet-700 dark:text-violet-300 shrink-0" />
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-violet-800 dark:text-violet-300">{titulo}</span>
+            </div>
+            {lista.map((o) => {
+              const p = o.saldo;
+              const chip = o.status === 'Cancelada' ? { texto: 'Cancelada', clase: 'bg-muted text-muted-foreground' }
+                : p.estado === 'pagada' ? { texto: 'Pagada', clase: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' }
+                : p.estado === 'parcial' ? { texto: `Pagado ${dinero(p.pagado, o.moneda)}`, clase: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300' }
+                : { texto: 'Sin pagar', clase: 'bg-muted text-muted-foreground' };
+              return (
+                <div key={o.id} className="space-y-0.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-mono text-sm font-semibold">{o.poNumber}</span>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none whitespace-nowrap ${chip.clase}`}>{chip.texto}</span>
+                    <span className="ml-auto text-sm font-bold tabular-nums">{dinero(p.seDebe, o.moneda)}</span>
+                    {onAbrirOtra && (
+                      <button type="button" className="text-xs font-medium text-violet-800 dark:text-violet-300 underline underline-offset-2 hover:opacity-70" onClick={() => onAbrirOtra(o.id)}>Abrir</button>
+                    )}
+                  </div>
+                  {(o.concepto || o.fecha) && (
+                    <p className="text-xs text-muted-foreground leading-snug line-clamp-2">
+                      {[o.fecha ? fechaCorta(o.fecha, hoyLocal()) : '', o.concepto ?? ''].filter(Boolean).join(', ')}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+            {juntos && (
+              <p className="text-xs text-muted-foreground leading-snug">
+                Todo junto: se debe {dinero(juntos.seDebe)}, pagado {dinero(juntos.pagado)}, {juntos.falta > 0 ? `falta ${dinero(juntos.falta)}` : 'no falta nada'}.
+              </p>
+            )}
+          </div>
+        );
+      })() : null}
 
       {saldo === null || facturas === null ? (
         <Skeleton className="h-28 w-full rounded-xl" />

@@ -219,14 +219,19 @@ export default function PurchasesPage() {
     setParams((prev) => { const n = new URLSearchParams(prev); n.set('paso', p); return n; }, { replace: true });
   }, [compacta, pasoActivo, resumen, setParams]);
 
+  // Abrir una ODC por su id: la liga directa y, en la ventana de una ODC, su anticipo o su cierre (D6).
+  const abrirOdc = (id: string) => {
+    getOdcPasos({ lista: { id } })
+      .then((d) => { const o = d.lista?.pos?.[0]; if (o) setDetailPO(o); else toast.error('Esa ODC no existe o no la puedes ver.'); })
+      .catch(() => toast.error('No se pudo abrir la ODC.'));
+  };
+
   // Liga directa (?abrir=<id>), desde el aviso del celular o una liga copiada: abre esa ODC.
   useEffect(() => {
     const abrir = params.get('abrir');
     if (!abrir) return;
     setParams((prev) => { const n = new URLSearchParams(prev); n.delete('abrir'); return n; }, { replace: true });
-    getOdcPasos({ lista: { id: abrir } })
-      .then((d) => { const o = d.lista?.pos?.[0]; if (o) setDetailPO(o); else toast.error('Esa ODC no existe o no la puedes ver.'); })
-      .catch(() => toast.error('No se pudo abrir la ODC.'));
+    abrirOdc(abrir);
     // Solo al entrar.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -624,6 +629,7 @@ export default function PurchasesPage() {
         canApprove={canApprove} userLevel={userLevel} userEmail={user?.email ?? ''} userCostCenters={userCostCenters}
         onEdit={openEdit}
         onDuplicate={openDuplicate}
+        onAbrirOtra={abrirOdc}
         onApprove={(po) => setApproveTarget(po)}
         onDelete={(po) => { setDetailPO(null); setDeleteId(po.id); }}
         onUpdate={(id, changes) => {

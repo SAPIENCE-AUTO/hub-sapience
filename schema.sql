@@ -138,6 +138,7 @@ create table purchase_orders (
   pdf_file                      jsonb,
   pdf_base64                    text,
   origen                        text,
+  descuenta_en                  uuid,
   created_at                    timestamptz not null default now(),
   updated_at                    timestamptz not null default now(),
   constraint purchase_orders_status_chk check ("status" is null or "status" in ('Borrador', 'Enviada a aprobación', 'Aprobada', 'Factura recibida', 'Factura validada', 'Pago programado', 'Pagada', 'Cancelada')),

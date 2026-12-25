@@ -167,6 +167,7 @@ export interface PurchaseOrdersRecordType {
   pdfFile?: any;
   pdfBase64?: string;
   origen?: string;
+  descuentaEn?: string;
   createdAt?: string;
   updatedAt?: string;
 }

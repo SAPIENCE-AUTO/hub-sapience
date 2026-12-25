@@ -20,6 +20,8 @@ type LineItem = GetPoLineItemsOutputType['lineItems'][0];
 type Payment = { id: string; status?: string; amount?: number; currency?: string; paymentDate?: string; dueDate?: string; method?: string };
 type FacturaOdc = { id: string; numero?: string; estado?: string; monto?: number; moneda?: string; subtotal?: number; iva?: number; retencionIsr?: number; retencionIva?: number; neto: number; llego?: string; notaRevision?: string; comentarioProveedor?: string };
 type SaldoVista = { seDebe: number; base: 'factura' | 'odc'; pagado: number; programado: number; falta: number; estado: 'sin_pagos' | 'parcial' | 'pagada'; retencionSinAnotar?: { monto: number; tipo: string } };
+type LigadaVista = { id: string; poNumber: string; tipo?: string; status?: string; total: number; moneda: string; saldo: SaldoVista };
+type LigadasVista = { anticipos?: LigadaVista[]; descuentaEn?: LigadaVista };
 type AuditEntry = GetPoAuditLogOutputType['entries'][0];
 
 const STATUS_STYLES: Record<string, string> = {
@@ -341,14 +343,17 @@ interface Props {
   onUpdate?: (id: string, changes: Partial<PO>) => void;
   /** D5: hacer una ODC nueva copiando esta. */
   onDuplicate?: (po: PO) => void;
+  /** D6: abrir otra ODC (el anticipo o el cierre de esta). */
+  onAbrirOtra?: (id: string) => void;
 }
 
-export default function PODetailSheet({ po, open, onClose, canApprove, userLevel, userEmail, userCostCenters = [], onEdit, onApprove, onDelete, onUpdate, onDuplicate }: Props) {
+export default function PODetailSheet({ po, open, onClose, canApprove, userLevel, userEmail, userCostCenters = [], onEdit, onApprove, onDelete, onUpdate, onDuplicate, onAbrirOtra }: Props) {
   const [lines, setLines] = useState<LineItem[]>([]);
   const [linesLoading, setLinesLoading] = useState(false);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [facturas, setFacturas] = useState<FacturaOdc[] | null>(null);
   const [saldo, setSaldo] = useState<SaldoVista | null>(null);
+  const [ligadas, setLigadas] = useState<LigadasVista>({});
   const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
@@ -398,10 +403,11 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
       .catch(() => setLines([]))
       .finally(() => setLinesLoading(false));
     // D1: la factura y los pagos de ESTA ODC, con el saldo (antes se bajaban todos los pagos del Hub).
-    setFacturas(null); setSaldo(null);
-    getOdcFacturaYPagos({ poId: po.id }).then((d: { facturas: FacturaOdc[]; pagos: { id: string; estado?: string; monto?: number; moneda?: string; fecha?: string; para?: string; metodo?: string }[]; saldo: SaldoVista }) => {
+    setFacturas(null); setSaldo(null); setLigadas({});
+    getOdcFacturaYPagos({ poId: po.id }).then((d: { facturas: FacturaOdc[]; pagos: { id: string; estado?: string; monto?: number; moneda?: string; fecha?: string; para?: string; metodo?: string }[]; saldo: SaldoVista } & LigadasVista) => {
       setFacturas(d.facturas);
       setSaldo(d.saldo);
+      setLigadas({ anticipos: d.anticipos, descuentaEn: d.descuentaEn });
       setPayments(d.pagos.map(p => ({ id: p.id, status: p.estado, amount: p.monto, currency: p.moneda, paymentDate: p.fecha, dueDate: p.para, method: p.metodo })));
     }).catch(() => { setPayments([]); setFacturas([]); });
     getPoAuditLog({ poId: po.id })
@@ -636,7 +642,9 @@ export default function PODetailSheet({ po, open, onClose, canApprove, userLevel
             </div>
 
             {/* D1: la factura y los pagos, con lo que se debe, lo pagado y lo que falta */}
-            <FacturaYPagos facturas={facturas} pagos={payments} saldo={saldo} moneda={po.currency ?? 'MXN'} />
+            <FacturaYPagos facturas={facturas} pagos={payments} saldo={saldo} moneda={po.currency ?? 'MXN'}
+              anticipos={ligadas.anticipos} descuentaEn={ligadas.descuentaEn}
+              onAbrirOtra={onAbrirOtra ? (id) => { onClose(); onAbrirOtra(id); } : undefined} />
 
             {/* Evidencias y adjuntos */}
             <PoAttachmentsSection

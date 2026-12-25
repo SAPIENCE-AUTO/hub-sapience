@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { createEndpoint, ZiteError, pool } from '../../server/compat';
 import { comoVeLaOdc } from '../serverUtils/compras/lista';
 import { netoDeFactura, saldoDeOdc } from '../lib/compras/saldoOdc';
+import { ligadasDeOdc } from '../serverUtils/compras/anticipos';
 
 const facturaSchema = z.object({
   id: z.string(),
@@ -25,6 +26,26 @@ const facturaSchema = z.object({
   notaRevision: z.string().optional(),
   comentarioProveedor: z.string().optional(),
 });
+const saldoSchema = z.object({
+  seDebe: z.number(),
+  base: z.enum(['factura', 'odc']),
+  pagado: z.number(),
+  programado: z.number(),
+  falta: z.number(),
+  estado: z.enum(['sin_pagos', 'parcial', 'pagada']),
+  retencionSinAnotar: z.object({ monto: z.number(), tipo: z.string() }).optional(),
+});
+const ligadaSchema = z.object({
+  id: z.string(),
+  poNumber: z.string(),
+  tipo: z.string().optional(),
+  status: z.string().optional(),
+  total: z.number(),
+  moneda: z.string(),
+  saldo: saldoSchema,
+  concepto: z.string().optional(),
+  fecha: z.string().optional(),
+});
 const pagoSchema = z.object({
   id: z.string(),
   estado: z.string().optional(),
@@ -42,15 +63,10 @@ export default createEndpoint({
   outputSchema: z.object({
     facturas: z.array(facturaSchema),
     pagos: z.array(pagoSchema),
-    saldo: z.object({
-      seDebe: z.number(),
-      base: z.enum(['factura', 'odc']),
-      pagado: z.number(),
-      programado: z.number(),
-      falta: z.number(),
-      estado: z.enum(['sin_pagos', 'parcial', 'pagada']),
-      retencionSinAnotar: z.object({ monto: z.number(), tipo: z.string() }).optional(),
-    }),
+    saldo: saldoSchema,
+    /** D6: los anticipos que descuenta esta orden; o, si es un anticipo, la orden donde se descuenta. Con su saldo. */
+    anticipos: z.array(ligadaSchema).optional(),
+    descuentaEn: ligadaSchema.optional(),
   }),
   execute: async ({ input, context }) => {
     const u = context.user as unknown as Record<string, unknown>;
@@ -107,6 +123,9 @@ export default createEndpoint({
       facturas: facturas.map((f) => f._saldo),
       pagos: pagos.map((p) => ({ status: p.estado, amount: p.monto })),
     });
-    return { facturas: facturas.map(({ _saldo, ...f }) => f), pagos, saldo };
+    // Los anticipos ligados son un extra: si falla (por ejemplo, falta la columna descuenta_en), la factura y los pagos
+    // salen igual.
+    const ligadas = await ligadasDeOdc(pool, input.poId).catch((err) => { console.warn('[odc] sin anticipos ligados:', (err as Error).message); return {}; });
+    return { facturas: facturas.map(({ _saldo, ...f }) => f), pagos, saldo, ...ligadas };
   },
 });

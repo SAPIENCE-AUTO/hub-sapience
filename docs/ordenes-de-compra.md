@@ -156,6 +156,30 @@ Cómo se usa:
   reemplaza al anterior en vez de apilarse. Función: `avisarAQuienLaCreo` en `src/serverUtils/compras/aprobacion.ts`.
 - De paso: la fecha de una ODC nueva sale con la hora de México (antes, después de las 6 de la tarde salía la de mañana).
 
+## Anticipos que se descuentan (etapa 3, D6)
+
+- Cualquier ODC que no sea anticipo (un cierre o una normal) puede descontar uno o varios anticipos del mismo proveedor.
+  Cada anticipo guarda en qué orden se descuenta (`purchase_orders.descuenta_en`) y se descuenta en una sola.
+- En el formulario, «¿Qué anticipos descuenta esta orden?» muestra con casillas los anticipos del proveedor que no
+  están cancelados, que la persona ve y que no se descuentan ya en otra orden. Primero salen los que ya descuenta,
+  luego los del mismo proyecto. Para reconocer cada uno: número, monto, proyecto (código y nombre), concepto (su
+  descripción o, si no tiene, sus líneas), fecha y si está pagado, pagado en parte o sin pagar. Con concepto, fecha y
+  monto se distinguen 219 de los 220 casos de un proveedor con varios anticipos en el mismo proyecto (revisado el
+  25-dic-2026). En un cierre la pregunta sale siempre; en una normal, solo si el proveedor tiene anticipos libres.
+- Al marcarlos, el formulario dice cuánto se pagó de verdad de esos anticipos y cuánto suma el servicio con esta orden.
+  Si a un anticipo le falta dinero por pagar, lo avisa: si ya no se va a pagar ahí, hay que sumarlo a la orden.
+- En la ventana de la ODC, dentro de «Factura y pagos», la orden muestra «Descuenta N anticipos» con el estado de cada
+  uno, su fecha y concepto, «Abrir» y «Todo junto» (se debe, pagado y falta). Un anticipo muestra «Este anticipo se descuenta en» y la orden.
+- El servidor no deja descontar un anticipo de otro proveedor, cancelado, que ya se descuenta en otra orden, que no es
+  anticipo o que la persona no ve; y una ODC de anticipo no descuenta otros. Si una orden se vuelve anticipo, suelta
+  los suyos. «Duplicar» no copia los anticipos.
+- Un anticipo queda libre otra vez si la orden donde se descontaba se cancela o se va a la papelera. Si esa orden
+  regresa de la papelera y nadie lo usó, lo recupera. Por eso no hay llave foránea.
+- Las ODC de antes no se ligaron solas: 252 cierres tienen dos o más anticipos posibles del mismo proveedor y proyecto
+  y no se adivina cuáles son. Se ligan al editar la orden.
+- Código: regla pura en `src/lib/compras/anticipo.ts`; servidor en `src/serverUtils/compras/anticipos.ts`; endpoint
+  `getOdcAnticipos`; `savePurchaseOrder` (`anticipoIds`) y `getOdcFacturaYPagos` (`anticipos` y `descuentaEn`).
+
 ## Dónde vive
 
 - Reglas puras: `src/lib/compras/topes.ts` (también las usa la pantalla). Candados de la etapa 1 (cancelar, borrar,
@@ -183,6 +207,9 @@ Cómo se usa:
 `server/scripts/add-odc-aprobaciones.ts` crea `topes_aprobacion`, `odc_papelera`, `users.tope_motivo` y
 `suppliers.user_id`, y llena los topes que falten. No se ejecuta solo. Se corrió en producción el 24-dic-2026.
 
+`server/scripts/add-odc-anticipo.ts` agrega `purchase_orders.descuenta_en` (uuid, sin llave foránea) y su índice. No se
+ejecuta solo y va antes de subir el código que lo usa.
+
 ## Pruebas
 
 - `server/scripts/test-odc-aprobaciones.ts`: reglas y endpoints de aprobación, contra PGlite, con tipo de cambio y avisos de mentira
@@ -197,9 +224,11 @@ Cómo se usa:
 - `server/scripts/test-odc-saldo.ts`: lo neto de una factura; pagada contra la factura, con retención sin anotar, a
   medias o sin factura; «Pago parcial» en los pasos y en la lista; el endpoint (factura rechazada con su motivo, sin
   cuentas de banco, y quien no ve la ODC no ve sus pagos).
+- `server/scripts/test-odc-anticipo.ts`: qué anticipos se ofrecen, descontar uno o varios en un cierre o una normal, lo
+  que no se deja, soltarlos, lo que se ve en «Factura y pagos», y que la papelera y las canceladas los liberen.
 
 ## Pendiente
 
 - L1: ODC que solo vea cierta gente. El 24-dic-2026 Sergio decidió dejar la visibilidad como está por ahora.
 - El mecanismo de pago de moderación va a cambiar (Sergio): cuando se decida, revisar el grupo «Moderación».
-- Etapa 3, lo que sigue: D6 (ligar anticipo y cierre, pide una columna nueva en la base).
+- Ligar las órdenes de antes con sus anticipos, si algún día se quiere ver el historial completo (hoy se liga a mano).

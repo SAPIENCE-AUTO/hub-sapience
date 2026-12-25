@@ -7,12 +7,14 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import SearchableSelect from '@/components/SearchableSelect';
+import { Checkbox } from '@/components/ui/checkbox';
 import { CATEGORIES } from '../../lib/constants';
-import { Trash2, Plus, AlertTriangle, Send, CheckCircle2, UserRound, Undo2, Copy } from 'lucide-react';
-import { savePurchaseOrder, submitPurchaseOrder, approvePurchaseOrder, getPoLineItems, GetPurchaseOrdersOutputType } from 'zite-endpoints-sdk';
+import { Trash2, Plus, AlertTriangle, Send, CheckCircle2, UserRound, Undo2, Copy, Link2 } from 'lucide-react';
+import { savePurchaseOrder, submitPurchaseOrder, approvePurchaseOrder, getPoLineItems, getOdcAnticipos, GetPurchaseOrdersOutputType } from 'zite-endpoints-sdk';
 import { toast } from 'sonner';
 import { faltantesOdc, lineaVacia } from '../../lib/compras/odcReglas';
-import { hoyLocal } from '../../lib/compras/pasos';
+import { fechaCorta, hoyLocal } from '../../lib/compras/pasos';
+import { fmtCurrency } from '../../lib/format';
 import { alcanza, areaDeOdc, enPesos, quienRecibe, type MiAprobacionOdc, type Tope } from '../../lib/compras/topes';
 import { useProject } from '@/context/ProjectContext';
 
@@ -49,6 +51,9 @@ interface Props {
   copiaDe?: PO | null;
 }
 
+/** D6: un anticipo que se puede descontar en esta orden (getOdcAnticipos). */
+type AnticipoCandidato = { id: string; poNumber: string; projectCode?: string; total: number; moneda: string; status?: string; seDebe: number; pagado: number; falta: number; ligado: boolean; proyectoNombre?: string; concepto?: string; fecha?: string };
+
 /** Guardar como borrador, mandar a aprobación, o aprobar de una vez si cabe en tu tope (A3). */
 type Modo = 'borrador' | 'enviar' | 'aprobar';
 
@@ -63,6 +68,9 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
   // en vez de crear otra con otro número.
   const [creadaId, setCreadaId] = useState<string | null>(null);
   const [intento, setIntento] = useState(false);
+  // D6: los anticipos que se pueden descontar (null mientras se buscan) y los marcados (null hasta que llega la lista).
+  const [anticipos, setAnticipos] = useState<AnticipoCandidato[] | null>(null);
+  const [elegidos, setElegidos] = useState<string[] | null>(null);
   const [form, setForm] = useState<FormState>({
     projectCode: '', supplierName: '', issueDate: '', category: '',
     paymentTerms: '', currency: 'MXN', notes: '',
@@ -110,7 +118,33 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
     setDeletedIds([]);
     setCreadaId(null);
     setIntento(false);
+    setElegidos(null);
   }, [open, po?.id, copiaDe?.id]);
+
+  // D6: en cualquier orden que no sea anticipo, los anticipos libres del mismo proveedor (primero los que ya descuenta y
+  // los del mismo proyecto). La primera vez se marcan los que ya descuenta; después se conserva lo marcado.
+  useEffect(() => {
+    if (!open || form.orderType === 'Anticipo' || !form.supplierName) { setAnticipos(null); return; }
+    let vigente = true;
+    setAnticipos(null);
+    const t = setTimeout(() => {
+      getOdcAnticipos({ supplierName: form.supplierName, projectCode: form.projectCode || undefined, ordenId: po?.id })
+        .then((d: { anticipos: AnticipoCandidato[] }) => {
+          if (!vigente) return;
+          setAnticipos(d.anticipos);
+          setElegidos((antes) => (antes === null
+            ? d.anticipos.filter((a) => a.ligado).map((a) => a.id)
+            : antes.filter((id) => d.anticipos.some((a) => a.id === id))));
+        })
+        .catch(() => { if (vigente) setAnticipos([]); });
+    }, 250);
+    return () => { vigente = false; clearTimeout(t); };
+  }, [open, form.orderType, form.supplierName, form.projectCode, po?.id]);
+  const anticiposElegidos = (anticipos ?? []).filter((a) => elegidos?.includes(a.id));
+  const marcarAnticipo = (id: string, si: boolean) => setElegidos((antes) => {
+    const resto = (antes ?? []).filter((x) => x !== id);
+    return si ? [...resto, id] : resto;
+  });
 
   const updateLine = (i: number, field: keyof LineItem, value: string | number) => {
     setLineItems(prev => prev.map((l, idx) => {
@@ -143,7 +177,13 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
     if (andSubmit) setSavingAndSubmitting(true); else setSaving(true);
     let guardadaId: string | null = null;
     try {
-      const result = await savePurchaseOrder({ id: idActual, ...datos, totalAmount: total, lineItems: lineas, deletedLineItemIds: borradas, ...(!idActual && copiaDe ? { copiaDe: String(copiaDe.poNumber ?? '') } : {}) });
+      const result = await savePurchaseOrder({
+        id: idActual, ...datos, totalAmount: total, lineItems: lineas, deletedLineItemIds: borradas,
+        ...(!idActual && copiaDe ? { copiaDe: String(copiaDe.poNumber ?? '') } : {}),
+        // D6: los anticipos que descuenta. Mientras la lista no carga, no se tocan los que ya tenía; una orden que se
+        // vuelve anticipo los suelta en el servidor.
+        ...(datos.orderType !== 'Anticipo' && anticipos !== null && elegidos !== null ? { anticipoIds: elegidos } : {}),
+      });
       guardadaId = result?.id ?? null;
       if (modo === 'aprobar' && result?.id) {
         await approvePurchaseOrder({ id: result.id });
@@ -321,6 +361,75 @@ export default function POFormSheet({ open, onClose, onSaved, po, suppliers, use
                   </Select>
                 </div>
               </div>
+
+              {/* D6: los anticipos que descuenta esta orden, cuánto se pagó de verdad de ellos y cuánto suma el servicio. En un
+                  cierre siempre se pregunta; en una normal, solo si el proveedor tiene anticipos libres. */}
+              {form.orderType !== 'Anticipo' && form.supplierName && (form.orderType === 'Cierre' || (anticipos?.length ?? 0) > 0) && (() => {
+                const pagado = anticiposElegidos.reduce((t, a) => t + a.pagado, 0);
+                const sumaAnticipos = anticiposElegidos.reduce((t, a) => t + a.seDebe, 0);
+                const mismaMoneda = anticiposElegidos.every((a) => a.moneda === form.currency);
+                const conFalta = anticiposElegidos.filter((a) => a.falta > 0);
+                return (
+                  <div className="rounded-lg border border-violet-200 bg-violet-50/60 dark:border-violet-900 dark:bg-violet-950/20 px-4 py-3 space-y-2">
+                    <Label className="text-xs font-medium flex items-center gap-1.5"><Link2 className="w-3.5 h-3.5 text-violet-700 dark:text-violet-300" /> ¿Qué anticipos descuenta esta orden?</Label>
+                    {anticipos === null ? (
+                      <p className="text-xs text-muted-foreground">Buscando sus anticipos...</p>
+                    ) : anticipos.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">Este proveedor no tiene anticipos sin usar. Si no hubo anticipo, déjalo así.</p>
+                    ) : (
+                      <div className="rounded-md border bg-background divide-y max-h-72 overflow-y-auto">
+                        {anticipos.map(a => {
+                          const pago = a.falta <= 0 && a.pagado > 0
+                            ? { texto: 'Pagado', clase: 'text-emerald-700 dark:text-emerald-400' }
+                            : a.pagado > 0
+                              ? { texto: `Pagado ${fmtCurrency(a.pagado, a.moneda)}`, clase: 'text-amber-700 dark:text-amber-400' }
+                              : { texto: 'Sin pagar', clase: 'text-muted-foreground' };
+                          const marcado = !!elegidos?.includes(a.id);
+                          return (
+                            <label key={a.id} className={`flex items-start gap-2.5 px-3 py-2.5 cursor-pointer ${marcado ? 'bg-violet-50/70 dark:bg-violet-950/20' : 'hover:bg-muted/40'}`}>
+                              <Checkbox className="mt-0.5" checked={marcado} onCheckedChange={(v) => marcarAnticipo(a.id, v === true)} />
+                              <span className="flex-1 min-w-0 space-y-0.5">
+                                <span className="flex items-baseline gap-2">
+                                  <span className="font-semibold text-sm whitespace-nowrap">{a.poNumber}</span>
+                                  <span className="ml-auto text-sm font-semibold tabular-nums whitespace-nowrap">{fmtCurrency(a.seDebe, a.moneda)}</span>
+                                </span>
+                                {(a.projectCode || a.proyectoNombre) && (
+                                  <span className="block text-xs font-medium text-foreground leading-snug truncate">
+                                    {a.projectCode}{a.projectCode && a.proyectoNombre ? ' ' : ''}<span className="font-normal text-foreground/70">{a.proyectoNombre}</span>
+                                  </span>
+                                )}
+                                <span className="block text-xs text-foreground/80 leading-snug line-clamp-2">{a.concepto || 'Sin descripción'}</span>
+                                <span className="block text-[11px] text-muted-foreground leading-snug">
+                                  {a.fecha ? `${fechaCorta(a.fecha, hoyLocal())}, ` : ''}<span className={`font-medium ${pago.clase}`}>{pago.texto}</span>
+                                </span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {anticiposElegidos.length > 0 && (
+                      <div className="text-xs leading-snug space-y-1">
+                        {mismaMoneda ? (
+                          <p className="text-foreground">
+                            {pagado > 0
+                              ? <>De {anticiposElegidos.length === 1 ? 'ese anticipo' : 'esos anticipos'} ya se pagaron <span className="font-semibold tabular-nums">{fmtCurrency(pagado, form.currency)}</span></>
+                              : `De ${anticiposElegidos.length === 1 ? 'ese anticipo' : 'esos anticipos'} todavía no se paga nada`}
+                            {' '}y con esta orden el servicio suma <span className="font-semibold tabular-nums">{fmtCurrency(sumaAnticipos + total, form.currency)}</span>.
+                          </p>
+                        ) : (
+                          <p className="text-foreground">Hay anticipos en otra moneda: revisa los montos a mano.</p>
+                        )}
+                        {conFalta.map(a => (
+                          <p key={a.id} className="text-amber-800 dark:text-amber-300">
+                            Ojo: de {a.poNumber} faltan {fmtCurrency(a.falta, a.moneda)} por pagar. Si no se van a pagar ahí, súmalos a esta orden.
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="space-y-1.5">
                 <Label className="text-xs font-medium">Servicio / Descripción</Label>

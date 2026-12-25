@@ -120,6 +120,11 @@ EXTRA_COLUMNS = {
     # propia ODC. El ALTER real vive en server/scripts/add-odc-aprobaciones.ts (no se ejecuta solo).
     'Users': [('topeMotivo', 'tope_motivo', 'text', 'text')],
     'Suppliers': [('userId', 'user_id', 'uuid', 'link', dict(target='users'))],
+    # Anticipos que se descuentan (D6, dic 2026): cada ODC de anticipo dice en qué ODC se descuenta (un cierre o una
+    # normal); una ODC puede descontar varios anticipos. Sin llave foránea a propósito: la papelera regresa una ODC tal
+    # cual, y un anticipo cuya ODC ya no existe o está cancelada cuenta como libre. El ALTER real vive en
+    # server/scripts/add-odc-anticipo.ts (no se ejecuta solo).
+    'PurchaseOrders': [('descuentaEn', 'descuenta_en', 'uuid', 'text')],
     # Vínculo Proyecto↔Deal con permisos granulares (sep 2026): vincular un
     # proyecto a un deal (para ver su presupuesto por rubro) pasó a ser una
     # acción manual y exclusiva de Sergio (ver linkProjectDeal.ts) — al
