@@ -1,7 +1,9 @@
 // «Pagos del equipo» (dic 2026): Ricardo, Luis y Sergio ven la cuenta de todos (moderaciones, management, fijos), validan lo que no tiene líder,
-// cierran el management de cada proyecto y ponen las tarifas por nivel. El candado de verdad está en el servidor. Ver docs/mis-pagos.md.
+// cierran el management de cada proyecto y ponen las tarifas por nivel. En «Nómina», ellos y Administración suben los recibos de cada quincena
+// y ven los de todos. El candado de verdad está en el servidor. Ver docs/mis-pagos.md.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from 'zite-auth-sdk';
 import { Eye, Loader2, Plus, Search, Settings2, Users, X } from 'lucide-react';
 import { getMisPagos, getPagosEquipo } from 'zite-endpoints-sdk';
 import { Button } from '@/components/ui/button';
@@ -15,17 +17,22 @@ import { ConfigurarPersona } from '@/components/cuentas/ConfigurarPersona';
 import { TarifasEditor } from '@/components/cuentas/TarifasEditor';
 import { CierresManagement } from '@/components/cuentas/CierresManagement';
 import { ValidarModeraciones } from '@/components/cuentas/ValidarModeraciones';
+import { NominaEquipo } from '@/components/nomina/NominaEquipo';
+import { ADMIN_CUENTAS } from '@/lib/cuentas/reglas';
 import type { FilaEquipo, MisPagos, PagosEquipo, PersonaCuenta } from '@/components/cuentas/tipos';
 
-type Pestana = 'personas' | 'validar' | 'management' | 'tarifas';
+type Pestana = 'personas' | 'validar' | 'management' | 'tarifas' | 'nomina';
 const sinAcentos = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 export default function PagosEquipoPage() {
   const { compacta } = usePantallaCompacta();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  // Administración solo ve «Nómina»; las cuentas de moderación y management son de Ricardo, Luis y Sergio.
+  const veCuentas = ADMIN_CUENTAS.includes(((user as { email?: string } | null)?.email ?? '').trim().toLowerCase());
   const [datos, setDatos] = useState<PagosEquipo | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pestana, setPestana] = useState<Pestana>('personas');
+  const [pestana, setPestana] = useState<Pestana>(veCuentas ? 'personas' : 'nomina');
   const [abierta, setAbierta] = useState<FilaEquipo | null>(null);
   const [cuentaAbierta, setCuentaAbierta] = useState<MisPagos | null>(null);
   const [configurando, setConfigurando] = useState<{ persona: Pick<PersonaCuenta, 'id' | 'nombre'> & Partial<PersonaCuenta>; fijos: FilaEquipo['fijos'] } | null>(null);
@@ -33,13 +40,14 @@ export default function PagosEquipoPage() {
   const [buscar, setBuscar] = useState('');
 
   const cargar = useCallback(async () => {
+    if (!veCuentas) return;
     try {
       setDatos(await getPagosEquipo({}));
       setError(null);
     } catch (e) {
       setError((e as Error).message || 'No se pudo cargar.');
     }
-  }, []);
+  }, [veCuentas]);
   useEffect(() => { void cargar(); }, [cargar]);
 
   // Al abrir a alguien, se trae su cuenta completa (con cada movimiento).
@@ -71,15 +79,18 @@ export default function PagosEquipoPage() {
     return (datos?.usuarios ?? []).filter((u) => !ya.has(u.id) && (!q || sinAcentos(u.nombre).includes(q)));
   }, [datos, filas, buscar]);
 
-  const PESTANAS: { clave: Pestana; nombre: string; cuantos?: number }[] = [
+  const PESTANAS: { clave: Pestana; nombre: string; cuantos?: number }[] = veCuentas ? [
     { clave: 'personas', nombre: 'Personas' },
     { clave: 'validar', nombre: 'Por validar', cuantos: totales.porValidar },
     { clave: 'management', nombre: 'Management', cuantos: totales.porCerrar },
     { clave: 'tarifas', nombre: 'Tarifas' },
-  ];
+    { clave: 'nomina', nombre: 'Nómina' },
+  ] : [{ clave: 'nomina', nombre: 'Nómina' }];
 
   let cuerpo: React.ReactNode;
-  if (error) {
+  if (pestana === 'nomina') {
+    cuerpo = <NominaEquipo compacta={compacta} />;
+  } else if (error) {
     cuerpo = <div className="rounded-2xl border border-border bg-card p-6 text-center space-y-3"><p className="text-sm">{error}</p><Button variant="outline" onClick={() => void cargar()}>Intentar otra vez</Button></div>;
   } else if (!datos) {
     cuerpo = <div className="space-y-3"><Skeleton className="h-20 rounded-2xl" /><Skeleton className="h-64 rounded-2xl" /></div>;
@@ -151,10 +162,10 @@ export default function PagosEquipoPage() {
         {!compacta && <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0"><Users className="w-[18px] h-[18px] text-primary" /></div>}
         <div className="min-w-0">
           <h1 className={`${compacta ? 'text-xl' : 'text-lg'} font-bold leading-tight`}>Pagos del equipo</h1>
-          <p className="text-xs text-muted-foreground">Moderaciones, management y fijos de cada persona</p>
+          <p className="text-xs text-muted-foreground">{veCuentas ? 'Nómina, moderaciones, management y fijos de cada persona' : 'Los recibos de nómina de todos'}</p>
         </div>
       </div>
-      <div className="flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-1 mb-4" role="tablist" aria-label="Secciones">
+      {PESTANAS.length > 1 && <div className="flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-1 mb-4" role="tablist" aria-label="Secciones">
         {PESTANAS.map((p) => (
           <button key={p.clave} role="tab" aria-selected={pestana === p.clave} onClick={() => setPestana(p.clave)}
             className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
@@ -163,7 +174,7 @@ export default function PagosEquipoPage() {
             {!!p.cuantos && <span className={`rounded-full px-1.5 text-[11px] font-bold tabular-nums ${pestana === p.clave ? 'bg-[#F4C025] text-[#0F3D4D]' : 'bg-[#DC7A09]/15 text-[#DC7A09]'}`}>{p.cuantos}</span>}
           </button>
         ))}
-      </div>
+      </div>}
       {cuerpo}
 
       {/* La cuenta de una persona */}

@@ -404,6 +404,12 @@ export const getPagosEquipo = (input?: any): Promise<any> => call('getPagosEquip
 export const savePersonaCuenta = (input?: any): Promise<any> => call('savePersonaCuenta', input);
 export const saveTarifasModeracion = (input?: any): Promise<any> => call('saveTarifasModeracion', input);
 export const closeManagementCuenta = (input?: any): Promise<any> => call('closeManagementCuenta', input);
+export const getMiNomina = (input?: any): Promise<any> => call('getMiNomina', input);
+export const getNominaReciboArchivo = (input?: any): Promise<any> => call('getNominaReciboArchivo', input);
+export const uploadNominaRecibos = (input?: any): Promise<any> => call('uploadNominaRecibos', input);
+export const getNominaEquipo = (input?: any): Promise<any> => call('getNominaEquipo', input);
+export const confirmNominaPersona = (input?: any): Promise<any> => call('confirmNominaPersona', input);
+export const deleteNominaRecibo = (input?: any): Promise<any> => call('deleteNominaRecibo', input);
 export const getObservationChatMessages = (input?: any): Promise<any> => call('getObservationChatMessages', input);
 export const getObservationChatToken = (input?: any): Promise<any> => call('getObservationChatToken', input);
 export const getObservationRoomPublic = (input?: any): Promise<any> => call('getObservationRoomPublic', input);

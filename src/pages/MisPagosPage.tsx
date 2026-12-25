@@ -1,5 +1,6 @@
-// «Mis pagos» (dic 2026): cada persona ve cuánto lleva ganado en moderaciones y management, cuánto se le ha pagado y cuánto falta, registra sus
-// moderaciones y, si es líder de un proyecto, valida las de su equipo. Arranca el 1 de enero de 2027. Ver docs/mis-pagos.md.
+// «Mis pagos» (dic 2026): cada persona ve sus recibos de nómina y, si modera o recibe management, cuánto lleva ganado, cuánto se le ha pagado
+// y cuánto falta; registra sus moderaciones y, si es líder de un proyecto, valida las de su equipo. Arranca el 1 de enero de 2027.
+// Ver docs/mis-pagos.md.
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from 'zite-auth-sdk';
@@ -13,6 +14,7 @@ import { useAtrasCierra } from '@/hooks/useAtrasCierra';
 import { ManagementEnCamino, Movimientos, ResumenGrande, TEAL, dinero, fechaLarga } from '@/components/cuentas/EstadoDeCuenta';
 import { RegistrarModeracion } from '@/components/cuentas/RegistrarModeracion';
 import { ValidarModeraciones } from '@/components/cuentas/ValidarModeraciones';
+import { MiNomina } from '@/components/nomina/MiNomina';
 import type { MisPagos, ModeracionCuenta } from '@/components/cuentas/tipos';
 
 export default function MisPagosPage() {
@@ -27,6 +29,8 @@ export default function MisPagosPage() {
   const [validando, setValidando] = useState(false);
   // «Ver como» (solo Ricardo, Luis y Sergio): la cuenta de otra persona tal como la ve ella, sin poder cambiar nada.
   const como = params.get('como');
+  // Dos apartados: Nómina (todos) y Moderación y management (quien tiene cuenta o algo que validar). El aviso de nómina trae ?ver=nomina.
+  const [apartado, setApartado] = useState<'nomina' | 'extras' | null>(params.get('ver') === 'nomina' ? 'nomina' : null);
 
   const cargar = useCallback(async () => {
     try {
@@ -46,6 +50,7 @@ export default function MisPagosPage() {
   // El aviso al celular trae ?validar=1: abre directo lo que toca validar.
   useEffect(() => {
     if (params.get('validar') === '1' && datos && datos.porValidar.length > 0) {
+      setApartado('extras');
       setValidando(true);
       const p = new URLSearchParams(params);
       p.delete('validar');
@@ -60,7 +65,10 @@ export default function MisPagosPage() {
   const yoId = datos?.cuenta?.persona.id ?? '';
   const antesDeArrancar = !!datos && datos.hoy < datos.inicio;
   const mirando = !!datos && !datos.esYo;
-  const puedeRegistrar = !!datos?.cuenta && !antesDeArrancar && !mirando;
+  const tieneExtras = !!datos && !datos.sinTablas && (!!datos.cuenta || porValidar.length > 0);
+  const viendo: 'nomina' | 'extras' = !tieneExtras ? 'nomina' : (apartado ?? 'extras');
+  const puedeRegistrar = !!datos?.cuenta && !antesDeArrancar && !mirando && viendo === 'extras';
+  const nombreMirado = mirando ? (datos?.personas.find((p) => p.id === como)?.nombre ?? datos?.cuenta?.persona.nombre ?? '') : '';
 
   let cuerpo: React.ReactNode;
   if (error) {
@@ -78,12 +86,18 @@ export default function MisPagosPage() {
         <Skeleton className="h-40 rounded-2xl" />
       </div>
     );
-  } else if (datos.sinTablas || !datos.cuenta) {
+  } else if (viendo === 'nomina') {
+    cuerpo = <MiNomina userId={mirando ? como : null} compacta={compacta} propia={!mirando} />;
+  } else if (!datos.cuenta) {
     cuerpo = (
-      <div className="rounded-2xl border border-border bg-card p-6 text-center space-y-2">
-        <Wallet className="w-8 h-8 mx-auto text-muted-foreground" />
-        <p className="font-semibold">Todavía no está listo</p>
-        <p className="text-sm text-muted-foreground">Aquí vas a ver tus moderaciones y tu management a partir del 1 de enero de 2027.</p>
+      <div className="space-y-5">
+        <div className="rounded-2xl text-white px-4 py-3.5 flex items-center gap-4" style={{ background: TEAL }}>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs text-white/75">Te toca validar</p>
+            <p className="text-2xl font-bold leading-tight">{porValidar.length} {porValidar.length === 1 ? 'moderación' : 'moderaciones'}</p>
+          </div>
+          <button onClick={() => setValidando(true)} className="shrink-0 rounded-lg bg-[#F4C025] text-[#0F3D4D] font-bold text-sm px-3.5 py-2">Ver</button>
+        </div>
       </div>
     );
   } else {
@@ -140,7 +154,7 @@ export default function MisPagosPage() {
           )}
           <div className="min-w-0">
             <h1 className={`${compacta ? 'text-xl' : 'text-lg'} font-bold leading-tight`}>Mis pagos</h1>
-            <p className="text-xs text-muted-foreground">Moderaciones y management</p>
+            <p className="text-xs text-muted-foreground">{tieneExtras ? 'Nómina, moderaciones y management' : 'Tus recibos de nómina'}</p>
           </div>
         </div>
         {!compacta && puedeRegistrar && (
@@ -165,10 +179,24 @@ export default function MisPagosPage() {
           </select>
           {mirando && (
             <p className="basis-full text-xs">
-              Así ve su cuenta <b>{datos.cuenta?.persona.nombre}</b>. Solo para mirar: desde aquí no se registra ni se valida.{' '}
+              Así ve su cuenta <b>{nombreMirado}</b>. Solo para mirar: desde aquí no se registra ni se valida.{' '}
               <button onClick={() => verComo('')} className="font-semibold underline underline-offset-2">Volver a la mía</button>
             </p>
           )}
+        </div>
+      )}
+      {tieneExtras && (
+        <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-muted p-1" role="tablist" aria-label="Apartados">
+          {([['extras', 'Moderación y management'], ['nomina', 'Nómina']] as const).map(([clave, nombre]) => (
+            <button key={clave} role="tab" aria-selected={viendo === clave} onClick={() => setApartado(clave)}
+              className={`rounded-lg px-2 py-2 text-sm font-semibold leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                viendo === clave ? 'bg-card shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+              {nombre}
+              {clave === 'extras' && porValidar.length > 0 && viendo !== 'extras' && (
+                <span className="ml-1.5 rounded-full px-1.5 text-[11px] font-bold tabular-nums bg-[#DC7A09]/15 text-[#DC7A09]">{porValidar.length}</span>
+              )}
+            </button>
+          ))}
         </div>
       )}
       {cuerpo}

@@ -25,11 +25,14 @@ export function _fijarSoloParaPruebas(lista: readonly string[] | null) { soloPar
 const normal = (email?: string | null) => (email ?? '').trim().toLowerCase();
 export const puedeEntrarACuentas = (email?: string | null): boolean => !!normal(email) && (!soloPara || soloPara.includes(normal(email)));
 export const esAdminCuentas = (email?: string | null): boolean => puedeEntrarACuentas(email) && ADMIN_CUENTAS.includes(normal(email));
+/** Ven la nómina de todos y suben los recibos (Sergio, 25-dic-2026: «Ricardo, Luis, admin y yo»). */
+export const ADMIN_NOMINA: readonly string[] = [...ADMIN_CUENTAS, 'admin@sapience.com.mx'];
+export const esAdminNomina = (email?: string | null): boolean => puedeEntrarACuentas(email) && ADMIN_NOMINA.includes(normal(email));
 /** A quién sí se le manda un aviso: mientras esté cerrado, solo a quien puede entrar. */
 export const soloQuienPuedeEntrar = (correos: string[]): string[] => correos.filter(puedeEntrarACuentas);
 /** Para el menú: quién ve cada página hoy. */
 export const VEN_MIS_PAGOS: string[] | undefined = CUENTAS_SOLO_PARA ? [...CUENTAS_SOLO_PARA] : undefined;
-export const VEN_PAGOS_EQUIPO: string[] = ADMIN_CUENTAS.filter((c) => !CUENTAS_SOLO_PARA || CUENTAS_SOLO_PARA.includes(c));
+export const VEN_PAGOS_EQUIPO: string[] = ADMIN_NOMINA.filter((c) => !CUENTAS_SOLO_PARA || CUENTAS_SOLO_PARA.includes(c));
 
 export const TIPOS_MODERACION = [
   { tipo: 'Sesión de grupo', una: 'sesión de grupo', varias: 'sesiones de grupo' },
