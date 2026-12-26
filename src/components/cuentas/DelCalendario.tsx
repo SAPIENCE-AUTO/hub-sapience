@@ -3,19 +3,21 @@
 // y sus próximas sesiones; para Ricardo, Luis y Sergio, las puestas tarde por aprobar. Ver docs/mis-pagos.md.
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CalendarDays, Check, ChevronRight, Clock, Loader2 } from 'lucide-react';
+import { CalendarDays, Check, ChevronRight, Clock, Loader2, Mic } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { PLAZOS, TEXTO_PENDIENTE, TEXTO_PLAZO_CORTO, reglaDelDia, type MotivoPendiente } from '@/lib/cuentas/calendario';
-import { cuantasDe } from '@/lib/cuentas/reglas';
-import { ALERTA, EXITO, PELIGRO, TEAL, dinero } from './EstadoDeCuenta';
+import { redondear as redondearDos } from '@/lib/cuentas/reglas';
+import { ALERTA, EXITO, IconoPago, PELIGRO, TEAL, dinero } from './EstadoDeCuenta';
 import { Inicial } from './RegistrarModeracion';
-import type { ModeracionCuenta, PorAprobar, ProximaSesion, SesionPendiente } from './tipos';
+import type { EnEspera, PorAprobar, ProximaSesion, SesionPendiente } from './tipos';
 
 const MX = 'America/Mexico_City';
 const diaCorto = (iso: string) => new Date(iso).toLocaleDateString('es-MX', { timeZone: MX, weekday: 'short' }).replace('.', '');
 const numDia = (iso: string) => new Date(iso).toLocaleDateString('es-MX', { timeZone: MX, day: 'numeric' });
 const hora = (iso: string) => new Date(iso).toLocaleTimeString('es-MX', { timeZone: MX, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const fechaCorta = (iso: string) => new Date(iso).toLocaleDateString('es-MX', { timeZone: MX, day: 'numeric', month: 'short' }).replace('.', '');
+const fechaDia = (dia: string) => new Date(`${dia}T12:00:00`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }).replace('.', '');
 const mesDe = (dia: string) => new Date(`${dia}T12:00:00`).toLocaleDateString('es-MX', { month: 'long' });
 const irAlCalendario = (codigo: string) => `/operacion/proyectos/${encodeURIComponent(codigo)}?tab=calendar`;
 
@@ -126,27 +128,39 @@ export function PendientesDelCalendario({ pendientes, plazoHoy, hoy, inicio, com
 }
 
 /** En la cuenta de cada persona: sus moderaciones en espera de visto bueno y sus próximas sesiones del calendario. */
-export function EnEsperaYProximas({ enEspera, proximas, propia }: { enEspera: ModeracionCuenta[]; proximas: ProximaSesion[]; propia: boolean }) {
+export function EnEsperaYProximas({ enEspera, proximas, propia }: { enEspera: EnEspera[]; proximas: ProximaSesion[]; propia: boolean }) {
   if (enEspera.length === 0 && proximas.length === 0) return null;
+  const explica = (m: EnEspera) => {
+    if (m.motivo === 'tarde') return 'El moderador se puso tarde en el calendario.';
+    if (m.origen === 'pago') return m.nota ?? 'Lo mandó quien lidera el proyecto.';
+    return 'La mandó quien lidera el proyecto.';
+  };
   return (
     <div className="space-y-4">
       {enEspera.length > 0 && (
         <section>
-          <h2 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-1.5">En espera de visto bueno</h2>
-          <div className="rounded-2xl border border-[#D32222]/30 bg-[#D32222]/[0.03] divide-y divide-border overflow-hidden">
+          <h2 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-1.5">Esperando visto bueno</h2>
+          <div className="rounded-2xl border border-[#DC7A09]/35 bg-[#DC7A09]/[0.04] divide-y divide-border overflow-hidden">
             {enEspera.map((m) => (
               <div key={m.id} className="flex items-center gap-3 px-3.5 py-2.5">
-                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: PELIGRO }} />
-                <span className="flex-1 min-w-0">
-                  <span className="block text-sm font-semibold truncate">{cuantasDe(m.tipo, m.cantidad)}, {m.codigo}</span>
-                  <span className="block text-[11px] text-muted-foreground">
-                    {new Date(`${m.fecha}T12:00:00`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })}. El moderador se puso tarde: cuenta si Ricardo, Luis o Sergio la aprueban.
-                  </span>
+                <span className="w-9 h-9 rounded-full flex items-center justify-center shrink-0"
+                  style={{ background: `${m.motivo === 'tarde' ? PELIGRO : ALERTA}1a`, color: m.motivo === 'tarde' ? PELIGRO : ALERTA }}>
+                  {m.origen === 'pago' ? <IconoPago tipo={m.titulo} /> : <Mic className="w-[18px] h-[18px]" />}
                 </span>
-                <span className="text-sm font-bold tabular-nums text-muted-foreground">{m.precio != null ? dinero(m.precio * m.cantidad) : ''}</span>
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm font-semibold truncate">{[m.titulo, m.codigo].filter(Boolean).join(', ')}</span>
+                  <span className="block text-[11px] text-muted-foreground line-clamp-2">{fechaDia(m.fecha)}. {explica(m)}</span>
+                </span>
+                <span className="text-right shrink-0 leading-tight">
+                  <span className="block text-sm font-bold tabular-nums text-muted-foreground">{m.monto != null ? dinero(m.monto) : 'Por definir'}</span>
+                  <span className="block text-[10px] text-muted-foreground flex items-center gap-1 justify-end"><Clock className="w-3 h-3" /> esperando</span>
+                </span>
               </div>
             ))}
           </div>
+          <p className="text-[11px] text-muted-foreground mt-1.5 px-1">
+            Cuenta cuando Ricardo, Luis o Sergio {propia ? 'lo aprueban; te' : 'lo aprueban; le'} llega un aviso. Si no se aprueba, no se paga.
+          </p>
         </section>
       )}
       {proximas.length > 0 && (
@@ -173,55 +187,120 @@ export function EnEsperaYProximas({ enEspera, proximas, propia }: { enEspera: Mo
   );
 }
 
-/** Para Ricardo, Luis y Sergio: las moderaciones del calendario con el moderador puesto tarde. Aprobar = cuenta; No pagar = no cuenta. */
-export function PorAprobarLista({ lista, yoId, onResolver }: { lista: PorAprobar[]; yoId?: string; onResolver: (id: string, aprobar: boolean) => Promise<void> }) {
+/** Lo que se pone al aprobar: el precio de cada una (moderación mandada a mano) o el monto (pago). */
+export interface Resolver { aprobar: boolean; precio?: number | null; monto?: number | null }
+const numero = (t: string) => {
+  const n = Number(t.replace(/[$,\s]/g, ''));
+  return t.trim() && Number.isFinite(n) && n > 0 ? n : null;
+};
+const QUE_ES: Record<string, (n: number) => string> = {
+  pago: (n) => `${n} ${n === 1 ? 'pago sin monto' : 'pagos sin monto'}`,
+  aprobacion: (n) => `${n} ${n === 1 ? 'moderación mandada' : 'moderaciones mandadas'}`,
+  tarde: (n) => `${n} ${n === 1 ? 'puesta tarde' : 'puestas tarde'}`,
+};
+const claseDe = (m: PorAprobar) => (m.origen === 'pago' ? 'pago' : m.motivo);
+
+/**
+ * Para Ricardo, Luis y Sergio: todo lo que espera visto bueno. Pagos que mandó quien lidera (sin monto: se pone aquí), moderaciones mandadas a
+ * mano (con el precio de su nivel, que se puede cambiar) y sesiones del calendario con el moderador puesto tarde (precio fijo). Aprobar = cuenta;
+ * No pagar = no cuenta. Nadie aprueba lo suyo.
+ */
+export function PorAprobarLista({ lista, yoId, onResolver }: { lista: PorAprobar[]; yoId?: string; onResolver: (m: PorAprobar, r: Resolver) => Promise<void> }) {
   const [ocupada, setOcupada] = useState<string | null>(null);
-  const resolver = async (id: string, aprobar: boolean) => {
-    setOcupada(id);
-    try { await onResolver(id, aprobar); } finally { setOcupada(null); }
+  const [importes, setImportes] = useState<Record<string, string>>({});
+  const resolver = async (m: PorAprobar, r: Resolver) => {
+    setOcupada(m.id);
+    try { await onResolver(m, r); } finally { setOcupada(null); }
   };
   if (lista.length === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-border p-6 text-center space-y-2">
         <span className="mx-auto w-10 h-10 rounded-full flex items-center justify-center text-white" style={{ background: EXITO }}><Check className="w-5 h-5" /></span>
-        <p className="text-sm text-muted-foreground">No hay moderaciones esperando. Las que tengan el moderador puesto después del plazo aparecen aquí.</p>
+        <p className="text-sm text-muted-foreground">No hay nada esperando. Aquí llega lo que mandan quienes lideran proyectos y las sesiones con el moderador puesto tarde.</p>
       </div>
     );
   }
+  const cuenta = new Map<string, number>();
+  for (const m of lista) cuenta.set(claseDe(m), (cuenta.get(claseDe(m)) ?? 0) + 1);
   return (
     <div className="space-y-3">
+      <div className="flex flex-wrap gap-1.5">
+        {(['pago', 'aprobacion', 'tarde'] as const).filter((k) => cuenta.get(k)).map((k) => (
+          <span key={k} className="rounded-full px-2.5 py-1 text-xs font-bold"
+            style={{ background: `${k === 'tarde' ? PELIGRO : k === 'pago' ? ALERTA : TEAL}14`, color: k === 'tarde' ? PELIGRO : k === 'pago' ? ALERTA : TEAL }}>
+            {QUE_ES[k](cuenta.get(k)!)}
+          </span>
+        ))}
+      </div>
       <p className="text-xs text-muted-foreground px-1">
-        En estas sesiones el moderador se puso en el calendario después del plazo. Si las apruebas, cuentan en la cuenta de quien moderó; si no, no se pagan. En los dos casos le llega un aviso.
+        Si lo apruebas, cuenta en la cuenta de esa persona con el monto que quede aquí; si no, no se paga. En los dos casos le llega un aviso.
       </p>
       <div className="rounded-2xl border border-border bg-card divide-y divide-border overflow-hidden">
-        {lista.map((m) => (
-          <div key={m.id} className="px-3.5 py-3 space-y-2.5">
-            <div className="flex items-center gap-3">
-              <Inicial nombre={m.persona} />
-              <span className="flex-1 min-w-0">
-                <span className="block text-[15px] font-semibold leading-tight truncate">{m.persona}</span>
-                <span className="block text-xs text-muted-foreground mt-0.5 truncate">{m.nombre ?? cuantasDe(m.tipo, 1)}, {m.codigo}, {fechaCorta(m.inicio)}</span>
-              </span>
-              <span className="text-[15px] font-bold tabular-nums shrink-0" style={{ color: TEAL }}>{dinero(m.monto)}</span>
-            </div>
-            <p className="flex items-center gap-1.5 text-xs">
-              <span className="rounded-full px-2 py-0.5 text-[11px] font-bold" style={{ background: `${PELIGRO}1A`, color: PELIGRO }}>
-                {m.puestoAt ? `Moderador puesto el ${fechaCorta(m.puestoAt)}` : 'Moderador puesto tarde'}
-              </span>
-              <span className="text-muted-foreground">el plazo era el {fechaCorta(m.limite)}</span>
-            </p>
-            {m.userId === yoId ? (
-              <p className="text-xs text-muted-foreground">Es tuya: la aprueba alguien más de Ricardo, Luis o Sergio.</p>
-            ) : (
-              <div className="grid grid-cols-2 gap-2">
-                <Button variant="outline" disabled={!!ocupada} onClick={() => void resolver(m.id, false)}>No pagar</Button>
-                <Button disabled={!!ocupada} onClick={() => void resolver(m.id, true)} className="bg-[#0F3D4D] hover:bg-[#0F3D4D]/90 text-white gap-1.5">
-                  {ocupada === m.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Aprobar
-                </Button>
+        {lista.map((m) => {
+          const esPago = m.origen === 'pago';
+          const editable = !m.fijo;
+          const texto = importes[m.id] ?? (esPago || m.precio == null ? '' : String(m.precio));
+          const valor = numero(texto);
+          const total = esPago ? valor : valor != null ? redondearDos(valor * m.cantidad) : null;
+          const listo = !editable ? m.monto != null : valor != null;
+          const color = m.motivo === 'tarde' ? PELIGRO : esPago ? ALERTA : TEAL;
+          const mia = m.userId === yoId;
+          return (
+            <div key={m.id} className="px-3.5 py-3 space-y-2.5">
+              <div className="flex items-center gap-3">
+                <span className="w-9 h-9 rounded-full flex items-center justify-center shrink-0" style={{ background: `${color}1a`, color }}>
+                  {esPago ? <IconoPago tipo={m.tipo} /> : <Mic className="w-[18px] h-[18px]" />}
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span className="block text-[15px] font-semibold leading-tight truncate">{m.persona}</span>
+                  <span className="block text-xs text-muted-foreground mt-0.5 truncate">
+                    {[m.motivo === 'tarde' ? (m.nombre ?? m.titulo) : m.titulo, m.codigo, m.inicio ? fechaCorta(m.inicio) : fechaDia(m.fecha)].filter(Boolean).join(', ')}
+                  </span>
+                </span>
+                {!editable && <span className="text-[15px] font-bold tabular-nums shrink-0" style={{ color: TEAL }}>{m.monto != null ? dinero(m.monto) : ''}</span>}
               </div>
-            )}
-          </div>
-        ))}
+              {m.motivo === 'tarde' ? (
+                <p className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="rounded-full px-2 py-0.5 text-[11px] font-bold" style={{ background: `${PELIGRO}1A`, color: PELIGRO }}>
+                    {m.puestoAt ? `Moderador puesto el ${fechaCorta(m.puestoAt)}` : 'Moderador puesto tarde'}
+                  </span>
+                  {m.limite && <span className="text-muted-foreground">el plazo era el {fechaCorta(m.limite)}</span>}
+                </p>
+              ) : (
+                <div className="rounded-xl bg-muted/50 px-3 py-2 text-[13px] leading-snug">
+                  {m.nota && <p className="line-clamp-3">{m.nota}</p>}
+                  <p className="text-[11px] text-muted-foreground mt-0.5">Lo mandó {m.mandadoPor ?? 'quien lidera el proyecto'}</p>
+                </div>
+              )}
+              {mia ? (
+                <p className="text-xs text-muted-foreground">Es tuyo: lo aprueba alguien más de Ricardo, Luis o Sergio.</p>
+              ) : (
+                <>
+                  {editable && (
+                    <div className="flex items-center gap-2">
+                      <label htmlFor={`imp-${m.id}`} className="text-xs font-semibold shrink-0 w-[4.5rem] leading-tight">{esPago ? 'Monto' : 'Cada una'}</label>
+                      <Input id={`imp-${m.id}`} inputMode="decimal" value={texto} placeholder={esPago ? '¿Cuánto?' : '$0'}
+                        onChange={(e) => setImportes((x) => ({ ...x, [m.id]: e.target.value }))}
+                        className={`h-10 rounded-xl text-right tabular-nums font-semibold ${esPago ? 'flex-1' : 'w-24'}`} />
+                      {!esPago && (
+                        <span className="flex-1 text-right text-sm tabular-nums text-muted-foreground whitespace-nowrap">
+                          × {m.cantidad} = <b style={{ color: TEAL }}>{total != null ? dinero(total) : '$0'}</b>
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button variant="outline" disabled={!!ocupada} onClick={() => void resolver(m, { aprobar: false })}>No pagar</Button>
+                    <Button disabled={!!ocupada || !listo} onClick={() => void resolver(m, { aprobar: true, ...(esPago ? { monto: valor } : editable ? { precio: valor } : {}) })}
+                      className="bg-[#0F3D4D] hover:bg-[#0F3D4D]/90 text-white gap-1.5">
+                      {ocupada === m.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Aprobar
+                    </Button>
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 // Lo que llega de los endpoints de «Mis pagos» y «Pagos del equipo», tal como lo usa la pantalla (ver src/serverUtils/cuentas/esquemas.ts).
-import type { EstadoModeracion, Moneda, ModeracionCuenta, Movimiento, PagoCuenta, ResumenCuenta, Tarifa } from '@/lib/cuentas/reglas';
+import type { EstadoModeracion, EstadoPedido, Moneda, ModeracionCuenta, Movimiento, PagoCuenta, ResumenCuenta, Tarifa, TipoPago } from '@/lib/cuentas/reglas';
 import type { MotivoPendiente } from '@/lib/cuentas/calendario';
 
 export interface PersonaCuenta {
@@ -19,8 +19,8 @@ export interface CuentaDePersona {
   fijos: Fijo[];
   cuenta: ResumenCuenta & { movimientos: Movimiento[] };
   enCamino: EnCamino[];
-  /** Del calendario, con el moderador puesto tarde: esperan visto bueno. */
-  enEspera: ModeracionCuenta[];
+  /** Lo que espera visto bueno de Ricardo, Luis o Sergio. */
+  enEspera: EnEspera[];
   /** Las próximas sesiones del calendario que va a moderar. */
   proximas?: ProximaSesion[];
 }
@@ -30,13 +30,24 @@ export interface SesionPendiente {
   eventId: string; codigo: string; proyecto?: string; nombre?: string; inicio: string; limite: string; dinamica?: string; moderador?: string;
   motivo: MotivoPendiente; monto?: number; moderacionId?: string;
 }
-/** Del calendario, con el moderador puesto tarde: Ricardo, Luis o Sergio la aprueban o no. */
+/** Algo de la cuenta de una persona que espera visto bueno: del calendario puesto tarde, o mandado por quien lidera. */
+export interface EnEspera {
+  id: string; origen: 'moderacion' | 'pago'; titulo: string; codigo?: string; fecha: string; monto: number | null; motivo: 'tarde' | 'aprobacion';
+  eventId?: string; nota?: string;
+}
+/** Lo que espera visto bueno de Ricardo, Luis o Sergio. En los pagos (y en las moderaciones sin precio) ellos ponen el monto. */
 export interface PorAprobar {
-  id: string; userId: string; persona: string; codigo: string; proyecto?: string; nombre?: string; tipo: string; monto: number;
-  inicio: string; limite: string; puestoAt?: string;
+  id: string; origen: 'moderacion' | 'pago'; motivo: 'tarde' | 'aprobacion'; userId: string; persona: string; codigo?: string; proyecto?: string;
+  titulo: string; tipo: string; cantidad: number; precio: number | null; monto: number | null; fijo: boolean; fecha: string; nota?: string;
+  mandadoPor?: string; nombre?: string; inicio?: string; limite?: string; puestoAt?: string;
 }
 /** Una moderación de los proyectos que lidera quien entra: `puedo` dice si la puede corregir o borrar. */
-export interface DeMisProyectos extends ModeracionCuenta { persona?: string; monto: number | null; puedo: boolean }
+export interface DeMisProyectos extends ModeracionCuenta { persona?: string; mandadaPor?: string; monto: number | null; puedo: boolean }
+/** Un pago que quien lidera mandó a aprobación, con cómo va. */
+export interface Pedido {
+  id: string; userId: string; persona?: string; tipo: TipoPago; fecha: string; monto: number | null; estado: EstadoPedido; projectId: string | null;
+  codigo?: string; proyecto?: string; nota?: string; liderId: string | null; mandadoPor?: string; resueltoPor?: string; puedo: boolean;
+}
 export interface QuienModera { id: string; nombre: string; nivel?: string; tarifa: Tarifa }
 export interface ProyectoParaRegistrar { id: string; codigo: string; nombre?: string; estado?: string; liderId: string | null; lider?: string }
 export interface SesionesDelDia { codigo: string; fecha: string; cuantas: number }
@@ -49,7 +60,9 @@ export interface MisPagos {
   esYo: boolean;
   cuenta: CuentaDePersona | null;
   /** Para registrar moderaciones. Vacío si no lidera ningún proyecto. */
-  registro: { proyectos: ProyectoParaRegistrar[]; equipo: QuienModera[]; recientes: DeMisProyectos[]; sesiones: SesionesDelDia[]; pendientes: SesionPendiente[] };
+  registro: {
+    proyectos: ProyectoParaRegistrar[]; equipo: QuienModera[]; recientes: DeMisProyectos[]; sesiones: SesionesDelDia[]; pendientes: SesionPendiente[]; pedidos: Pedido[];
+  };
   /** El plazo para poner al moderador en el calendario: el de hoy y sus etapas. */
   plazo: { hoy: string; etapas: { desde: string; texto: string }[] };
   tipos: string[];

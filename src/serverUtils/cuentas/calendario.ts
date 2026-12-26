@@ -2,13 +2,13 @@
 // Cuando la sesión ya pasó y no está Cancelada, Caída ni Reprogramada, se vuelve una moderación en la cuenta de quien moderó (tabla
 // `moderaciones`, con `event_id`), con el precio de su nivel fijo desde ese momento. Si el moderador se puso a tiempo cuenta sola; si no, queda
 // «Por validar» hasta que Ricardo, Luis o Sergio la aprueben. Las reglas puras están en src/lib/cuentas/calendario.ts. Ver docs/mis-pagos.md.
-import { pool, ZiteError } from '../../../server/compat';
-import { INICIO_CUENTAS, cuantasDe, redondear, soloQuienPuedeEntrar, type Tarifa } from '../../lib/cuentas/reglas';
+import { pool } from '../../../server/compat';
+import { INICIO_CUENTAS, redondear, soloQuienPuedeEntrar, type Tarifa } from '../../lib/cuentas/reglas';
 import {
   COLUMNA_MODERADOR, aTiempo, diaEnMexico, limiteParaModerador, sinPago, tipoDeDinamica, yaPaso, type MotivoPendiente,
 } from '../../lib/cuentas/calendario';
 import { avisarA } from '../../../server/avisos/push';
-import { avisarAlDueno, leerPersonas, pesos, tarifasPorNivel, type Consulta, type PersonaCuenta } from './servicio';
+import { leerPersonas, tarifasPorNivel, type Consulta, type PersonaCuenta } from './servicio';
 
 let ahoraFijo: Date | null = null;
 /** Solo para pruebas: fija «ahora». */
@@ -273,54 +273,7 @@ export async function proximasDe(userId: string, db: Consulta = pool, ahoraMx: D
   });
 }
 
-// ── las puestas tarde: Ricardo, Luis o Sergio deciden ───────────────────────
-export interface PorAprobar {
-  id: string; userId: string; persona: string; codigo: string; proyecto?: string; nombre?: string; tipo: string; monto: number;
-  inicio: string; limite: string; puestoAt?: string;
-}
-export async function moderacionesPorAprobar(db: Consulta = pool): Promise<PorAprobar[]> {
-  if (!(await hayTablasCalendario(db))) return [];
-  const r = await db.query(
-    `select m.id, m.user_id, coalesce(${NOMBRE('u')}, u.email) as persona, m.project_codigo, p.full_name as proyecto, m.nota, m.tipo, m.precio, m.cantidad,
-            e.event_date, ma.asignado_at
-       from moderaciones m
-       join users u on u.id = m.user_id
-       left join projects p on p.id = m.project_id
-       left join calendar_events e on e.id::text = m.event_id
-       left join moderador_asignaciones ma on ma.event_id = m.event_id and ma.user_id = m.user_id
-      where m.event_id is not null and m.estado = 'Por validar'
-      order by e.event_date nulls last limit 500`,
-  );
-  return r.rows.map((f) => {
-    const inicio = f.event_date ? new Date(f.event_date) : new Date(`${INICIO_CUENTAS}T12:00:00Z`);
-    return {
-      id: f.id, userId: f.user_id, persona: f.persona ?? '', codigo: f.project_codigo, ...(f.proyecto ? { proyecto: f.proyecto } : {}),
-      ...(f.nota ? { nombre: f.nota } : {}), tipo: f.tipo, monto: redondear(Number(f.precio) * Number(f.cantidad)),
-      inicio: inicio.toISOString(), limite: limiteParaModerador(inicio).toISOString(), ...(f.asignado_at ? { puestoAt: new Date(f.asignado_at).toISOString() } : {}),
-    };
-  });
-}
-
-/** Aprueba (cuenta) o no (no se paga) una moderación del calendario cuyo moderador se puso tarde. A quien moderó le llega un aviso. */
-export async function resolverPuestaTarde(quien: { id: string }, id: string, aprobar: boolean, db: Consulta = pool): Promise<void> {
-  const r = await db.query(
-    `update moderaciones set estado = $2, validada_por = $3, validada_at = now(), updated_at = now()
-      where id = $1 and event_id is not null and estado = 'Por validar' and user_id <> $3
-      returning user_id, project_codigo, fecha, tipo, cantidad, precio`,
-    [id, aprobar ? 'Validada' : 'Rechazada', quien.id],
-  );
-  const m = r.rows[0];
-  if (!m) {
-    const mia = await db.query(`select 1 from moderaciones where id = $1 and user_id = $2 and estado = 'Por validar'`, [id, quien.id]);
-    if (mia.rows.length) throw new ZiteError({ code: 'FORBIDDEN', message: 'Esa moderación es tuya: la aprueba alguien más de Ricardo, Luis o Sergio.' });
-  }
-  if (!m) throw new ZiteError({ code: 'NOT_FOUND', message: 'Esa moderación ya no está en espera: alguien más la resolvió o cambió en el calendario.' });
-  const que = `${cuantasDe(m.tipo, Number(m.cantidad))} de ${m.project_codigo}`;
-  void avisarAlDueno(db, m.user_id,
-    aprobar ? 'Moderación aprobada' : 'Moderación sin pago',
-    aprobar ? `${que}, ${pesos(redondear(Number(m.precio) * Number(m.cantidad)))}. Ya cuenta en tu cuenta.` : `${que}: el moderador se puso tarde y no se va a pagar.`,
-    `moderacion-${id}`);
-}
+// Las puestas tarde se aprueban (o no) junto con lo demás que espera visto bueno: src/serverUtils/cuentas/aprobaciones.ts.
 
 /** Si ese día el proyecto tiene sesiones en su calendario. */
 export async function haySesionesEseDia(codigo: string, dia: string, db: Consulta = pool): Promise<boolean> {

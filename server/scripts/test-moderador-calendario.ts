@@ -15,12 +15,13 @@ import { aTiempo, limiteParaModerador, reglaDelDia, sinPago, tipoDeDinamica, yaP
 import { _fijarHoy } from '../../src/serverUtils/cuentas/servicio';
 import { _fijarAhora, avisarSinModerador, sincronizarCalendario } from '../../src/serverUtils/cuentas/calendario';
 import { DDL_MODERADOR_CALENDARIO, anotarLosDeHoy, renombrarColumnas } from './add-moderador-calendario';
+import { DDL_CUENTAS_APROBACIONES } from './add-cuentas-aprobaciones';
 import getMisPagos from '../../src/api/getMisPagos';
 import getPagosEquipo from '../../src/api/getPagosEquipo';
 import saveCellValue from '../../src/api/saveCellValue';
 import saveModeracion from '../../src/api/saveModeracion';
 import deleteModeracion from '../../src/api/deleteModeracion';
-import resolveModeracionTarde from '../../src/api/resolveModeracionTarde';
+import resolvePorAprobarCuenta from '../../src/api/resolvePorAprobarCuenta';
 import saveTarifasModeracion from '../../src/api/saveTarifasModeracion';
 import savePersonaCuenta from '../../src/api/savePersonaCuenta';
 
@@ -107,6 +108,7 @@ for (const archivo of ['./add-pagos-management-tables.ts', './add-cuentas-tables
   assert.ok(ddl, archivo);
   await pg.exec(ddl!);
 }
+await pg.exec(DDL_CUENTAS_APROBACIONES);
 
 const id = async (sql: string, params: unknown[]) => (await pg.query<{ id: string }>(`${sql} returning id`, params as any)).rows[0].id;
 const usuario = (email: string, nombre: string) => id(`insert into users (email, first_name, last_name, "role") values ($1, $2, 'Prueba', 'Analista')`, [email, nombre]);
@@ -239,7 +241,7 @@ await prueba('moderador puesto tarde: queda en espera, no cuenta y quien moderó
   assert.equal(m.user_id, carla);
   const r: any = await getMisPagos.run({}, comoCarla);
   assert.equal(r.cuenta.cuenta.acumulado, 0);
-  assert.deepEqual(r.cuenta.enEspera.map((x: any) => [x.eventId, x.precio]), [[b, 1200]]);
+  assert.deepEqual(r.cuenta.enEspera.map((x: any) => [x.eventId, x.monto, x.motivo]), [[b, 1200, 'tarde']]);
 });
 await prueba('quien lidera ve lo que falta en sus sesiones: sin moderador, sin dinámica, sin precio y puestas tarde', async () => {
   const r: any = await getMisPagos.run({}, comoBeto);
@@ -261,9 +263,11 @@ await prueba('Ricardo, Luis o Sergio aprueban (o no) las puestas tarde; nadie m�
   const pa = eq.porAprobar[0];
   assert.equal(pa.puestoAt, mx('2027-01-18T09:00:00').toISOString());
   assert.equal(pa.limite, mx('2027-01-15T23:59:59.999').toISOString());
-  await assert.rejects(() => resolveModeracionTarde.run({ id: pa.id, aprobar: true }, comoBeto), rechazadoPor('FORBIDDEN'));
-  await resolveModeracionTarde.run({ id: pa.id, aprobar: true }, comoSergio);
-  await assert.rejects(() => resolveModeracionTarde.run({ id: pa.id, aprobar: false }, comoSergio), rechazadoPor('NOT_FOUND'));
+  assert.equal(pa.fijo, true);
+  await assert.rejects(() => resolvePorAprobarCuenta.run({ origen: 'moderacion', id: pa.id, aprobar: true }, comoBeto), rechazadoPor('FORBIDDEN'));
+  // El precio de las del calendario no se cambia al aprobar.
+  await resolvePorAprobarCuenta.run({ origen: 'moderacion', id: pa.id, aprobar: true, precio: 99999 }, comoSergio);
+  await assert.rejects(() => resolvePorAprobarCuenta.run({ origen: 'moderacion', id: pa.id, aprobar: false }, comoSergio), rechazadoPor('NOT_FOUND'));
   const r: any = await getMisPagos.run({}, comoCarla);
   assert.equal(r.cuenta.cuenta.acumulado, 1200);
   assert.deepEqual(r.cuenta.enEspera, []);
@@ -283,7 +287,7 @@ await prueba('nadie aprueba su propia moderación puesta tarde, ni siendo Ricard
   await sincronizarCalendario();
   const m = await moderacionDe(g);
   assert.equal(m.estado, 'Por validar');
-  await assert.rejects(() => resolveModeracionTarde.run({ id: m.id, aprobar: true }, comoSergio), rechazadoPor('FORBIDDEN', /tuya/));
+  await assert.rejects(() => resolvePorAprobarCuenta.run({ origen: 'moderacion', id: m.id, aprobar: true }, comoSergio), rechazadoPor('FORBIDDEN', /tuyo/));
   assert.equal((await moderacionDe(g)).estado, 'Por validar');
   await pg.query(`delete from moderaciones where event_id = $1`, [g]);
   await pg.query(`delete from calendar_events where id = $1`, [g]);
@@ -318,12 +322,13 @@ await prueba('a mano: las dinámicas del calendario no se registran si ese día 
   const registrar = (ctx: ReturnType<typeof como>, extra: Record<string, unknown>) =>
     saveModeracion.run({ userId: ana, projectId, fecha: '2027-01-12', tipo: 'Sesión de grupo', cantidad: 1, ...extra } as any, ctx);
   await assert.rejects(() => registrar(comoBeto, {}), rechazadoPor('BAD_REQUEST', /calendario/));
-  await registrar(comoBeto, { tipo: 'Seguimiento', precio: null, nota: 'Llamadas de seguimiento' }).catch((err) => {
-    // Ana no tiene precio de seguimiento: el freno es por precio, no por el calendario.
-    assert.ok(rechazadoPor('BAD_REQUEST', /precio/)(err), (err as Error).message);
-  });
+  // Lo que no vive en el calendario sí se manda, aunque no tenga precio: el precio lo ponen al aprobar.
+  const seg: any = await registrar(comoBeto, { tipo: 'Seguimiento', precio: null, nota: 'Llamadas de seguimiento' });
+  const fila = (await pg.query<any>(`select estado, precio from moderaciones where id = $1`, [seg.id])).rows[0];
+  assert.equal(fila.estado, 'Por validar');
   await registrar(comoBeto, { fecha: '2027-01-11' });
   await registrar(comoSergio, {});
+  await pg.query(`delete from moderaciones where event_id is null`);
 });
 await prueba('aviso a quien lidera: mañana hay sesiones sin moderador (una vez por líder, con la liga a su calendario)', async () => {
   assert.equal(await avisarSinModerador(mx('2027-01-13T10:00:00')), 1);

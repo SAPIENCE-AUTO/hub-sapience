@@ -1,7 +1,7 @@
 // Las formas que salen de los endpoints de «Mis pagos» y «Pagos del equipo». OJO: z.object recorta en silencio lo que no conoce, así que todo lo
 // que use la pantalla tiene que estar aquí.
 import { z } from 'zod';
-import { ESTADOS_MODERACION, MONEDAS, TIPOS_PAGO } from '../../lib/cuentas/reglas';
+import { ESTADOS_MODERACION, ESTADOS_PEDIDO, MONEDAS, TIPOS_PAGO } from '../../lib/cuentas/reglas';
 
 const Moneda = z.enum(MONEDAS);
 const Estado = z.enum(ESTADOS_MODERACION);
@@ -25,10 +25,24 @@ export const ModeracionSchema = z.object({
   validadaAt: z.string().optional(),
   motivo: z.string().optional(),
   persona: z.string().optional(),
+  mandadaPor: z.string().optional(),
 });
 
 /** Una moderación de los proyectos que lidera quien entra, con su monto y si la puede corregir. */
 export const DeMisProyectosSchema = ModeracionSchema.extend({ monto: z.number().nullable(), puedo: z.boolean() });
+
+/** Un pago que quien lidera mandó a aprobación (sin monto hasta que lo aprueban), con cómo va. */
+export const PedidoSchema = z.object({
+  id: z.string(), userId: z.string(), persona: z.string().optional(), tipo: z.enum(TIPOS_PAGO), fecha: z.string(), monto: z.number().nullable(),
+  estado: z.enum(ESTADOS_PEDIDO), projectId: z.string().nullable(), codigo: z.string().optional(), proyecto: z.string().optional(),
+  nota: z.string().optional(), liderId: z.string().nullable(), mandadoPor: z.string().optional(), resueltoPor: z.string().optional(), puedo: z.boolean(),
+});
+
+/** Lo que espera visto bueno en la cuenta de una persona (del calendario puesto tarde, o mandado por quien lidera). */
+export const EnEsperaSchema = z.object({
+  id: z.string(), origen: z.enum(['moderacion', 'pago']), titulo: z.string(), codigo: z.string().optional(), fecha: z.string(),
+  monto: z.number().nullable(), motivo: z.enum(['tarde', 'aprobacion']), eventId: z.string().optional(), nota: z.string().optional(),
+});
 
 export const PagoSchema = z.object({
   id: z.string(),
@@ -94,8 +108,8 @@ export const CuentaSchema = z.object({
   fijos: z.array(FijoSchema),
   cuenta: ResumenSchema.extend({ movimientos: z.array(MovimientoSchema) }),
   enCamino: z.array(EnCaminoSchema),
-  /** Moderaciones del calendario con el moderador puesto tarde: esperan visto bueno de Ricardo, Luis o Sergio. */
-  enEspera: z.array(ModeracionSchema),
+  /** Lo que espera visto bueno de Ricardo, Luis o Sergio. */
+  enEspera: z.array(EnEsperaSchema),
   /** Las próximas sesiones del calendario que va a moderar. */
   proximas: z.array(ProximaSchema).optional(),
 });
@@ -106,10 +120,13 @@ export const SesionPendienteSchema = z.object({
   dinamica: z.string().optional(), moderador: z.string().optional(), motivo: z.enum(['sin-moderador', 'sin-tipo', 'sin-precio', 'tarde']),
   monto: z.number().optional(), moderacionId: z.string().optional(),
 });
-/** Una moderación del calendario con el moderador puesto tarde, para que Ricardo, Luis o Sergio la aprueben o no. */
+/** Algo que espera visto bueno de Ricardo, Luis o Sergio: del calendario puesto tarde, o mandado por quien lidera (moderación o pago). */
 export const PorAprobarSchema = z.object({
-  id: z.string(), userId: z.string(), persona: z.string(), codigo: z.string(), proyecto: z.string().optional(), nombre: z.string().optional(),
-  tipo: z.string(), monto: z.number(), inicio: z.string(), limite: z.string(), puestoAt: z.string().optional(),
+  id: z.string(), origen: z.enum(['moderacion', 'pago']), motivo: z.enum(['tarde', 'aprobacion']), userId: z.string(), persona: z.string(),
+  codigo: z.string().optional(), proyecto: z.string().optional(), titulo: z.string(), tipo: z.string(), cantidad: z.number(),
+  precio: z.number().nullable(), monto: z.number().nullable(), fijo: z.boolean(), fecha: z.string(), nota: z.string().optional(),
+  mandadoPor: z.string().optional(), nombre: z.string().optional(), inicio: z.string().optional(), limite: z.string().optional(),
+  puestoAt: z.string().optional(),
 });
 
 const PersonaCierreSchema = z.object({

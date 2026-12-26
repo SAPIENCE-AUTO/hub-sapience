@@ -1,6 +1,7 @@
 // Pruebas de «Mis pagos» y «Pagos del equipo» (dic 2026): las reglas de la cuenta de pagos adicionales (src/lib/cuentas/reglas.ts) y los
-// endpoints de punta a punta contra una base en memoria (PGlite) con el esquema real: el líder registra las moderaciones (quién puede), precios
-// por nivel, pagos directos, fijos, management cerrado para todo el equipo y quién ve qué. Todos los datos son inventados.
+// endpoints de punta a punta contra una base en memoria (PGlite) con el esquema real: el líder manda a aprobación moderaciones y pagos (quién
+// puede), Ricardo, Luis o Sergio los aprueban con su precio o monto, precios por nivel, pagos directos, fijos, management cerrado para todo el
+// equipo y quién ve qué. Todos los datos son inventados.
 // uso: env -u DATABASE_URL node server/node_modules/.bin/tsx server/scripts/test-mis-pagos.ts
 process.env.STRICT_OUTPUT = 'true';
 import assert from 'node:assert/strict';
@@ -10,7 +11,7 @@ import { pool } from '../compat';
 import { ZiteError } from '../compat/errors';
 import { DATE_OID, NUMERIC_OID, TIMESTAMPTZ_OID, parseDate, parseNumeric, parseTimestamptz } from '../compat/datetimeParsers';
 import {
-  CUENTAS_SOLO_PARA, INICIO_CUENTAS, _fijarSoloParaPruebas, calcularCuenta, esAdminCuentas, soloQuienPuedeEntrar, cuantasDe, errorDeModeracion, errorDePago, fijoDelMes,
+  CUENTAS_SOLO_PARA, INICIO_CUENTAS, _fijarSoloParaPruebas, calcularCuenta, esAdminCuentas, soloQuienPuedeEntrar, cuantasDe, errorDeModeracion, errorDePago, errorDePedido, fijoDelMes,
   mesesEntre, personasDelCierre, precioDe, puedeRegistrar, trimestreDe, type DatosCuenta, type ModeracionCuenta,
 } from '../../src/lib/cuentas/reglas';
 import { _fijarHoy } from '../../src/serverUtils/cuentas/servicio';
@@ -19,6 +20,9 @@ import saveModeracion from '../../src/api/saveModeracion';
 import deleteModeracion from '../../src/api/deleteModeracion';
 import savePagoCuenta from '../../src/api/savePagoCuenta';
 import deletePagoCuenta from '../../src/api/deletePagoCuenta';
+import savePedidoPago from '../../src/api/savePedidoPago';
+import deletePedidoPago from '../../src/api/deletePedidoPago';
+import resolvePorAprobarCuenta from '../../src/api/resolvePorAprobarCuenta';
 import getPagosEquipo from '../../src/api/getPagosEquipo';
 import savePersonaCuenta from '../../src/api/savePersonaCuenta';
 import saveTarifasModeracion from '../../src/api/saveTarifasModeracion';
@@ -72,6 +76,9 @@ await prueba('qué se puede registrar', () => {
   assert.match(errorDeModeracion({ ...ok, tipo: 'Otro' }, hoy)!, /cuánto vale/);
   assert.match(errorDeModeracion({ ...ok, tipo: 'Otro', precio: 1500 }, hoy)!, /nota/);
   assert.equal(errorDeModeracion({ ...ok, tipo: 'Otro', precio: 1500, nota: 'Taller con niños' }, hoy), null);
+  // Mandada a aprobación: en «Otro» el precio lo ponen al aprobar; la nota sí hace falta.
+  assert.equal(errorDeModeracion({ ...ok, tipo: 'Otro', nota: 'Taller con niños' }, hoy, true), null);
+  assert.match(errorDeModeracion({ ...ok, tipo: 'Otro' }, hoy, true)!, /nota/);
   assert.equal(cuantasDe('Entrevista', 1), '1 entrevista');
   assert.equal(cuantasDe('Sesión de grupo', 3), '3 sesiones de grupo');
 });
@@ -100,6 +107,15 @@ await prueba('qué pago directo se puede meter', () => {
   assert.match(errorDePago({ ...ok, monto: 10.555 }, hoy)!, /decimales/);
   assert.match(errorDePago({ ...ok, tipo: 'Otro' }, hoy)!, /nota/);
   assert.equal(errorDePago({ ...ok, tipo: 'Otro', nota: 'Apoyo en mudanza de oficina' }, hoy), null);
+});
+await prueba('qué pago se puede mandar a aprobación: sin monto, con proyecto y diciendo qué hizo', () => {
+  const ok = { userId: 'u', tipo: 'Producción', fecha: '2027-01-10', projectId: 'p', nota: 'Produjo las 6 sesiones' };
+  const hoy = '2027-01-20';
+  assert.equal(errorDePedido(ok, hoy), null);
+  assert.match(errorDePedido({ ...ok, projectId: '' }, hoy)!, /proyecto/);
+  assert.match(errorDePedido({ ...ok, tipo: 'Regalo' }, hoy)!, /tipo/);
+  assert.match(errorDePedido({ ...ok, nota: ' ' }, hoy)!, /qué hizo/);
+  assert.match(errorDePedido({ ...ok, fecha: '2027-01-21' }, hoy)!, /después de hoy/);
 });
 
 const mod = (id: string, extra: Partial<ModeracionCuenta>): ModeracionCuenta => ({
@@ -233,6 +249,7 @@ await repartir(alfa, [
 
 const { marcarManagementAnterior } = await import('./add-cuentas-tables');
 const { DDL_MODERADOR_CALENDARIO } = await import('./add-moderador-calendario');
+const { DDL_CUENTAS_APROBACIONES } = await import('./add-cuentas-aprobaciones');
 // Las tablas se crean con el SQL de los propios scripts, no con una copia que se pueda desviar.
 const ddlDe = (archivo: string) => fs.readFileSync(new URL(archivo, import.meta.url), 'utf8').match(/pool\.query\(`([\s\S]*?)`\)/)?.[1];
 const ddlCuentas = ddlDe('./add-cuentas-tables.ts');
@@ -249,6 +266,8 @@ await prueba('crear las tablas dos veces no rompe nada; el management de proyect
   await pg.exec(ddlPagos!);
   await pg.exec(DDL_MODERADOR_CALENDARIO);
   await pg.exec(DDL_MODERADOR_CALENDARIO);
+  await pg.exec(DDL_CUENTAS_APROBACIONES);
+  await pg.exec(DDL_CUENTAS_APROBACIONES);
   assert.equal(await marcarManagementAnterior(), 1);
   assert.equal(await marcarManagementAnterior(), 0);
   const r = await pg.query<{ project_codigo: string; cuenta: boolean }>(`select project_codigo, cuenta from cuentas_management_cierres`);
@@ -283,21 +302,33 @@ await prueba('niveles y tarifas: solo Ricardo, Luis o Sergio', async () => {
   assert.equal(((await getMisPagos.run({}, comoAna)) as any).cuenta.persona.nivel, 'Base');
 });
 let modAna = '';
-await prueba('el líder registra la moderación de Ana: cuenta en ese momento, con el precio de su nivel', async () => {
+await prueba('el líder manda la moderación de Ana: espera visto bueno con el precio de su nivel; al aprobarla cuenta', async () => {
   await assert.rejects(() => registrar(comoBeto, { userId: ana, projectId: alfa, fecha: '2026-12-15' }), rechazadoPor('BAD_REQUEST', /enero de 2027/));
   modAna = await registrar(comoBeto, { userId: ana, projectId: alfa, cantidad: 2 });
-  const ca: any = await getMisPagos.run({}, comoAna);
-  assert.equal(ca.cuenta.cuenta.acumulado, 5600);
-  assert.equal(ca.cuenta.cuenta.porOrigen.moderacion, 5600);
-  const m = mov(ca, modAna);
-  assert.equal(m.titulo, '2 sesiones de grupo');
-  assert.equal(m.moderacion.validadaPor, 'Beto Prueba');
-  // Lo que ve Beto para registrar: solo sus proyectos, quién puede moderar con su tarifa y lo ya registrado.
-  const cb: any = await getMisPagos.run({}, comoBeto);
+  let ca: any = await getMisPagos.run({}, comoAna);
+  assert.equal(ca.cuenta.cuenta.acumulado, 0);
+  assert.deepEqual(ca.cuenta.enEspera.map((x: any) => [x.id, x.origen, x.titulo, x.monto, x.motivo]), [[modAna, 'moderacion', '2 sesiones de grupo', 5600, 'aprobacion']]);
+  // Lo que ve Beto para mandar: solo sus proyectos, quién puede moderar con su tarifa y lo ya mandado, que puede corregir mientras espera.
+  let cb: any = await getMisPagos.run({}, comoBeto);
   const codigos = cb.registro.proyectos.map((p: any) => p.codigo);
   assert.ok(codigos.includes('ALFA') && !codigos.includes('SOLO'));
-  assert.deepEqual(cb.registro.recientes.map((x: any) => [x.id, x.persona, x.monto, x.puedo]), [[modAna, 'Ana Prueba', 5600, true]]);
+  assert.deepEqual(cb.registro.recientes.map((x: any) => [x.id, x.persona, x.monto, x.estado, x.puedo]), [[modAna, 'Ana Prueba', 5600, 'Por validar', true]]);
   assert.equal(cb.registro.equipo.find((p: any) => p.id === ana).tarifa['Sesión de grupo'], 2800);
+  // En «Por aprobar» llega con su precio sugerido, que se puede cambiar.
+  const pa = ((await getPagosEquipo.run({}, comoSergio)) as any).porAprobar.find((x: any) => x.id === modAna);
+  assert.deepEqual([pa.origen, pa.motivo, pa.precio, pa.monto, pa.fijo, pa.mandadoPor], ['moderacion', 'aprobacion', 2800, 5600, false, 'Beto Prueba']);
+  await assert.rejects(() => resolvePorAprobarCuenta.run({ origen: 'moderacion', id: modAna, aprobar: true }, comoBeto), rechazadoPor('FORBIDDEN'));
+  await resolvePorAprobarCuenta.run({ origen: 'moderacion', id: modAna, aprobar: true }, comoSergio);
+  ca = await getMisPagos.run({}, comoAna);
+  assert.equal(ca.cuenta.cuenta.acumulado, 5600);
+  assert.equal(ca.cuenta.cuenta.porOrigen.moderacion, 5600);
+  assert.deepEqual(ca.cuenta.enEspera, []);
+  const m = mov(ca, modAna);
+  assert.equal(m.titulo, '2 sesiones de grupo');
+  assert.equal(m.moderacion.validadaPor, 'Sergio Prueba');
+  assert.equal(m.moderacion.mandadaPor, 'Beto Prueba');
+  cb = await getMisPagos.run({}, comoBeto);
+  assert.deepEqual(cb.registro.recientes.map((x: any) => [x.estado, x.puedo]), [['Validada', false]]);
 });
 await prueba('nadie registra las suyas; sin precio no se registra; las del líder las registran Ricardo, Luis o Sergio', async () => {
   await assert.rejects(() => registrar(comoBeto, { userId: beto, projectId: alfa }), rechazadoPor('FORBIDDEN'));
@@ -312,22 +343,26 @@ await prueba('proyecto sin líder: solo Ricardo, Luis o Sergio', async () => {
   assert.equal(await ganado(comoAna), 5600 + 2800);
   assert.ok(!((await getMisPagos.run({}, comoBeto)) as any).registro.recientes.some((x: any) => x.id === m));
 });
-await prueba('el precio queda fijo al registrar; al corregir se toma el de hoy', async () => {
+await prueba('el precio queda fijo al aprobar; ya aprobada, solo Ricardo, Luis o Sergio la corrigen, con el precio de hoy', async () => {
   const e: any = await getPagosEquipo.run({}, comoSergio);
   await saveTarifasModeracion.run({ niveles: e.niveles.map((x: any) => ({ id: x.id, nombre: x.nombre, precios: { ...x.precios, 'Sesión de grupo': 3000 } })) }, comoSergio);
   assert.equal(await ganado(comoAna), 5600 + 2800);
-  await registrar(comoBeto, { id: modAna, userId: ana, projectId: alfa, cantidad: 3 });
+  await assert.rejects(() => registrar(comoBeto, { id: modAna, userId: ana, projectId: alfa, cantidad: 3 }), rechazadoPor('FORBIDDEN', /aprobaron/));
+  await registrar(comoSergio, { id: modAna, userId: ana, projectId: alfa, cantidad: 3 });
   assert.equal(await ganado(comoAna), 9000 + 2800);
 });
-await prueba('corregir y borrar: el líder sí; quien moderó y los demás no', async () => {
+await prueba('corregir y borrar: el líder, mientras espera; quien moderó y los demás no', async () => {
   await assert.rejects(() => registrar(comoCarla, { id: modAna, userId: ana, projectId: alfa }), rechazadoPor('FORBIDDEN'));
   await assert.rejects(() => registrar(comoAna, { id: modAna, userId: ana, projectId: alfa }), rechazadoPor('FORBIDDEN'));
   await assert.rejects(() => deleteModeracion.run({ id: modAna }, comoAna), rechazadoPor('FORBIDDEN'));
   await assert.rejects(() => deleteModeracion.run({ id: modAna }, comoCarla), rechazadoPor('FORBIDDEN'));
   const m = await registrar(comoBeto, { userId: ana, projectId: alfa, fecha: '2027-01-15', tipo: 'Seguimiento', cantidad: 8 });
-  assert.equal(await ganado(comoAna), 11800 + 1600);
+  assert.equal(await ganado(comoAna), 11800);
+  await registrar(comoBeto, { id: m, userId: ana, projectId: alfa, fecha: '2027-01-15', tipo: 'Seguimiento', cantidad: 6 });
+  assert.equal(((await getMisPagos.run({}, comoAna)) as any).cuenta.enEspera.find((x: any) => x.id === m).monto, 1200);
   await deleteModeracion.run({ id: m }, comoBeto);
   assert.equal(await ganado(comoAna), 11800);
+  await assert.rejects(() => deleteModeracion.run({ id: modAna }, comoBeto), rechazadoPor('FORBIDDEN', /aprobaron/));
 });
 await prueba('pagos directos: solo Ricardo, Luis o Sergio, nunca a sí mismos; cuentan al momento', async () => {
   const bono = { userId: ana, tipo: 'Bono', fecha: '2027-01-19', monto: 5000, projectId: alfa, nota: 'Cierre impecable' };
@@ -430,10 +465,61 @@ await prueba('«Ver como»: Sergio ve lo de Beto como lo ve Beto, con los proyec
   const comoBeto_: any = await getMisPagos.run({ userId: beto }, comoSergio);
   assert.equal(comoBeto_.esYo, false);
   assert.ok(comoBeto_.registro.proyectos.some((p: any) => p.codigo === 'ALFA'));
-  assert.ok(comoBeto_.registro.recientes.some((x: any) => x.id === modAna && x.puedo));
+  // Ya aprobada, Beto la ve pero ya no la cambia.
+  assert.ok(comoBeto_.registro.recientes.some((x: any) => x.id === modAna && !x.puedo));
   assert.ok(comoBeto_.personas.some((p: any) => p.id === ana && p.configurada));
   // Beto mismo no recibe la lista de personas.
   assert.deepEqual(((await getMisPagos.run({}, comoBeto)) as any).personas, []);
+});
+await prueba('el líder manda un pago sin monto; Ricardo, Luis o Sergio ponen el monto al aprobar', async () => {
+  const prod = { userId: ana, tipo: 'Producción', fecha: '2027-01-19', projectId: alfa, nota: 'Produjo las 6 sesiones' };
+  await assert.rejects(() => savePedidoPago.run(prod, comoAna), rechazadoPor('FORBIDDEN'));
+  await assert.rejects(() => savePedidoPago.run({ ...prod, userId: beto }, comoBeto), rechazadoPor('FORBIDDEN', /sí mismo/));
+  await assert.rejects(() => savePedidoPago.run({ ...prod, projectId: sinLider }, comoBeto), rechazadoPor('FORBIDDEN'));
+  await assert.rejects(() => savePedidoPago.run({ ...prod, nota: '' }, comoBeto), rechazadoPor('BAD_REQUEST', /qué hizo/));
+  const id1 = ((await savePedidoPago.run(prod, comoBeto)) as any).id;
+  await savePedidoPago.run({ ...prod, id: id1, nota: 'Produjo las 8 sesiones' }, comoBeto);
+  // Mientras espera, no cuenta; Ana lo ve en espera, sin monto.
+  assert.equal(await ganado(comoAna), 17800);
+  const ca: any = await getMisPagos.run({}, comoAna);
+  assert.deepEqual(ca.cuenta.enEspera.map((x: any) => [x.origen, x.titulo, x.monto, x.nota]), [['pago', 'Producción', null, 'Produjo las 8 sesiones']]);
+  let cb: any = await getMisPagos.run({}, comoBeto);
+  assert.deepEqual(cb.registro.pedidos.map((x: any) => [x.persona, x.tipo, x.estado, x.monto, x.puedo]), [['Ana Prueba', 'Producción', 'Por aprobar', null, true]]);
+  const pa = ((await getPagosEquipo.run({}, comoSergio)) as any).porAprobar.find((x: any) => x.id === id1);
+  assert.deepEqual([pa.origen, pa.titulo, pa.monto, pa.mandadoPor, pa.codigo], ['pago', 'Producción', null, 'Beto Prueba', 'ALFA']);
+  // No se toca como pago directo, ni se aprueba sin monto.
+  await assert.rejects(() => savePagoCuenta.run({ id: id1, userId: ana, tipo: 'Producción', fecha: '2027-01-19', monto: 100 }, comoSergio), rechazadoPor('BAD_REQUEST', /aprobación/));
+  await assert.rejects(() => resolvePorAprobarCuenta.run({ origen: 'pago', id: id1, aprobar: true }, comoSergio), rechazadoPor('BAD_REQUEST', /monto/));
+  await assert.rejects(() => resolvePorAprobarCuenta.run({ origen: 'pago', id: id1, aprobar: true, monto: 4500 }, comoAna), rechazadoPor('FORBIDDEN'));
+  await resolvePorAprobarCuenta.run({ origen: 'pago', id: id1, aprobar: true, monto: 4500 }, comoSergio);
+  assert.equal(await ganado(comoAna), 17800 + 4500);
+  cb = await getMisPagos.run({}, comoBeto);
+  assert.deepEqual(cb.registro.pedidos.map((x: any) => [x.estado, x.monto, x.puedo, x.resueltoPor]), [['Aprobado', 4500, false, 'Sergio Prueba']]);
+  await assert.rejects(() => deletePedidoPago.run({ id: id1 }, comoBeto), rechazadoPor('FORBIDDEN', /aprobaron/));
+  // «No pagar»: queda dicho y no cuenta.
+  const id2 = ((await savePedidoPago.run({ ...prod, tipo: 'Extra', nota: 'Sábado de campo' }, comoBeto)) as any).id;
+  await resolvePorAprobarCuenta.run({ origen: 'pago', id: id2, aprobar: false }, comoSergio);
+  assert.equal(await ganado(comoAna), 17800 + 4500);
+  cb = await getMisPagos.run({}, comoBeto);
+  assert.equal(cb.registro.pedidos.find((x: any) => x.id === id2).estado, 'Rechazado');
+  // Un pago para Sergio lo aprueba alguien más; quien lo mandó lo puede quitar mientras espera.
+  const id3 = ((await savePedidoPago.run({ ...prod, userId: sergio, tipo: 'Bono' }, comoBeto)) as any).id;
+  await assert.rejects(() => resolvePorAprobarCuenta.run({ origen: 'pago', id: id3, aprobar: true, monto: 1000 }, comoSergio), rechazadoPor('FORBIDDEN', /tuyo/));
+  await deletePedidoPago.run({ id: id3 }, comoBeto);
+  assert.ok(!((await getPagosEquipo.run({}, comoSergio)) as any).porAprobar.some((x: any) => x.id === id3));
+});
+await prueba('moderación mandada sin precio: el precio de cada una se pone al aprobar', async () => {
+  // Desde «borrar un nivel», Ana ya no tiene nivel: llega sin precio.
+  const m = await registrar(comoBeto, { userId: ana, projectId: alfa, fecha: '2027-01-17', tipo: 'Otro', cantidad: 2, nota: 'Taller creativo con niños' });
+  const pa = ((await getPagosEquipo.run({}, comoSergio)) as any).porAprobar.find((x: any) => x.id === m);
+  assert.deepEqual([pa.precio, pa.monto, pa.fijo], [null, null, false]);
+  await assert.rejects(() => resolvePorAprobarCuenta.run({ origen: 'moderacion', id: m, aprobar: true }, comoSergio), rechazadoPor('BAD_REQUEST', /cada una/));
+  await resolvePorAprobarCuenta.run({ origen: 'moderacion', id: m, aprobar: true, precio: 1500 }, comoSergio);
+  assert.equal(await ganado(comoAna), 17800 + 4500 + 3000);
+  // Y una sin precio que no se aprueba no cuenta ni pide precio.
+  const m2 = await registrar(comoBeto, { userId: ana, projectId: alfa, fecha: '2027-01-18', tipo: 'Seguimiento', cantidad: 4 });
+  await resolvePorAprobarCuenta.run({ origen: 'moderacion', id: m2, aprobar: false }, comoSergio);
+  assert.equal(await ganado(comoAna), 17800 + 4500 + 3000);
 });
 await prueba('con el candado puesto: nadie más entra, ni por la dirección', async () => {
   _fijarSoloParaPruebas(['sergio@sapience.com.mx']);

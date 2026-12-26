@@ -1,6 +1,7 @@
-// «Mis pagos» (dic 2026): cada persona del equipo ve sus recibos de nómina y su cuenta de pagos adicionales (moderaciones, management y otros
-// pagos: cuánto lleva ganado, cuánto se le ha pagado y cuánto falta). Quien lidera proyectos registra ahí las moderaciones de su equipo.
-// Arranca el 1 de enero de 2027. Ver docs/mis-pagos.md.
+// «Mis pagos» (dic 2026): cada persona del equipo ve, en este orden, sus recibos de nómina y su cuenta de pagos adicionales (moderaciones,
+// management y otros pagos: cuánto lleva ganado, cuánto se le ha pagado y cuánto falta). Quien lidera proyectos tiene una tercera pestaña,
+// «Revisar y mandar»: las sesiones de su calendario que necesitan algo y lo que manda a aprobación (moderaciones que no viven en el calendario
+// y Producción, Extra, Bono u Otro, sin monto). Arranca el 1 de enero de 2027. Ver docs/mis-pagos.md.
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from 'zite-auth-sdk';
@@ -15,9 +16,12 @@ import { RegistrarModeracion } from '@/components/cuentas/RegistrarModeracion';
 import { ModeracionesDeMisProyectos } from '@/components/cuentas/ModeracionesDeMisProyectos';
 import { EnEsperaYProximas, PendientesDelCalendario } from '@/components/cuentas/DelCalendario';
 import { MiNomina } from '@/components/nomina/MiNomina';
-import type { DeMisProyectos, MisPagos } from '@/components/cuentas/tipos';
+import type { DeMisProyectos, MisPagos, Pedido } from '@/components/cuentas/tipos';
 
-type Apartado = 'extras' | 'nomina' | 'proyectos';
+type Apartado = 'nomina' | 'extras' | 'proyectos';
+const APARTADOS: Apartado[] = ['nomina', 'extras', 'proyectos'];
+/** Lo que se abre para corregir: una moderación o un pago mandado a aprobación. */
+export type Editando = { moderacion: DeMisProyectos } | { pedido: Pedido };
 
 export default function MisPagosPage() {
   const { compacta } = usePantallaCompacta();
@@ -27,11 +31,14 @@ export default function MisPagosPage() {
   const [datos, setDatos] = useState<MisPagos | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [registrando, setRegistrando] = useState(false);
-  const [editando, setEditando] = useState<DeMisProyectos | null>(null);
+  const [editando, setEditando] = useState<Editando | null>(null);
   // «Ver como» (solo Ricardo, Luis y Sergio): la cuenta de otra persona tal como la ve ella, sin poder cambiar nada.
   const como = params.get('como');
-  // Apartados: Pagos adicionales y Nómina (todos) y, a quien lidera proyectos, De mis proyectos. El aviso de nómina trae ?ver=nomina.
-  const [apartado, setApartado] = useState<Apartado | null>(params.get('ver') === 'nomina' ? 'nomina' : null);
+  // Apartados: Nómina y Pagos adicionales (todos) y, a quien lidera proyectos, Revisar y mandar. Los avisos traen ?ver=nomina o ?ver=extras.
+  const [apartado, setApartado] = useState<Apartado | null>(() => {
+    const v = params.get('ver') as Apartado | null;
+    return v && APARTADOS.includes(v) ? v : null;
+  });
 
   const cargar = useCallback(async () => {
     try {
@@ -54,12 +61,14 @@ export default function MisPagosPage() {
   const mirando = !!datos && !datos.esYo;
   const tieneExtras = !!datos && !datos.sinTablas && !!datos.cuenta;
   const lidera = tieneExtras && datos!.registro.proyectos.length > 0;
-  const apartados: [Apartado, string][] = [['extras', 'Pagos adicionales'], ['nomina', 'Nómina'], ...(lidera ? [['proyectos', 'De mis proyectos'] as [Apartado, string]] : [])];
-  const viendo: Apartado = !tieneExtras ? 'nomina' : apartado && apartados.some(([c]) => c === apartado) ? apartado : 'extras';
+  const apartados: [Apartado, string][] = [['nomina', 'Nómina'], ['extras', 'Pagos adicionales'], ...(lidera ? [['proyectos', 'Revisar y mandar'] as [Apartado, string]] : [])];
+  const viendo: Apartado = !tieneExtras ? 'nomina' : apartado && apartados.some(([c]) => c === apartado) ? apartado : 'nomina';
   const puedeRegistrar = lidera && !antesDeArrancar && !mirando && viendo === 'proyectos';
   const nombreMirado = mirando ? (datos?.personas.find((p) => p.id === como)?.nombre ?? datos?.cuenta?.persona.nombre ?? '') : '';
   const primer = (s: string) => s.split(' ')[0] || s;
   const abrirNueva = () => { setEditando(null); setRegistrando(true); };
+  // Quien lidera manda a aprobación; Ricardo, Luis o Sergio registran directo (cuenta al momento).
+  const textoBoton = datos?.esAdmin ? 'Registrar moderación' : 'Mandar a aprobación';
 
   let cuerpo: React.ReactNode;
   if (error) {
@@ -83,9 +92,9 @@ export default function MisPagosPage() {
     cuerpo = (
       <div className="space-y-5">
         <PendientesDelCalendario pendientes={datos.registro.pendientes} plazoHoy={datos.plazo.hoy} hoy={datos.hoy} inicio={datos.inicio} compacta={compacta} />
-        <ModeracionesDeMisProyectos lista={datos.registro.recientes} hoy={datos.hoy} compacta={compacta} soloMirar={mirando}
+        <ModeracionesDeMisProyectos lista={datos.registro.recientes} pedidos={datos.registro.pedidos} hoy={datos.hoy} compacta={compacta} soloMirar={mirando}
           cuantosProyectos={datos.registro.proyectos.length} esAdmin={mirando ? false : datos.esAdmin}
-          onAbrir={(m) => { setEditando(m); setRegistrando(true); }} />
+          onAbrir={(e) => { setEditando(e); setRegistrando(true); }} />
       </div>
     );
   } else {
@@ -112,8 +121,9 @@ export default function MisPagosPage() {
         )}
         <p className="text-[11px] text-muted-foreground px-1">
           Las moderaciones salen del calendario de cada proyecto: cuentan solas cuando pasa la sesión, si el moderador se puso a tiempo. Lo que no
-          vive en el calendario lo registra quien lidera; el management y los demás pagos, Ricardo, Luis o Sergio. Al corte de cada trimestre se
-          paga lo que se deba y la cuenta sigue. Si se lleva adelantado, no se regresa nada.
+          vive en el calendario, y otros pagos como producción o extras, lo manda quien lidera y cuenta cuando lo aprueban Ricardo, Luis o Sergio.
+          El management cuenta cuando se cierra cada proyecto. Al corte de cada trimestre se paga lo que se deba y la cuenta sigue. Si se lleva
+          adelantado, no se regresa nada.
           {c.fijos.length > 0 && ` El fijo a cuenta vale desde el ${fechaLarga(c.fijos[0].desde)}.`}
         </p>
       </div>
@@ -133,7 +143,7 @@ export default function MisPagosPage() {
           </div>
         </div>
         {!compacta && puedeRegistrar && (
-          <Button onClick={abrirNueva} className="gap-1.5 shrink-0 bg-[#0F3D4D] hover:bg-[#0F3D4D]/90 text-white"><Plus className="w-4 h-4" /> Registrar moderación</Button>
+          <Button onClick={abrirNueva} className="gap-1.5 shrink-0 bg-[#0F3D4D] hover:bg-[#0F3D4D]/90 text-white"><Plus className="w-4 h-4" /> {textoBoton}</Button>
         )}
       </div>
       {datos?.esAdmin && datos.personas.length > 0 && (
@@ -169,7 +179,7 @@ export default function MisPagosPage() {
       {compacta && puedeRegistrar && (
         <div className="fixed inset-x-0 bottom-0 z-30 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-background via-background to-transparent">
           <Button onClick={abrirNueva} className="w-full h-12 text-base gap-2 rounded-xl bg-[#0F3D4D] hover:bg-[#0F3D4D]/90 text-white shadow-lg">
-            <Plus className="w-5 h-5" /> Registrar moderación
+            <Plus className="w-5 h-5" /> {textoBoton}
           </Button>
         </div>
       )}
@@ -180,7 +190,7 @@ export default function MisPagosPage() {
           recientes={datos.registro.recientes} sesiones={datos.registro.sesiones} editando={editando} yoId={miId} esAdmin={datos.esAdmin} />
       )}
       {mirando && lidera && viendo === 'proyectos' && (
-        <p className="mt-4 text-[11px] text-muted-foreground px-1">{primer(nombreMirado)} registra aquí las moderaciones de los proyectos que lidera.</p>
+        <p className="mt-4 text-[11px] text-muted-foreground px-1">{primer(nombreMirado)} manda aquí a aprobación lo de los proyectos que lidera.</p>
       )}
     </div>
   );

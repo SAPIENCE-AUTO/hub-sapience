@@ -405,7 +405,9 @@ export const saveTarifasModeracion = (input?: any): Promise<any> => call('saveTa
 export const closeManagementCuenta = (input?: any): Promise<any> => call('closeManagementCuenta', input);
 export const savePagoCuenta = (input?: any): Promise<any> => call('savePagoCuenta', input);
 export const deletePagoCuenta = (input?: any): Promise<any> => call('deletePagoCuenta', input);
-export const resolveModeracionTarde = (input?: any): Promise<any> => call('resolveModeracionTarde', input);
+export const resolvePorAprobarCuenta = (input?: any): Promise<any> => call('resolvePorAprobarCuenta', input);
+export const savePedidoPago = (input?: any): Promise<any> => call('savePedidoPago', input);
+export const deletePedidoPago = (input?: any): Promise<any> => call('deletePedidoPago', input);
 export const getMiNomina = (input?: any): Promise<any> => call('getMiNomina', input);
 export const getNominaReciboArchivo = (input?: any): Promise<any> => call('getNominaReciboArchivo', input);
 export const uploadNominaRecibos = (input?: any): Promise<any> => call('uploadNominaRecibos', input);

@@ -120,8 +120,11 @@ export function montoDe(m: { tipo: string; precio: number | null; cantidad: numb
 
 export interface EntradaModeracion { userId: string; projectId: string; fecha: string; tipo: string; cantidad: number; precio?: number | null; nota?: string | null }
 
-/** Lo que tiene de malo una moderación antes de guardarla, en español llano; null si está bien. */
-export function errorDeModeracion(e: EntradaModeracion, hoy: string): string | null {
+/**
+ * Lo que tiene de malo una moderación antes de guardarla, en español llano; null si está bien. `paraAprobar`: la manda quien lidera y el precio
+ * lo ponen Ricardo, Luis o Sergio al aprobar, así que en «Otro» no se pide.
+ */
+export function errorDeModeracion(e: EntradaModeracion, hoy: string, paraAprobar = false): string | null {
   if (!e.userId) return 'Elige quién moderó.';
   if (!e.projectId) return 'Elige el proyecto.';
   if (!esFecha(e.fecha)) return 'Pon la fecha en que se moderó.';
@@ -132,9 +135,11 @@ export function errorDeModeracion(e: EntradaModeracion, hoy: string): string | n
   if (e.cantidad > MAX_CANTIDAD) return `Son muchas para un solo registro (máximo ${MAX_CANTIDAD}).`;
   if (redondear(e.cantidad) !== e.cantidad) return 'La cantidad lleva como máximo dos decimales.';
   if (e.tipo === TIPO_A_MANO) {
-    if (e.precio == null || !Number.isFinite(e.precio) || e.precio <= 0) return 'En «Otro» escribe cuánto vale cada una.';
-    if (redondear(e.precio) !== e.precio) return 'El precio lleva como máximo dos decimales.';
-    if (e.precio > 1_000_000) return 'El precio es demasiado alto.';
+    if (!paraAprobar || e.precio != null) {
+      if (e.precio == null || !Number.isFinite(e.precio) || e.precio <= 0) return 'En «Otro» escribe cuánto vale cada una.';
+      if (redondear(e.precio) !== e.precio) return 'El precio lleva como máximo dos decimales.';
+      if (e.precio > 1_000_000) return 'El precio es demasiado alto.';
+    }
     if (!e.nota?.trim()) return 'En «Otro» explica en la nota qué se moderó.';
   } else if (e.precio != null) {
     return 'El precio sale del nivel de quien moderó: solo se escribe en «Otro».';
@@ -173,6 +178,24 @@ export function errorDePago(e: EntradaPago, hoy: string): string | null {
   if ((e.nota ?? '').length > MAX_NOTA) return `La nota es muy larga (máximo ${MAX_NOTA} letras).`;
   return null;
 }
+/** Un pago que quien lidera manda a aprobación, sin monto: lo ponen Ricardo, Luis o Sergio al aprobar. */
+export interface EntradaPedido { userId: string; tipo: string; fecha: string; projectId: string; nota?: string | null }
+export const ESTADOS_PEDIDO = ['Por aprobar', 'Aprobado', 'Rechazado'] as const;
+export type EstadoPedido = (typeof ESTADOS_PEDIDO)[number];
+
+/** Lo que tiene de malo un pago mandado a aprobación, en español llano; null si está bien. */
+export function errorDePedido(e: EntradaPedido, hoy: string): string | null {
+  if (!e.projectId) return 'Elige el proyecto.';
+  if (!e.userId) return 'Elige a quién es el pago.';
+  if (!esTipoPago(e.tipo)) return 'Elige qué tipo de pago es.';
+  if (!esFecha(e.fecha)) return 'Pon la fecha.';
+  if (e.fecha < INICIO_CUENTAS) return 'Los pagos se mandan a partir del 1 de enero de 2027. Lo de antes va en el saldo inicial.';
+  if (e.fecha > hoy) return 'La fecha no puede ser después de hoy: mándalo cuando ya se hizo.';
+  if (!e.nota?.trim()) return 'Cuenta qué hizo: con eso deciden el monto.';
+  if ((e.nota ?? '').length > MAX_NOTA) return `La nota es muy larga (máximo ${MAX_NOTA} letras).`;
+  return null;
+}
+
 export interface PagoCuenta { id: string; userId: string; tipo: TipoPago; fecha: string; monto: number; projectId: string | null; codigo?: string; proyecto?: string; nota?: string; registradoPor?: string }
 
 // ── el estado de cuenta ─────────────────────────────────────────────────────

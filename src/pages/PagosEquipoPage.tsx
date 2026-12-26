@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from 'zite-auth-sdk';
 import { Eye, HandCoins, Loader2, Plus, Search, Settings2, Users, X } from 'lucide-react';
-import { getMisPagos, getPagosEquipo, resolveModeracionTarde } from 'zite-endpoints-sdk';
+import { getMisPagos, getPagosEquipo, resolvePorAprobarCuenta } from 'zite-endpoints-sdk';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -37,7 +37,8 @@ export default function PagosEquipoPage() {
   const veCuentas = ADMIN_CUENTAS.includes(((user as { email?: string } | null)?.email ?? '').trim().toLowerCase());
   const [datos, setDatos] = useState<PagosEquipo | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pestana, setPestana] = useState<Pestana>(veCuentas ? 'personas' : 'nomina');
+  // El aviso de «Para aprobar» trae ?ver=aprobar.
+  const [pestana, setPestana] = useState<Pestana>(!veCuentas ? 'nomina' : new URLSearchParams(window.location.search).get('ver') === 'aprobar' ? 'aprobar' : 'personas');
   const [abierta, setAbierta] = useState<FilaEquipo | null>(null);
   const [cuentaAbierta, setCuentaAbierta] = useState<MisPagos | null>(null);
   const [configurando, setConfigurando] = useState<{ persona: Pick<PersonaCuenta, 'id' | 'nombre'> & Partial<PersonaCuenta>; fijos: FilaEquipo['fijos'] } | null>(null);
@@ -219,10 +220,10 @@ export default function PagosEquipoPage() {
     );
   } else if (pestana === 'aprobar') {
     cuerpo = (
-      <PorAprobarLista lista={datos.porAprobar ?? []} yoId={datos.yoId} onResolver={async (id, aprobar) => {
+      <PorAprobarLista lista={datos.porAprobar ?? []} yoId={datos.yoId} onResolver={async (m, r) => {
         try {
-          await resolveModeracionTarde({ id, aprobar });
-          toast.success(aprobar ? 'Aprobada: ya cuenta' : 'Listo: no se paga');
+          await resolvePorAprobarCuenta({ origen: m.origen, id: m.id, ...r });
+          toast.success(r.aprobar ? `Aprobado: ya cuenta para ${m.persona.split(' ')[0]}` : 'Listo: no se paga');
         } catch (e) {
           toast.error((e as Error).message || 'No se pudo guardar.');
         }
