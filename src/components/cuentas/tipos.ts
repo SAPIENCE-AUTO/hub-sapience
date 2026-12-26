@@ -1,5 +1,5 @@
 // Lo que llega de los endpoints de «Mis pagos» y «Pagos del equipo», tal como lo usa la pantalla (ver src/serverUtils/cuentas/esquemas.ts).
-import type { EstadoModeracion, Moneda, ModeracionCuenta, Movimiento, ResumenCuenta, Tarifa } from '@/lib/cuentas/reglas';
+import type { EstadoModeracion, Moneda, ModeracionCuenta, Movimiento, PagoCuenta, ResumenCuenta, Tarifa } from '@/lib/cuentas/reglas';
 
 export interface PersonaCuenta {
   id: string;
@@ -7,7 +7,6 @@ export interface PersonaCuenta {
   email: string;
   nivelId: string | null;
   nivel?: string;
-  recibeManagement: boolean;
   saldoInicial: number;
   configurada: boolean;
 }
@@ -20,7 +19,9 @@ export interface CuentaDePersona {
   cuenta: ResumenCuenta & { movimientos: Movimiento[] };
   enCamino: EnCamino[];
 }
-export interface PorValidar extends ModeracionCuenta { persona?: string; monto: number | null; precioVigente: number | null; puedo: boolean }
+/** Una moderación de los proyectos que lidera quien entra: `puedo` dice si la puede corregir o borrar. */
+export interface DeMisProyectos extends ModeracionCuenta { persona?: string; monto: number | null; puedo: boolean }
+export interface QuienModera { id: string; nombre: string; nivel?: string; tarifa: Tarifa }
 export interface ProyectoParaRegistrar { id: string; codigo: string; nombre?: string; estado?: string; liderId: string | null; lider?: string }
 export interface SesionesDelDia { codigo: string; fecha: string; cuantas: number }
 
@@ -31,10 +32,10 @@ export interface MisPagos {
   esAdmin: boolean;
   esYo: boolean;
   cuenta: CuentaDePersona | null;
-  porValidar: PorValidar[];
-  proyectos: ProyectoParaRegistrar[];
-  sesiones: SesionesDelDia[];
+  /** Para registrar moderaciones. Vacío si no lidera ningún proyecto. */
+  registro: { proyectos: ProyectoParaRegistrar[]; equipo: QuienModera[]; recientes: DeMisProyectos[]; sesiones: SesionesDelDia[] };
   tipos: string[];
+  tiposPago: string[];
   /** Solo para Ricardo, Luis y Sergio: a quién pueden mirar con «Ver como». */
   personas: { id: string; nombre: string; configurada: boolean }[];
 }
@@ -53,13 +54,15 @@ export interface PagosEquipo {
   hoy: string;
   inicio: string;
   tipos: string[];
+  tiposPago: string[];
   yoId: string;
   filas?: FilaEquipo[];
   usuarios?: { id: string; nombre: string; email: string }[];
-  porValidar?: PorValidar[];
+  pagos?: (PagoCuenta & { persona: string })[];
+  proyectos?: ProyectoParaRegistrar[];
   niveles?: Nivel[];
   porCerrar?: ManagementPorCerrar[];
   cerrados?: ManagementCerrado[];
 }
 
-export type { EstadoModeracion, Moneda, ModeracionCuenta, Movimiento };
+export type { EstadoModeracion, Moneda, ModeracionCuenta, Movimiento, PagoCuenta };

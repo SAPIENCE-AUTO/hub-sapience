@@ -5,8 +5,8 @@ import { montosDe, presupuestoDe, type ProyectoManagement } from '../../lib/pago
 import { listarPagosManagement } from '../pagosManagement/servicio';
 import {
   ADMIN_CUENTAS, INICIO_CUENTAS, MONEDAS, TIPOS, TIPO_A_MANO, calcularCuenta, cuantasDe, errorDeModeracion, esAdminCuentas, montoDe, personasDelCierre,
-  precioDe, puedeCambiar, puedeEntrarACuentas, puedeValidar, redondear, soloQuienPuedeEntrar, validaElLider,
-  type EntradaModeracion, type EstadoModeracion, type Fijo, type ManagementCerrado, type ManagementEnCamino, type Moneda, type ModeracionCuenta,
+  precioDe, puedeEntrarACuentas, puedeRegistrar, redondear, soloQuienPuedeEntrar, errorDePago,
+  type EntradaModeracion, type EntradaPago, type EstadoModeracion, type PagoCuenta, type TipoPago, type Fijo, type ManagementCerrado, type ManagementEnCamino, type Moneda, type ModeracionCuenta,
   type PersonaDelCierre, type ResumenCuenta, type Tarifa, type TipoModeracion,
 } from '../../lib/cuentas/reglas';
 
@@ -58,10 +58,11 @@ export function quienEs(context: { user?: { id?: string; email?: string } | null
 
 export async function hayTablasCuentas(db: Consulta = pool): Promise<boolean> {
   const r = await db.query(`select (to_regclass('public.moderaciones') is not null and to_regclass('public.cuentas_management_personas') is not null
-    and to_regclass('public.cuentas_fijos') is not null and to_regclass('public.moderacion_tarifas') is not null) as ok`);
+    and to_regclass('public.cuentas_fijos') is not null and to_regclass('public.moderacion_tarifas') is not null
+    and to_regclass('public.cuentas_pagos') is not null) as ok`);
   return !!r.rows[0]?.ok;
 }
-const SIN_TABLAS = 'Falta crear las tablas de «Mis pagos» (server/scripts/add-cuentas-tables.ts).';
+const SIN_TABLAS = 'Falta crear las tablas de «Mis pagos» (server/scripts/add-cuentas-tables.ts y add-cuentas-pagos.ts).';
 async function exigirTablas(db: Consulta) {
   if (!(await hayTablasCuentas(db))) throw new ZiteError({ code: 'CONFLICT', message: SIN_TABLAS });
 }
@@ -78,7 +79,6 @@ export interface PersonaCuenta {
   email: string;
   nivelId: string | null;
   nivel?: string;
-  recibeManagement: boolean;
   saldoInicial: number;
   configurada: boolean;
 }
@@ -98,7 +98,7 @@ async function tarifasPorNivel(db: Consulta): Promise<Map<string, Tarifa>> {
 async function leerPersonas(db: Consulta, userIds: string[] | null): Promise<PersonaCuenta[]> {
   const r = await db.query(
     `select u.id, coalesce(${NOMBRE('u')}, u.email) as nombre, lower(u.email) as email, cp.nivel_id, n.nombre as nivel,
-            coalesce(cp.recibe_management, false) as recibe_management, coalesce(cp.saldo_inicial, 0) as saldo_inicial, (cp.user_id is not null) as configurada
+            coalesce(cp.saldo_inicial, 0) as saldo_inicial, (cp.user_id is not null) as configurada
        from users u
        left join cuentas_personas cp on cp.user_id = u.id
        left join moderacion_niveles n on n.id = cp.nivel_id
@@ -108,7 +108,7 @@ async function leerPersonas(db: Consulta, userIds: string[] | null): Promise<Per
   );
   return r.rows.map((f) => ({
     id: f.id, nombre: f.nombre ?? '', email: f.email ?? '', nivelId: f.nivel_id ?? null, ...(f.nivel ? { nivel: f.nivel } : {}),
-    recibeManagement: !!f.recibe_management, saldoInicial: num(f.saldo_inicial), configurada: !!f.configurada,
+    saldoInicial: num(f.saldo_inicial), configurada: !!f.configurada,
   }));
 }
 
@@ -130,6 +130,25 @@ function moderacionDe(f: any): ModeracionLeida {
     ...(f.validada_por ? { validadaPor: f.validada_por } : {}), ...(f.validada_at ? { validadaAt: instante(f.validada_at) } : {}),
     ...(f.motivo ? { motivo: f.motivo } : {}), ...(f.persona ? { persona: f.persona } : {}),
   };
+}
+
+async function leerPagos(db: Consulta, userIds: string[] | null): Promise<Map<string, PagoCuenta[]>> {
+  const r = await db.query(
+    `select g.id, g.user_id, g.tipo, g.fecha, g.monto, g.project_id, g.project_codigo, g.nota, p.full_name as proyecto, ${NOMBRE('ru')} as registrado_por
+       from cuentas_pagos g left join projects p on p.id = g.project_id left join users ru on ru.id = g.registrado_por
+      where ($1::uuid[] is null or g.user_id = any($1::uuid[])) order by g.fecha desc, g.created_at desc`,
+    [userIds],
+  );
+  const m = new Map<string, PagoCuenta[]>();
+  for (const f of r.rows) {
+    const g: PagoCuenta = {
+      id: f.id, userId: f.user_id, tipo: f.tipo as TipoPago, fecha: fecha(f.fecha), monto: num(f.monto), projectId: f.project_id ?? null,
+      ...(f.project_codigo ? { codigo: f.project_codigo } : {}), ...(f.proyecto ? { proyecto: f.proyecto } : {}),
+      ...(f.nota ? { nota: f.nota } : {}), ...(f.registrado_por ? { registradoPor: f.registrado_por } : {}),
+    };
+    m.set(f.user_id, [...(m.get(f.user_id) ?? []), g]);
+  }
+  return m;
 }
 
 async function leerFijos(db: Consulta, userIds: string[] | null): Promise<Map<string, Fijo[]>> {
@@ -201,43 +220,28 @@ export async function cuentaDe(userId: string, db: Consulta = pool): Promise<Cue
   const moderaciones = (await db.query(`${MODERACIONES_SQL} where m.user_id = $1 order by m.fecha desc, m.created_at desc`, [userId])).rows.map(moderacionDe);
   const fijos = (await leerFijos(db, [userId])).get(userId) ?? [];
   const management = (await leerManagementCerrado(db, [userId])).get(userId) ?? [];
-  // El management sin cerrar solo se calcula para quien lo recibe (leer los repartos cuesta).
-  const enCamino = persona.recibeManagement ? (enCaminoPorPersona(await managementAbierto(db)).get(userId) ?? []) : [];
-  const cuenta = calcularCuenta({ saldoInicial: persona.saldoInicial, moderaciones, management, enCamino, fijos, tarifa }, hoyEnMexico());
+  const pagos = (await leerPagos(db, [userId])).get(userId) ?? [];
+  const enCamino = enCaminoPorPersona(await managementAbierto(db)).get(userId) ?? [];
+  const cuenta = calcularCuenta({ saldoInicial: persona.saldoInicial, moderaciones, pagos, management, enCamino, fijos, tarifa }, hoyEnMexico());
   return { persona, tarifa, fijos, cuenta, enCamino };
-}
-
-export interface PorValidar extends ModeracionLeida { monto: number | null; precioVigente: number | null; puedo: boolean }
-
-/** Las moderaciones por validar que le tocan a esta persona (a Ricardo, Luis y Sergio, todas; las suyas salen sin poder validarlas). */
-export async function porValidarDe(quien: { id: string; esAdmin: boolean }, db: Consulta = pool): Promise<PorValidar[]> {
-  const filas = (await db.query(
-    `${MODERACIONES_SQL} where m.estado = 'Por validar' and ($1::boolean or p.lider_id = $2::uuid) order by m.fecha, m.created_at`,
-    [quien.esAdmin, quien.id],
-  )).rows.map(moderacionDe);
-  if (filas.length === 0) return [];
-  const tarifas = await tarifasPorNivel(db);
-  const niveles = new Map((await db.query(`select user_id, nivel_id from cuentas_personas where user_id = any($1::uuid[])`, [[...new Set(filas.map((m) => m.userId))]]))
-    .rows.map((f) => [f.user_id as string, f.nivel_id as string | null]));
-  return filas
-    .map((m) => {
-      const tarifa = tarifas.get(niveles.get(m.userId) ?? '') ?? {};
-      return { ...m, precioVigente: precioDe(m, tarifa), monto: montoDe(m, tarifa), puedo: puedeValidar(quien, m) };
-    })
-    .filter((m) => quien.esAdmin || m.puedo);
 }
 
 export interface ProyectoParaRegistrar { id: string; codigo: string; nombre?: string; estado?: string; liderId: string | null; lider?: string }
 
-/** Los proyectos en los que se puede registrar una moderación: los en curso primero, luego los del último año. */
-export async function proyectosParaRegistrar(db: Consulta = pool): Promise<ProyectoParaRegistrar[]> {
+/**
+ * Los proyectos en los que esta persona puede registrar moderaciones: los que lidera (a Ricardo, Luis y Sergio, todos). Los en curso primero,
+ * luego los del último año.
+ */
+export async function proyectosParaRegistrar(quien: { id: string; esAdmin: boolean }, db: Consulta = pool): Promise<ProyectoParaRegistrar[]> {
   const r = await db.query(
     `select p.id, p.project_code, p.full_name, p.status, p.lider_id, ${NOMBRE('lu')} as lider
        from projects p left join users lu on lu.id = p.lider_id
       where coalesce(trim(p.project_code), '') <> '' and coalesce(p.status, '') <> 'Cancelado'
         and (p.status in ('En curso', 'Stand by') or p.created_at >= now() - interval '12 months')
+        and ($1::boolean or p.lider_id = $2::uuid)
       order by case p.status when 'En curso' then 0 when 'Stand by' then 1 else 2 end, p.created_at desc nulls last
       limit 400`,
+    [quien.esAdmin, quien.id],
   );
   return r.rows.map((f) => ({
     id: f.id, codigo: String(f.project_code).trim(), liderId: f.lider_id ?? null,
@@ -257,154 +261,135 @@ export async function sesionesDelCalendario(db: Consulta = pool): Promise<{ codi
   return r.rows.map((f) => ({ codigo: f.codigo, fecha: fecha(f.fecha), cuantas: num(f.cuantas) }));
 }
 
-// ── registrar, cambiar y borrar ─────────────────────────────────────────────
+// ── registrar, corregir y borrar ────────────────────────────────────────────
 async function correosDe(db: Consulta, ids: string[]): Promise<Map<string, string>> {
   if (ids.length === 0) return new Map();
   const r = await db.query(`select id, lower(email) as email from users where id = any($1::uuid[])`, [ids]);
   return new Map(r.rows.map((f) => [f.id as string, f.email as string]));
 }
-async function nombreDe(db: Consulta, id: string): Promise<string> {
-  const r = await db.query(`select coalesce(${NOMBRE('u')}, u.email) as nombre from users u where u.id = $1`, [id]);
-  return r.rows[0]?.nombre ?? 'Alguien';
-}
+const pesos = (n: number) => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 2 }).format(n);
 
-/** Avisa al celular a quien le toca validar. Nunca truena. */
-async function avisarPorValidar(db: Consulta, moderadorId: string, liderId: string | null, texto: string) {
+/** Avisa al celular a quien le cayó un pago a su cuenta. Nunca truena. */
+async function avisarAlDueno(db: Consulta, userId: string, titulo: string, cuerpo: string, etiqueta: string) {
   try {
-    let correos: string[];
-    if (validaElLider({ userId: moderadorId, liderId })) correos = [...(await correosDe(db, [liderId!])).values()];
-    else {
-      const mio = (await correosDe(db, [moderadorId])).get(moderadorId);
-      correos = ADMIN_CUENTAS.filter((c) => c !== mio);
-    }
-    await avisarA(correos, { titulo: 'Moderación por validar', cuerpo: texto, etiqueta: 'moderaciones-por-validar', ruta: '/mis-pagos?validar=1' });
+    const correo = (await correosDe(db, [userId])).get(userId);
+    if (correo) await avisarA([correo], { titulo, cuerpo, etiqueta, ruta: '/mis-pagos' });
   } catch (e) {
-    console.warn('[cuentas] no se pudo avisar de una moderación por validar:', (e as Error).message);
+    console.warn('[cuentas] no se pudo avisar de un pago adicional:', (e as Error).message);
   }
 }
 
+const NO_PUEDES = 'Las moderaciones las registra quien lidera el proyecto; las del líder, o de un proyecto sin líder, Ricardo, Luis o Sergio. Nadie registra las suyas.';
+
+/**
+ * Registra (o corrige) una moderación a nombre de quien moderó. Cuenta en ese momento, con el precio del nivel de esa persona (en «Otro», el
+ * que se escribe). Al corregirla se vuelve a tomar el precio vigente.
+ */
 export async function guardarModeracion(quien: { id: string; esAdmin: boolean }, entrada: EntradaModeracion & { id?: string | null }, db: Consulta = pool): Promise<{ id: string }> {
   await exigirTablas(db);
   const nota = entrada.nota?.trim() || null;
-  const precio = entrada.tipo === TIPO_A_MANO ? (entrada.precio ?? null) : null;
-  const error = errorDeModeracion({ ...entrada, nota, precio: entrada.tipo === TIPO_A_MANO ? precio : (entrada.precio ?? null) }, hoyEnMexico());
+  const error = errorDeModeracion({ ...entrada, nota, precio: entrada.precio ?? null }, hoyEnMexico());
   if (error) throw new ZiteError({ code: 'BAD_REQUEST', message: error });
   const proyecto = (await db.query(`select id, trim(project_code) as codigo, lider_id from projects where id = $1`, [entrada.projectId])).rows[0];
   if (!proyecto?.codigo) throw new ZiteError({ code: 'BAD_REQUEST', message: 'No encontramos ese proyecto.' });
+  if (!puedeRegistrar(quien, { userId: entrada.userId, liderId: proyecto.lider_id ?? null })) throw new ZiteError({ code: 'FORBIDDEN', message: NO_PUEDES });
+  const [persona] = await leerPersonas(db, [entrada.userId]);
+  if (!persona) throw new ZiteError({ code: 'NOT_FOUND', message: 'No encontramos a quien moderó.' });
+  const tarifa = (persona.nivelId && (await tarifasPorNivel(db)).get(persona.nivelId)) || {};
+  const precio = entrada.tipo === TIPO_A_MANO ? (entrada.precio ?? null) : precioDe({ tipo: entrada.tipo, precio: null }, tarifa);
+  if (precio == null) {
+    throw new ZiteError({ code: 'BAD_REQUEST', message: `${persona.nombre} todavía no tiene precio para «${entrada.tipo}». Pídele a Ricardo, Luis o Sergio que le pongan nivel o tarifa.` });
+  }
 
   let id: string;
   if (entrada.id) {
-    const actual = (await db.query(`select user_id, estado from moderaciones where id = $1`, [entrada.id])).rows[0];
+    const actual = (await db.query(`select m.user_id, p.lider_id from moderaciones m left join projects p on p.id = m.project_id where m.id = $1`, [entrada.id])).rows[0];
     if (!actual) throw new ZiteError({ code: 'NOT_FOUND', message: 'Esa moderación ya no existe.' });
-    if (!puedeCambiar({ userId: actual.user_id, estado: actual.estado }, quien.id)) {
-      throw new ZiteError({ code: 'FORBIDDEN', message: actual.user_id === quien.id ? 'Ya está validada: si algo está mal, pídele a quien la validó que lo revise.' : 'Solo quien moderó puede cambiarla.' });
-    }
-    // Al cambiarla vuelve a «Por validar» (si la habían regresado, se manda otra vez).
+    if (!puedeRegistrar(quien, { userId: actual.user_id, liderId: actual.lider_id ?? null })) throw new ZiteError({ code: 'FORBIDDEN', message: NO_PUEDES });
     const r = await db.query(
-      `update moderaciones set project_id = $2, project_codigo = $3, fecha = $4, tipo = $5, cantidad = $6, precio = $7, nota = $8,
-              estado = 'Por validar', validada_por = null, validada_at = null, motivo = null, updated_at = now()
-        where id = $1 and user_id = $9 and estado <> 'Validada' returning id`,
-      [entrada.id, proyecto.id, proyecto.codigo, entrada.fecha, entrada.tipo, entrada.cantidad, precio, nota, quien.id],
+      `update moderaciones set user_id = $2, project_id = $3, project_codigo = $4, fecha = $5, tipo = $6, cantidad = $7, precio = $8, nota = $9,
+              estado = 'Validada', validada_por = $10, validada_at = now(), motivo = null, updated_at = now()
+        where id = $1 returning id`,
+      [entrada.id, entrada.userId, proyecto.id, proyecto.codigo, entrada.fecha, entrada.tipo, entrada.cantidad, precio, nota, quien.id],
     );
-    if (!r.rows[0]) throw new ZiteError({ code: 'CONFLICT', message: 'La acaban de validar: ya no se puede cambiar.' });
     id = r.rows[0].id;
   } else {
     const r = await db.query(
-      `insert into moderaciones (user_id, project_id, project_codigo, fecha, tipo, cantidad, precio, nota) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
-      [quien.id, proyecto.id, proyecto.codigo, entrada.fecha, entrada.tipo, entrada.cantidad, precio, nota],
+      `insert into moderaciones (user_id, project_id, project_codigo, fecha, tipo, cantidad, precio, nota, estado, validada_por, validada_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, 'Validada', $9, now()) returning id`,
+      [entrada.userId, proyecto.id, proyecto.codigo, entrada.fecha, entrada.tipo, entrada.cantidad, precio, nota, quien.id],
     );
     id = r.rows[0].id;
+    void avisarAlDueno(db, entrada.userId, 'Moderación a tu cuenta',
+      `${cuantasDe(entrada.tipo, entrada.cantidad)} de ${proyecto.codigo}, ${pesos(redondear(precio * entrada.cantidad))}`, `moderacion-${id}`);
   }
-  const nombre = await nombreDe(db, quien.id);
-  void avisarPorValidar(db, quien.id, proyecto.lider_id ?? null, `${nombre}: ${cuantasDe(entrada.tipo, entrada.cantidad)} de ${proyecto.codigo}`);
   return { id };
 }
 
-export async function borrarModeracion(quien: { id: string }, id: string, db: Consulta = pool): Promise<void> {
+export async function borrarModeracion(quien: { id: string; esAdmin: boolean }, id: string, db: Consulta = pool): Promise<void> {
   await exigirTablas(db);
-  const actual = (await db.query(`select user_id, estado from moderaciones where id = $1`, [id])).rows[0];
+  const actual = (await db.query(`select m.user_id, p.lider_id from moderaciones m left join projects p on p.id = m.project_id where m.id = $1`, [id])).rows[0];
   if (!actual) return;
-  if (!puedeCambiar({ userId: actual.user_id, estado: actual.estado }, quien.id)) {
-    throw new ZiteError({ code: 'FORBIDDEN', message: actual.user_id === quien.id ? 'Ya está validada: no se puede borrar.' : 'Solo quien moderó puede borrarla.' });
-  }
-  await db.query(`delete from moderaciones where id = $1 and user_id = $2 and estado <> 'Validada'`, [id, quien.id]);
+  if (!puedeRegistrar(quien, { userId: actual.user_id, liderId: actual.lider_id ?? null })) throw new ZiteError({ code: 'FORBIDDEN', message: NO_PUEDES });
+  await db.query(`delete from moderaciones where id = $1`, [id]);
 }
 
-// ── validar ─────────────────────────────────────────────────────────────────
-export interface ResultadoValidacion { hechas: number; saltadas: { id: string; motivo: string }[] }
+/** Las moderaciones de los proyectos que lidera esta persona (a Ricardo, Luis y Sergio, todas), de los últimos 90 días, para revisarlas o corregirlas. */
+export async function moderacionesDeMisProyectos(quien: { id: string; esAdmin: boolean }, db: Consulta = pool): Promise<(ModeracionLeida & { monto: number | null; puedo: boolean })[]> {
+  const filas = (await db.query(
+    `${MODERACIONES_SQL} where m.estado = 'Validada' and m.fecha >= (now() at time zone 'America/Mexico_City')::date - 90
+        and ($1::boolean or p.lider_id = $2::uuid)
+      order by m.fecha desc, m.created_at desc limit 300`,
+    [quien.esAdmin, quien.id],
+  )).rows.map(moderacionDe);
+  return filas.map((m) => ({ ...m, monto: m.precio == null ? null : redondear(m.precio * m.cantidad), puedo: puedeRegistrar(quien, m) }));
+}
 
-export async function validarModeraciones(
-  quien: { id: string; esAdmin: boolean }, ids: string[], accion: 'validar' | 'rechazar', motivo: string | null, db: Consulta = pool,
-): Promise<ResultadoValidacion> {
-  await exigirTablas(db);
-  const razon = motivo?.trim() || null;
-  if (accion === 'rechazar' && !razon) throw new ZiteError({ code: 'BAD_REQUEST', message: 'Escribe por qué la regresas, para que la persona sepa qué corregir.' });
-  if (razon && razon.length > 300) throw new ZiteError({ code: 'BAD_REQUEST', message: 'El motivo es muy largo (máximo 300 letras).' });
-  const unicos = [...new Set(ids)].slice(0, 200);
-  const filas = (await db.query(`${MODERACIONES_SQL} where m.id = any($1::uuid[])`, [unicos])).rows.map(moderacionDe);
+/** A quién se le puede registrar una moderación: todo el equipo, con la tarifa de su nivel para enseñar el precio al registrar. */
+export async function equipoParaRegistrar(db: Consulta = pool): Promise<{ id: string; nombre: string; nivel?: string; tarifa: Tarifa }[]> {
   const tarifas = await tarifasPorNivel(db);
-  const niveles = new Map((await db.query(`select user_id, nivel_id from cuentas_personas`)).rows.map((f) => [f.user_id as string, f.nivel_id as string | null]));
-  const resultado: ResultadoValidacion = { hechas: 0, saltadas: [] };
-  const porPersona = new Map<string, { hechas: ModeracionLeida[]; regresadas: ModeracionLeida[] }>();
-  for (const id of unicos) {
-    const m = filas.find((f) => f.id === id);
-    if (!m) { resultado.saltadas.push({ id, motivo: 'Ya no existe.' }); continue; }
-    if (m.estado !== 'Por validar') { resultado.saltadas.push({ id, motivo: `Ya estaba ${m.estado === 'Validada' ? 'validada' : 'regresada'}.` }); continue; }
-    if (!puedeValidar(quien, m)) {
-      resultado.saltadas.push({ id, motivo: m.userId === quien.id ? 'Es tuya: la valida otra persona.' : 'La valida el líder del proyecto.' });
-      continue;
-    }
-    let r;
-    if (accion === 'validar') {
-      const precio = precioDe(m, tarifas.get(niveles.get(m.userId) ?? '') ?? {});
-      if (precio == null) {
-        resultado.saltadas.push({ id, motivo: 'No tiene precio: a la persona le falta su nivel o al nivel le falta el precio de ese tipo.' });
-        continue;
-      }
-      r = await db.query(
-        `update moderaciones set estado = 'Validada', precio = $2, validada_por = $3, validada_at = now(), motivo = null, updated_at = now()
-          where id = $1 and estado = 'Por validar' returning id`,
-        [id, precio, quien.id],
-      );
-    } else {
-      r = await db.query(
-        `update moderaciones set estado = 'Rechazada', validada_por = $2, validada_at = now(), motivo = $3, updated_at = now()
-          where id = $1 and estado = 'Por validar' returning id`,
-        [id, quien.id, razon],
-      );
-    }
-    if (!r.rows[0]) { resultado.saltadas.push({ id, motivo: 'Alguien más la acaba de revisar.' }); continue; }
-    resultado.hechas++;
-    const grupo = porPersona.get(m.userId) ?? { hechas: [], regresadas: [] };
-    (accion === 'validar' ? grupo.hechas : grupo.regresadas).push(m);
-    porPersona.set(m.userId, grupo);
+  return (await leerPersonas(db, null)).map((p) => ({
+    id: p.id, nombre: p.nombre, ...(p.nivel ? { nivel: p.nivel } : {}), tarifa: (p.nivelId && tarifas.get(p.nivelId)) || {},
+  }));
+}
+
+// ── pagos directos: Producción, Bono, Extra, Otro (Ricardo, Luis o Sergio) ──
+export async function guardarPago(quien: { id: string }, e: EntradaPago & { id?: string | null }, db: Consulta = pool): Promise<{ id: string }> {
+  await exigirTablas(db);
+  const nota = e.nota?.trim() || null;
+  const error = errorDePago({ ...e, nota }, hoyEnMexico());
+  if (error) throw new ZiteError({ code: 'BAD_REQUEST', message: error });
+  if (e.userId === quien.id) throw new ZiteError({ code: 'FORBIDDEN', message: 'Nadie se registra un pago a sí mismo: pídeselo a Ricardo, Luis o Sergio.' });
+  if (!(await db.query(`select 1 from users where id = $1`, [e.userId])).rows[0]) throw new ZiteError({ code: 'NOT_FOUND', message: 'No encontramos a esa persona.' });
+  let proyecto: { id: string; codigo: string } | null = null;
+  if (e.projectId) {
+    proyecto = (await db.query(`select id, trim(project_code) as codigo from projects where id = $1`, [e.projectId])).rows[0] ?? null;
+    if (!proyecto) throw new ZiteError({ code: 'BAD_REQUEST', message: 'No encontramos ese proyecto.' });
   }
-  // Aviso a cada quien que moderó. Nunca truena.
-  void (async () => {
-    try {
-      const correos = await correosDe(db, [...porPersona.keys()]);
-      for (const [userId, g] of porPersona) {
-        const correo = correos.get(userId);
-        if (!correo) continue;
-        if (g.hechas.length) {
-          await avisarA([correo], {
-            titulo: g.hechas.length === 1 ? 'Te validaron una moderación' : `Te validaron ${g.hechas.length} moderaciones`,
-            cuerpo: g.hechas.map((m) => `${cuantasDe(m.tipo, m.cantidad)} de ${m.codigo}`).slice(0, 3).join('; '),
-            etiqueta: 'moderaciones-validadas', ruta: '/mis-pagos',
-          });
-        }
-        if (g.regresadas.length) {
-          await avisarA([correo], {
-            titulo: g.regresadas.length === 1 ? 'Te regresaron una moderación' : `Te regresaron ${g.regresadas.length} moderaciones`,
-            cuerpo: razon ?? '', etiqueta: 'moderaciones-regresadas', ruta: '/mis-pagos',
-          });
-        }
-      }
-    } catch (e) {
-      console.warn('[cuentas] no se pudo avisar de la validación:', (e as Error).message);
-    }
-  })();
-  return resultado;
+  if (e.id) {
+    const actual = (await db.query(`select user_id from cuentas_pagos where id = $1`, [e.id])).rows[0];
+    if (!actual) throw new ZiteError({ code: 'NOT_FOUND', message: 'Ese pago ya no existe.' });
+    if (actual.user_id === quien.id) throw new ZiteError({ code: 'FORBIDDEN', message: 'Nadie cambia un pago a su nombre.' });
+    await db.query(
+      `update cuentas_pagos set user_id = $2, tipo = $3, fecha = $4, monto = $5, project_id = $6, project_codigo = $7, nota = $8, registrado_por = $9, updated_at = now() where id = $1`,
+      [e.id, e.userId, e.tipo, e.fecha, e.monto, proyecto?.id ?? null, proyecto?.codigo ?? null, nota, quien.id],
+    );
+    return { id: e.id };
+  }
+  const r = await db.query(
+    `insert into cuentas_pagos (user_id, tipo, fecha, monto, project_id, project_codigo, nota, registrado_por) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
+    [e.userId, e.tipo, e.fecha, e.monto, proyecto?.id ?? null, proyecto?.codigo ?? null, nota, quien.id],
+  );
+  void avisarAlDueno(db, e.userId, `${e.tipo} a tu cuenta`, `${pesos(e.monto)}${proyecto ? ` de ${proyecto.codigo}` : ''}${nota ? `: ${nota}` : ''}`, `pago-${r.rows[0].id}`);
+  return { id: r.rows[0].id };
+}
+
+export async function borrarPago(quien: { id: string }, id: string, db: Consulta = pool): Promise<void> {
+  await exigirTablas(db);
+  const actual = (await db.query(`select user_id from cuentas_pagos where id = $1`, [id])).rows[0];
+  if (!actual) return;
+  if (actual.user_id === quien.id) throw new ZiteError({ code: 'FORBIDDEN', message: 'Nadie borra un pago a su nombre.' });
+  await db.query(`delete from cuentas_pagos where id = $1`, [id]);
 }
 
 // ── el equipo (Ricardo, Luis y Sergio) ──────────────────────────────────────
@@ -436,13 +421,10 @@ export async function personasParaVerComo(db: Consulta = pool): Promise<{ id: st
 export async function equipo(db: Consulta = pool): Promise<{ filas: FilaEquipo[]; usuarios: { id: string; nombre: string; email: string }[] }> {
   await exigirTablas(db);
   const hoy = hoyEnMexico();
-  const conAlgo = (await db.query(
-    `select user_id from cuentas_personas union select user_id from moderaciones union select user_id from cuentas_fijos
-     union select user_id from cuentas_management_personas where user_id is not null and cuenta`,
-  )).rows.map((f) => f.user_id as string);
+  // Todos pueden recibir pagos adicionales: la lista es todo el equipo.
   const todas = await leerPersonas(db, null);
-  const ids = new Set(conAlgo);
-  const personas = todas.filter((p) => ids.has(p.id));
+  const personas = todas;
+  const pagos = await leerPagos(db, null);
   const tarifas = await tarifasPorNivel(db);
   const fijos = await leerFijos(db, null);
   const management = await leerManagementCerrado(db, null);
@@ -450,14 +432,14 @@ export async function equipo(db: Consulta = pool): Promise<{ filas: FilaEquipo[]
   for (const m of (await db.query(`${MODERACIONES_SQL} order by m.fecha desc`)).rows.map(moderacionDe)) {
     moderaciones.set(m.userId, [...(moderaciones.get(m.userId) ?? []), m]);
   }
-  const hayManagement = personas.some((p) => p.recibeManagement);
-  const enCamino = hayManagement ? enCaminoPorPersona(await managementAbierto(db)) : new Map<string, ManagementEnCamino[]>();
+  const enCamino = enCaminoPorPersona(await managementAbierto(db));
   const filas = personas.map((persona): FilaEquipo => {
     const { movimientos: _m, ...cuenta } = calcularCuenta({
       saldoInicial: persona.saldoInicial,
       moderaciones: moderaciones.get(persona.id) ?? [],
+      pagos: pagos.get(persona.id) ?? [],
       management: management.get(persona.id) ?? [],
-      enCamino: persona.recibeManagement ? (enCamino.get(persona.id) ?? []) : [],
+      enCamino: enCamino.get(persona.id) ?? [],
       fijos: fijos.get(persona.id) ?? [],
       tarifa: (persona.nivelId && tarifas.get(persona.nivelId)) || {},
     }, hoy);
@@ -466,9 +448,18 @@ export async function equipo(db: Consulta = pool): Promise<{ filas: FilaEquipo[]
   return { filas, usuarios: todas.map((p) => ({ id: p.id, nombre: p.nombre, email: p.email })) };
 }
 
+/** Los últimos pagos directos de todos, para «Pagos del equipo». */
+export async function pagosRecientes(db: Consulta = pool): Promise<(PagoCuenta & { persona: string })[]> {
+  const r = await db.query(`select g.user_id, coalesce(${NOMBRE('u')}, u.email) as persona from cuentas_pagos g join users u on u.id = g.user_id`);
+  const nombres = new Map(r.rows.map((f) => [f.user_id as string, f.persona as string]));
+  return [...(await leerPagos(db, null)).values()].flat()
+    .sort((x, y) => y.fecha.localeCompare(x.fecha))
+    .slice(0, 300)
+    .map((g) => ({ ...g, persona: nombres.get(g.userId) ?? '' }));
+}
+
 export async function managementParaCerrar(db: Consulta = pool): Promise<{ porCerrar: ManagementPorCerrar[]; cerrados: ManagementYaCerrado[] }> {
   await exigirTablas(db);
-  const elegibles = new Set((await db.query(`select user_id from cuentas_personas where recibe_management`)).rows.map((f) => f.user_id as string));
   const abiertos = await managementAbierto(db);
   const orden = (e?: string) => (e === 'Finalizado' ? 0 : e === 'En curso' ? 1 : 2);
   const porCerrar = abiertos
@@ -476,7 +467,7 @@ export async function managementParaCerrar(db: Consulta = pool): Promise<{ porCe
       const presupuesto = presupuestoDe(p);
       return {
         repartoId: p.repartoId!, codigo: p.codigo, moneda: p.moneda, presupuesto,
-        personas: personasDelCierre(p.personas, montosDe(presupuesto, p.personas), elegibles),
+        personas: personasDelCierre(p.personas, montosDe(presupuesto, p.personas)),
         ...(p.nombre ? { nombre: p.nombre } : {}), ...(p.estado ? { estado: p.estado } : {}),
       };
     })
@@ -521,9 +512,8 @@ export async function cerrarManagement(
     return { personas: [] };
   }
   if (p.personas.length === 0) throw new ZiteError({ code: 'BAD_REQUEST', message: 'Ese proyecto todavía no tiene a quién repartir.' });
-  const elegibles = new Set((await db.query(`select user_id from cuentas_personas where recibe_management`)).rows.map((f) => f.user_id as string));
   const presupuesto = presupuestoDe(p);
-  const personas = personasDelCierre(p.personas, montosDe(presupuesto, p.personas), elegibles);
+  const personas = personasDelCierre(p.personas, montosDe(presupuesto, p.personas));
   await enTransaccion(db, async (c) => {
     const r = await c.query(
       `insert into cuentas_management_cierres (reparto_id, project_codigo, cuenta, cerrado_por) values ($1, $2, true, $3) on conflict (reparto_id) do nothing returning reparto_id`,
@@ -561,7 +551,6 @@ export async function cerrarManagement(
 export interface EntradaPersona {
   userId: string;
   nivelId: string | null;
-  recibeManagement: boolean;
   saldoInicial: number;
   fijoMensual: number;
   /** Desde qué mes vale el fijo (AAAA-MM-01). */
@@ -587,10 +576,10 @@ export async function guardarPersona(quien: { email: string }, e: EntradaPersona
   }
   await enTransaccion(db, async (db) => {
   await db.query(
-    `insert into cuentas_personas (user_id, nivel_id, recibe_management, saldo_inicial, actualizado_por, updated_at) values ($1, $2, $3, $4, $5, now())
-     on conflict (user_id) do update set nivel_id = excluded.nivel_id, recibe_management = excluded.recibe_management,
+    `insert into cuentas_personas (user_id, nivel_id, saldo_inicial, actualizado_por, updated_at) values ($1, $2, $3, $4, now())
+     on conflict (user_id) do update set nivel_id = excluded.nivel_id,
        saldo_inicial = excluded.saldo_inicial, actualizado_por = excluded.actualizado_por, updated_at = now()`,
-    [e.userId, e.nivelId, e.recibeManagement, e.saldoInicial, quien.email],
+    [e.userId, e.nivelId, e.saldoInicial, quien.email],
   );
   // El fijo: solo se anota si cambia lo que vale ese mes (un cambio a partir de un mes no toca los meses de antes).
   const fijos = (await leerFijos(db, [e.userId])).get(e.userId) ?? [];

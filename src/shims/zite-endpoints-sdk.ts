@@ -399,11 +399,12 @@ export const getOdcAnticipos = (input?: any): Promise<any> => call('getOdcAntici
 export const getMisPagos = (input?: any): Promise<any> => call('getMisPagos', input);
 export const saveModeracion = (input?: any): Promise<any> => call('saveModeracion', input);
 export const deleteModeracion = (input?: any): Promise<any> => call('deleteModeracion', input);
-export const validateModeraciones = (input?: any): Promise<any> => call('validateModeraciones', input);
 export const getPagosEquipo = (input?: any): Promise<any> => call('getPagosEquipo', input);
 export const savePersonaCuenta = (input?: any): Promise<any> => call('savePersonaCuenta', input);
 export const saveTarifasModeracion = (input?: any): Promise<any> => call('saveTarifasModeracion', input);
 export const closeManagementCuenta = (input?: any): Promise<any> => call('closeManagementCuenta', input);
+export const savePagoCuenta = (input?: any): Promise<any> => call('savePagoCuenta', input);
+export const deletePagoCuenta = (input?: any): Promise<any> => call('deletePagoCuenta', input);
 export const getMiNomina = (input?: any): Promise<any> => call('getMiNomina', input);
 export const getNominaReciboArchivo = (input?: any): Promise<any> => call('getNominaReciboArchivo', input);
 export const uploadNominaRecibos = (input?: any): Promise<any> => call('uploadNominaRecibos', input);

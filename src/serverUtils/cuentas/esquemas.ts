@@ -1,7 +1,7 @@
 // Las formas que salen de los endpoints de «Mis pagos» y «Pagos del equipo». OJO: z.object recorta en silencio lo que no conoce, así que todo lo
 // que use la pantalla tiene que estar aquí.
 import { z } from 'zod';
-import { ESTADOS_MODERACION, MONEDAS } from '../../lib/cuentas/reglas';
+import { ESTADOS_MODERACION, MONEDAS, TIPOS_PAGO } from '../../lib/cuentas/reglas';
 
 const Moneda = z.enum(MONEDAS);
 const Estado = z.enum(ESTADOS_MODERACION);
@@ -26,28 +26,41 @@ export const ModeracionSchema = z.object({
   persona: z.string().optional(),
 });
 
-export const PorValidarSchema = ModeracionSchema.extend({ monto: z.number().nullable(), precioVigente: z.number().nullable(), puedo: z.boolean() });
+/** Una moderación de los proyectos que lidera quien entra, con su monto y si la puede corregir. */
+export const DeMisProyectosSchema = ModeracionSchema.extend({ monto: z.number().nullable(), puedo: z.boolean() });
+
+export const PagoSchema = z.object({
+  id: z.string(),
+  userId: z.string(),
+  tipo: z.enum(TIPOS_PAGO),
+  fecha: z.string(),
+  monto: z.number(),
+  projectId: z.string().nullable(),
+  codigo: z.string().optional(),
+  proyecto: z.string().optional(),
+  nota: z.string().optional(),
+  registradoPor: z.string().optional(),
+});
 
 const MovimientoSchema = z.object({
   id: z.string(),
   fecha: z.string(),
-  tipo: z.enum(['moderacion', 'management', 'fijo', 'saldoInicial']),
+  tipo: z.enum(['moderacion', 'management', 'pago', 'fijo', 'saldoInicial']),
   titulo: z.string(),
   detalle: z.string().optional(),
-  monto: z.number().nullable(),
+  monto: z.number(),
   lado: z.enum(['ganado', 'recibido']),
   moneda: Moneda,
-  estado: Estado.optional(),
   moderacion: ModeracionSchema.optional(),
+  pago: PagoSchema.optional(),
 });
 
 export const ResumenSchema = z.object({
   acumulado: z.number(),
+  porOrigen: z.object({ moderacion: z.number(), management: z.number(), pago: z.number() }),
   pagado: z.number(),
   saldoInicial: z.number(),
   saldo: z.number(),
-  porValidar: z.object({ cuantas: z.number(), monto: z.number(), sinPrecio: z.number() }),
-  rechazadas: z.number(),
   enCamino: z.number(),
   otrasMonedas: z.array(z.object({ moneda: Moneda, acumulado: z.number() })),
   trimestre: z.object({ clave: z.string(), inicio: z.string(), fin: z.string(), etiqueta: z.string(), acumulado: z.number(), pagado: z.number() }),
@@ -60,7 +73,6 @@ export const PersonaSchema = z.object({
   email: z.string(),
   nivelId: z.string().nullable(),
   nivel: z.string().optional(),
-  recibeManagement: z.boolean(),
   saldoInicial: z.number(),
   configurada: z.boolean(),
 });
@@ -85,7 +97,10 @@ const PersonaCierreSchema = z.object({
 export const EquipoSchema = z.object({
   filas: z.array(z.object({ persona: PersonaSchema, fijoActual: z.number(), fijos: z.array(FijoSchema), cuenta: ResumenSchema })),
   usuarios: z.array(z.object({ id: z.string(), nombre: z.string(), email: z.string() })),
-  porValidar: z.array(PorValidarSchema),
+  pagos: z.array(PagoSchema.extend({ persona: z.string() })),
+  proyectos: z.array(z.object({
+    id: z.string(), codigo: z.string(), nombre: z.string().optional(), estado: z.string().optional(), liderId: z.string().nullable(), lider: z.string().optional(),
+  })),
   niveles: z.array(z.object({ id: z.string(), nombre: z.string(), orden: z.number(), precios: z.record(z.string(), z.number()), personas: z.number() })),
   porCerrar: z.array(z.object({
     repartoId: z.string(), codigo: z.string(), nombre: z.string().optional(), estado: z.string().optional(), moneda: Moneda, presupuesto: z.number(),

@@ -1,5 +1,5 @@
 // Configurar a una persona en «Pagos del equipo» (dic 2026): su nivel (de ahí sale el precio de cada moderación), su fijo a cuenta al mes y
-// desde cuándo, si recibe management y lo que traía antes de enero de 2027. Solo Ricardo, Luis o Sergio. Ver docs/mis-pagos.md.
+// desde cuándo, y lo que traía antes de enero de 2027. Solo Ricardo, Luis o Sergio. Ver docs/mis-pagos.md.
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -7,7 +7,6 @@ import { savePersonaCuenta } from 'zite-endpoints-sdk';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
-import { Switch } from '@/components/ui/switch';
 import { fijoDelMes, nombreDelMes } from '@/lib/cuentas/reglas';
 import { dinero } from './EstadoDeCuenta';
 import type { Fijo, Nivel, PersonaCuenta } from './tipos';
@@ -28,7 +27,6 @@ export function ConfigurarPersona({ persona, fijos, niveles, hoy, inicio, compac
   const [nivelId, setNivelId] = useState<string>(persona.nivelId ?? '');
   const [desde, setDesde] = useState(mesInicial);
   const [fijo, setFijo] = useState(String(fijoDelMes(fijos, mesInicial) || ''));
-  const [management, setManagement] = useState(persona.recibeManagement ?? false);
   const saldo0 = persona.saldoInicial ?? 0;
   const [lado, setLado] = useState<'favor' | 'adelantado'>(saldo0 < 0 ? 'adelantado' : 'favor');
   const [saldo, setSaldo] = useState(saldo0 ? String(Math.abs(saldo0)) : '');
@@ -45,7 +43,7 @@ export function ConfigurarPersona({ persona, fijos, niveles, hoy, inicio, compac
     setGuardando(true);
     try {
       await savePersonaCuenta({
-        userId: persona.id, nivelId: nivelId || null, recibeManagement: management,
+        userId: persona.id, nivelId: nivelId || null,
         saldoInicial: lado === 'adelantado' ? -s : s, fijoMensual: f, fijoDesde: `${desde}-01`,
       });
       toast.success('Guardado');
@@ -87,21 +85,13 @@ export function ConfigurarPersona({ persona, fijos, niveles, hoy, inicio, compac
               <Input inputMode="decimal" value={fijo} onChange={(e) => setFijo(e.target.value)} placeholder="$0" aria-label="Fijo al mes" className={compacta ? 'h-11 text-base rounded-xl' : ''} />
               <Input type="month" value={desde} min={inicio.slice(0, 7)} onChange={(e) => e.target.value && setDesde(e.target.value)} aria-label="Desde qué mes" className={compacta ? 'h-11 text-base rounded-xl' : ''} />
             </div>
-            <p className="text-[11px] text-muted-foreground">Cubre moderaciones y management. Vale desde {nombreDelMes(desde)}; los meses de antes no cambian. Pon 0 para dejar de pagarlo.</p>
+            <p className="text-[11px] text-muted-foreground">Cubre todos sus pagos adicionales. Vale desde {nombreDelMes(desde)}; los meses de antes no cambian. Pon 0 para dejar de pagarlo.</p>
             {historial.length > 0 && (
               <ul className="text-xs text-muted-foreground space-y-0.5">
                 {historial.map((f) => <li key={f.desde}>Desde {nombreDelMes(f.desde.slice(0, 7))}: <b className="text-foreground tabular-nums">{dinero(f.monto)}</b></li>)}
               </ul>
             )}
           </div>
-
-          <label className="flex items-start justify-between gap-4 cursor-pointer">
-            <span>
-              <span className={`block ${etiqueta}`}>Recibe management</span>
-              <span className="block text-[11px] text-muted-foreground mt-1">Si no, su parte de un reparto no le cuenta aquí.</span>
-            </span>
-            <Switch checked={management} onCheckedChange={setManagement} aria-label="Recibe management" />
-          </label>
 
           <div className="space-y-2">
             <p className={etiqueta}>Lo que traía al 31 de diciembre de 2026</p>

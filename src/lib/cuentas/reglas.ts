@@ -1,17 +1,18 @@
-// Reglas de «Mis pagos» y «Pagos del equipo» (dic 2026), sin React ni base de datos: el estado de cuenta de moderaciones y management de cada
-// persona. Ver docs/mis-pagos.md.
+// Reglas de «Mis pagos» y «Pagos del equipo» (dic 2026), sin React ni base de datos: la cuenta de pagos adicionales de cada persona.
+// Ver docs/mis-pagos.md.
 //
 // Lo que decidió Sergio (25-dic-2026):
-// - Cada quien registra sus moderaciones; las valida el líder del proyecto (si no hay líder, o el líder es quien moderó: Ricardo, Luis o Sergio).
-// - El precio sale de un tarifario por nivel (el nivel es de la persona) y por tipo de dinámica.
-// - El fijo mensual es a cuenta de moderación y management juntos.
-// - Si al cierre alguien lleva adelantado, no se le descuenta.
-// - El management se va cerrando cada semana; desde que se cierra, cuenta.
+// - Todos pueden recibir pagos adicionales, y llegan de distintos lados: moderaciones (las registra el líder de cada proyecto y cuentan en ese
+//   momento; las del propio líder, o de un proyecto sin líder, las registran Ricardo, Luis o Sergio; nadie registra las suyas), management (lo
+//   cierran Ricardo, Luis o Sergio proyecto por proyecto) y pagos directos (Producción, Bono, Extra, Otro), que capturan ellos tres.
+// - El precio de una moderación sale de un tarifario por nivel (el nivel es de quien moderó) y por tipo de dinámica.
+// - El fijo mensual es a cuenta de todos los pagos adicionales juntos.
+// - La cuenta corre sin parar: el trimestre es solo un corte y si alguien lleva adelantado no regresa nada.
 // - Arranca en enero de 2027. Lo de antes va en el saldo inicial de cada quien. Los externos siguen con orden de compra.
 
 export const INICIO_CUENTAS = '2027-01-01';
 
-/** Ven las cuentas de todos, configuran niveles, fijos y tarifas, cierran el management y validan cuando no hay líder. */
+/** Ven las cuentas de todos, configuran niveles, fijos y tarifas, cierran el management, capturan pagos directos y registran moderaciones sin líder. */
 export const ADMIN_CUENTAS: readonly string[] = ['sergio@sapience.com.mx', 'luis@sapience.com.mx', 'ricardo.romero@sapience.com.mx'];
 
 /**
@@ -117,44 +118,62 @@ export function montoDe(m: { tipo: string; precio: number | null; cantidad: numb
   return p == null ? null : redondear(p * m.cantidad);
 }
 
-export interface EntradaModeracion { projectId: string; fecha: string; tipo: string; cantidad: number; precio?: number | null; nota?: string | null }
+export interface EntradaModeracion { userId: string; projectId: string; fecha: string; tipo: string; cantidad: number; precio?: number | null; nota?: string | null }
 
 /** Lo que tiene de malo una moderación antes de guardarla, en español llano; null si está bien. */
 export function errorDeModeracion(e: EntradaModeracion, hoy: string): string | null {
+  if (!e.userId) return 'Elige quién moderó.';
   if (!e.projectId) return 'Elige el proyecto.';
-  if (!esFecha(e.fecha)) return 'Pon la fecha en que moderaste.';
+  if (!esFecha(e.fecha)) return 'Pon la fecha en que se moderó.';
   if (e.fecha < INICIO_CUENTAS) return 'Las moderaciones se registran a partir del 1 de enero de 2027. Las de antes se pagan como siempre.';
-  if (e.fecha > hoy) return 'La fecha no puede ser después de hoy: registra la moderación cuando ya la hiciste.';
-  if (!esTipo(e.tipo)) return 'Elige qué tipo de dinámica moderaste.';
-  if (!Number.isFinite(e.cantidad) || e.cantidad <= 0) return 'Pon cuántas moderaste.';
+  if (e.fecha > hoy) return 'La fecha no puede ser después de hoy: registra la moderación cuando ya se hizo.';
+  if (!esTipo(e.tipo)) return 'Elige qué tipo de dinámica se moderó.';
+  if (!Number.isFinite(e.cantidad) || e.cantidad <= 0) return 'Pon cuántas se moderaron.';
   if (e.cantidad > MAX_CANTIDAD) return `Son muchas para un solo registro (máximo ${MAX_CANTIDAD}).`;
   if (redondear(e.cantidad) !== e.cantidad) return 'La cantidad lleva como máximo dos decimales.';
   if (e.tipo === TIPO_A_MANO) {
     if (e.precio == null || !Number.isFinite(e.precio) || e.precio <= 0) return 'En «Otro» escribe cuánto vale cada una.';
     if (redondear(e.precio) !== e.precio) return 'El precio lleva como máximo dos decimales.';
     if (e.precio > 1_000_000) return 'El precio es demasiado alto.';
-    if (!e.nota?.trim()) return 'En «Otro» explica en la nota qué moderaste.';
+    if (!e.nota?.trim()) return 'En «Otro» explica en la nota qué se moderó.';
   } else if (e.precio != null) {
-    return 'El precio sale de tu nivel: solo se escribe en «Otro».';
+    return 'El precio sale del nivel de quien moderó: solo se escribe en «Otro».';
   }
   if ((e.nota ?? '').length > MAX_NOTA) return `La nota es muy larga (máximo ${MAX_NOTA} letras).`;
   return null;
 }
 
 /**
- * ¿Puede esta persona validar esta moderación? Nadie valida lo suyo. El líder del proyecto valida las de su proyecto; las de un proyecto sin
- * líder, o las del propio líder, las validan Ricardo, Luis o Sergio (que además pueden validar cualquiera).
+ * ¿Puede esta persona registrar (o corregir, o borrar) esta moderación? Nadie registra las suyas. El líder del proyecto registra las de su
+ * proyecto; las de un proyecto sin líder, o las del propio líder, las registran Ricardo, Luis o Sergio (que además pueden registrar cualquiera).
  */
-export function puedeValidar(quien: { id: string; esAdmin: boolean }, m: { userId: string; liderId: string | null }): boolean {
+export function puedeRegistrar(quien: { id: string; esAdmin: boolean }, m: { userId: string; liderId: string | null }): boolean {
   if (m.userId === quien.id) return false;
   if (quien.esAdmin) return true;
   return !!m.liderId && m.liderId === quien.id;
 }
-/** Quién valida, para decírselo a quien registra. */
-export const validaElLider = (m: { userId: string; liderId: string | null }): boolean => !!m.liderId && m.liderId !== m.userId;
 
-/** Quien moderó puede cambiar o borrar la suya mientras no esté validada. */
-export const puedeCambiar = (m: { userId: string; estado: EstadoModeracion }, quienId: string): boolean => m.userId === quienId && m.estado !== 'Validada';
+// ── pagos directos (los capturan Ricardo, Luis o Sergio) ────────────────────
+export const TIPOS_PAGO = ['Producción', 'Bono', 'Extra', 'Otro'] as const;
+export type TipoPago = (typeof TIPOS_PAGO)[number];
+export const esTipoPago = (t: string): t is TipoPago => (TIPOS_PAGO as readonly string[]).includes(t);
+export interface EntradaPago { userId: string; tipo: string; fecha: string; monto: number; projectId?: string | null; nota?: string | null }
+
+/** Lo que tiene de malo un pago directo antes de guardarlo, en español llano; null si está bien. */
+export function errorDePago(e: EntradaPago, hoy: string): string | null {
+  if (!e.userId) return 'Elige a quién es el pago.';
+  if (!esTipoPago(e.tipo)) return 'Elige qué tipo de pago es.';
+  if (!esFecha(e.fecha)) return 'Pon la fecha del pago.';
+  if (e.fecha < INICIO_CUENTAS) return 'Los pagos se registran a partir del 1 de enero de 2027. Lo de antes va en el saldo inicial.';
+  if (e.fecha > hoy) return 'La fecha no puede ser después de hoy.';
+  if (!Number.isFinite(e.monto) || e.monto <= 0) return 'Pon el monto.';
+  if (redondear(e.monto) !== e.monto) return 'El monto lleva como máximo dos decimales.';
+  if (e.monto > 1_000_000) return 'El monto es demasiado alto.';
+  if (e.tipo === 'Otro' && !e.nota?.trim()) return 'En «Otro» explica en la nota de qué es el pago.';
+  if ((e.nota ?? '').length > MAX_NOTA) return `La nota es muy larga (máximo ${MAX_NOTA} letras).`;
+  return null;
+}
+export interface PagoCuenta { id: string; userId: string; tipo: TipoPago; fecha: string; monto: number; projectId: string | null; codigo?: string; proyecto?: string; nota?: string; registradoPor?: string }
 
 // ── el estado de cuenta ─────────────────────────────────────────────────────
 export const MONEDAS = ['MXN', 'USD', 'EUR'] as const;
@@ -185,38 +204,38 @@ export interface Fijo { monto: number; desde: string }
 export interface DatosCuenta {
   saldoInicial: number;
   moderaciones: ModeracionCuenta[];
+  pagos: PagoCuenta[];
   management: ManagementCerrado[];
   enCamino: ManagementEnCamino[];
   fijos: Fijo[];
   tarifa: Tarifa;
 }
 
-export type TipoMovimiento = 'moderacion' | 'management' | 'fijo' | 'saldoInicial';
+export type TipoMovimiento = 'moderacion' | 'management' | 'pago' | 'fijo' | 'saldoInicial';
 export interface Movimiento {
   id: string;
   fecha: string;
   tipo: TipoMovimiento;
   titulo: string;
   detalle?: string;
-  /** null: moderación sin precio todavía (la persona no tiene nivel o su nivel no tiene precio para ese tipo). */
-  monto: number | null;
+  monto: number;
   /** ganado: suma a lo acumulado; recibido: a lo pagado. */
   lado: 'ganado' | 'recibido';
   moneda: Moneda;
-  estado?: EstadoModeracion;
   moderacion?: ModeracionCuenta;
+  pago?: PagoCuenta;
 }
 
 export interface ResumenCuenta {
-  /** Lo ganado desde que arrancaron las cuentas, en pesos: moderaciones validadas y management cerrado. */
+  /** Lo ganado desde que arrancaron las cuentas, en pesos: moderaciones, management cerrado y pagos directos. */
   acumulado: number;
+  /** Lo ganado por cada origen, en pesos. */
+  porOrigen: { moderacion: number; management: number; pago: number };
   /** Lo recibido a cuenta: los fijos mensuales (y, cuando existan, las liquidaciones). */
   pagado: number;
   saldoInicial: number;
   /** saldoInicial + acumulado − pagado. Positivo: por pagar. Negativo: lleva adelantado (no se descuenta). */
   saldo: number;
-  porValidar: { cuantas: number; monto: number; sinPrecio: number };
-  rechazadas: number;
   /** Management de proyectos todavía sin cerrar, en pesos (se ve, pero no cuenta hasta cerrarlo). */
   enCamino: number;
   /** Management cerrado en otra moneda: no se mezcla con los pesos. */
@@ -238,8 +257,7 @@ export function calcularCuenta(d: DatosCuenta, hoy: string): ResumenCuenta {
   const movimientos: Movimiento[] = [];
   const trimestre = trimestreDe(hoy < INICIO_CUENTAS ? INICIO_CUENTAS : hoy);
   let acumulado = 0, pagado = 0, enTrimestreGanado = 0, enTrimestrePagado = 0;
-  const porValidar = { cuantas: 0, monto: 0, sinPrecio: 0 };
-  let rechazadas = 0;
+  const porOrigen = { moderacion: 0, management: 0, pago: 0 };
   const otras = new Map<Moneda, number>();
   const enTrimestre = (f: string) => f >= trimestre.inicio && f <= trimestre.fin;
 
@@ -252,22 +270,18 @@ export function calcularCuenta(d: DatosCuenta, hoy: string): ResumenCuenta {
     });
   }
 
+  // Una moderación cuenta desde que el líder la registra (su precio queda fijo en ese momento). Las de antes de este cambio que se quedaron
+  // «Por validar» o «Rechazada» no cuentan.
   for (const m of d.moderaciones) {
     const monto = montoDe(m, d.tarifa);
+    if (m.estado !== 'Validada' || monto == null) continue;
     movimientos.push({
-      id: `m-${m.id}`, fecha: m.fecha, tipo: 'moderacion', moneda: 'MXN', lado: 'ganado', estado: m.estado, moderacion: m, monto,
+      id: `m-${m.id}`, fecha: m.fecha, tipo: 'moderacion', moneda: 'MXN', lado: 'ganado', moderacion: m, monto,
       titulo: cuantasDe(m.tipo, m.cantidad), detalle: [m.codigo, m.proyecto].filter(Boolean).join(' '),
     });
-    if (m.estado === 'Validada' && monto != null) {
-      acumulado += monto;
-      if (enTrimestre(m.fecha)) enTrimestreGanado += monto;
-    } else if (m.estado === 'Por validar') {
-      porValidar.cuantas++;
-      if (monto == null) porValidar.sinPrecio++;
-      else porValidar.monto += monto;
-    } else if (m.estado === 'Rechazada') {
-      rechazadas++;
-    }
+    acumulado += monto;
+    porOrigen.moderacion += monto;
+    if (enTrimestre(m.fecha)) enTrimestreGanado += monto;
   }
 
   for (const g of d.management) {
@@ -278,10 +292,21 @@ export function calcularCuenta(d: DatosCuenta, hoy: string): ResumenCuenta {
     });
     if (g.moneda === 'MXN') {
       acumulado += g.monto;
+      porOrigen.management += g.monto;
       if (enTrimestre(fecha)) enTrimestreGanado += g.monto;
     } else {
       otras.set(g.moneda, (otras.get(g.moneda) ?? 0) + g.monto);
     }
+  }
+
+  for (const g of d.pagos) {
+    movimientos.push({
+      id: `p-${g.id}`, fecha: g.fecha, tipo: 'pago', moneda: 'MXN', lado: 'ganado', monto: g.monto, pago: g,
+      titulo: g.tipo, detalle: [[g.codigo, g.proyecto].filter(Boolean).join(' '), g.nota].filter(Boolean).join(', '),
+    });
+    acumulado += g.monto;
+    porOrigen.pago += g.monto;
+    if (enTrimestre(g.fecha)) enTrimestreGanado += g.monto;
   }
 
   if (hoy >= INICIO_CUENTAS) {
@@ -289,24 +314,23 @@ export function calcularCuenta(d: DatosCuenta, hoy: string): ResumenCuenta {
       const monto = fijoDelMes(d.fijos, mes);
       if (monto <= 0) continue;
       const fecha = `${mes}-01`;
-      movimientos.push({ id: `f-${mes}`, fecha, tipo: 'fijo', moneda: 'MXN', lado: 'recibido', monto, titulo: `Fijo de ${nombreDelMes(mes)}`, detalle: 'A cuenta de moderación y management' });
+      movimientos.push({ id: `f-${mes}`, fecha, tipo: 'fijo', moneda: 'MXN', lado: 'recibido', monto, titulo: `Fijo de ${nombreDelMes(mes)}`, detalle: 'A cuenta de tus pagos adicionales' });
       pagado += monto;
       if (enTrimestre(fecha)) enTrimestrePagado += monto;
     }
   }
 
-  const orden: Record<TipoMovimiento, number> = { saldoInicial: 0, fijo: 1, management: 2, moderacion: 3 };
+  const orden: Record<TipoMovimiento, number> = { saldoInicial: 0, fijo: 1, management: 2, pago: 3, moderacion: 4 };
   movimientos.sort((a, b) => b.fecha.localeCompare(a.fecha) || orden[b.tipo] - orden[a.tipo] || a.id.localeCompare(b.id));
 
   acumulado = redondear(acumulado);
   pagado = redondear(pagado);
   return {
     acumulado,
+    porOrigen: { moderacion: redondear(porOrigen.moderacion), management: redondear(porOrigen.management), pago: redondear(porOrigen.pago) },
     pagado,
     saldoInicial: d.saldoInicial,
     saldo: redondear(d.saldoInicial + acumulado - pagado),
-    porValidar: { ...porValidar, monto: redondear(porValidar.monto) },
-    rechazadas,
     enCamino: redondear(d.enCamino.filter((g) => g.moneda === 'MXN').reduce((s, g) => s + g.monto, 0)),
     otrasMonedas: [...otras].map(([moneda, a]) => ({ moneda, acumulado: redondear(a) })),
     trimestre: { ...trimestre, acumulado: redondear(enTrimestreGanado), pagado: redondear(enTrimestrePagado) },
@@ -315,13 +339,12 @@ export function calcularCuenta(d: DatosCuenta, hoy: string): ResumenCuenta {
   };
 }
 
-/** Para el cierre de un reparto: qué parte cuenta en la cuenta de cada quien. Solo las personas del equipo marcadas «Recibe management». */
+/** Para el cierre de un reparto: qué parte cuenta en la cuenta de cada quien. Todas las personas del equipo; las externas van con orden de compra. */
 export interface PersonaDelCierre { userId: string | null; nombre: string; porcentaje: number; monto: number; cuenta: boolean; motivo?: string }
-export function personasDelCierre(personas: { userId: string | null; nombre: string; externo: boolean; porcentaje: number }[], montos: number[], elegibles: Set<string>): PersonaDelCierre[] {
+export function personasDelCierre(personas: { userId: string | null; nombre: string; externo: boolean; porcentaje: number }[], montos: number[]): PersonaDelCierre[] {
   return personas.map((p, i) => {
     const base = { userId: p.userId, nombre: p.nombre, porcentaje: p.porcentaje, monto: montos[i] ?? 0 };
     if (p.externo || !p.userId) return { ...base, cuenta: false, motivo: 'Externa: se paga con orden de compra' };
-    if (!elegibles.has(p.userId)) return { ...base, cuenta: false, motivo: 'No está marcada como que recibe management' };
     return { ...base, cuenta: true };
   });
 }
