@@ -20,7 +20,7 @@ Decisiones de Sergio (25-dic-2026):
   - **Otros pagos: Producción, Bono, Extra y Otro** (con nota), que meten directo Ricardo, Luis o Sergio, o que manda el líder de un
     proyecto sin monto para que ellos lo pongan al aprobar. Nadie se mete un pago a sí mismo.
 - **El precio de una moderación sale del nivel de quien moderó.** Cada nivel tiene un precio por tipo de dinámica (pestaña «Tarifas»).
-  «Otro» lo pone quien aprueba (o Ricardo, Luis o Sergio al registrarla directo) y lleva nota.
+  Llega sugerido a «Por aprobar» y ahí se puede cambiar; «Otro» no tiene precio de nivel: lo pone quien aprueba, y lleva nota.
 - **El fijo a cuenta cubre todos los pagos adicionales.** Se anota un monto al mes y desde qué mes vale; los meses de antes no cambian.
 - **La cuenta corre sin parar; el trimestre es solo un corte.** En el corte se paga lo que se deba. Si alguien lleva adelantado no regresa nada:
   sigue en su cuenta y lo que vaya ganando lo cubre.
@@ -47,7 +47,8 @@ y ya yo les pongo el monto cuando me llegue». Eligió que las moderaciones a ma
 «Producción, Extra, Bono, Otro» y que lo mande «el líder, por su equipo».
 
 - **Qué manda el líder** (botón «Mandar a aprobación» en «Revisar y mandar»; primero elige «¿Qué es?»):
-  - **Una moderación** que no vive en el calendario: llega con el precio del nivel de quien moderó ya puesto (en «Otro», sin precio).
+  - **Una moderación** que no vive en el calendario: quien la manda no ve ni pone precio; a «Por aprobar» llega sugerido el del nivel
+    de quien moderó (en «Otro», sin precio).
   - **Un pago de Producción, Extra, Bono u Otro**: sin monto, contando qué hizo la persona.
 - **Para quién:** alguien que trabajó en un proyecto que lidera; nunca para sí mismo (lo suyo lo meten Ricardo, Luis o Sergio).
 - **Mientras espera** no cuenta: la persona lo ve en «Esperando visto bueno» de su cuenta y el líder, en su lista con «Esperando». El líder lo
@@ -55,9 +56,12 @@ y ya yo les pongo el monto cuando me llegue». Eligió que las moderaciones a ma
 - **Lo aprueban Ricardo, Luis o Sergio** en «Pagos del equipo», pestaña «Por aprobar», junto con las sesiones del calendario puestas tarde.
   Les llega un aviso al celular que abre esa pestaña. En un pago escriben el monto; en una moderación mandada pueden cambiar el precio de cada
   una; en las del calendario el precio ya está fijo. «No pagar» la deja fuera. Nadie aprueba lo suyo. A quien le toca le llega un aviso.
-- **Ricardo, Luis o Sergio** siguen registrando moderaciones directo (cuentan al momento) y metiendo pagos directo en «Otros pagos». En su
-  ventana eligen «Registrar» o «Mandar a aprobación» (Sergio, 26-dic-2026: «quiero probarlo con mi mail normal»); si la mandan, se aprueba
-  igual que la de un líder. A quien la manda no le llega el aviso de su propio envío.
+- **Una sola forma de mandar, sin monto** (Sergio, 26-dic-2026: «deberíamos unificarlo no? O sea va a ser difícil que entiendan la
+  diferencia... y por otro lado no poner el monto porque ese lo fijamos nosotros»). Ya no hay «Registrar»: Ricardo, Luis o Sergio también
+  mandan a aprobación desde «Mis pagos» (las del líder, las de un proyecto sin líder o lo que sea), y cuenta cuando se aprueba. La ventana de
+  mandar no enseña precios, niveles ni montos, y la lista de quien manda solo trae nombres. A quien manda no le llega el aviso de su propio
+  envío. Lo ya aprobado (o no pagado) solo lo corrigen Ricardo, Luis o Sergio, y vuelve a «Por aprobar» con el precio de nivel de ese día
+  («Otro» conserva el que tenía). Los pagos con monto ya decidido los siguen metiendo ellos directo en «Pagos del equipo».
 
 ## Moderaciones desde el calendario
 

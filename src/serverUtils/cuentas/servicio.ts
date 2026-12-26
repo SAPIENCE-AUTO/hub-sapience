@@ -312,13 +312,12 @@ const YA_RESUELTA = 'Eso ya lo aprobaron (o no): si hay que corregirlo, pídesel
  * nivel de esa persona ya puesto (en «Otro», sin precio) y cuenta cuando Ricardo, Luis o Sergio la aprueban (pueden cambiar el precio). Si la
  * registran ellos, cuenta en ese momento. Mientras espera, quien la mandó la puede corregir o borrar.
  */
-export async function guardarModeracion(quien: { id: string; esAdmin: boolean }, entrada: EntradaModeracion & { id?: string | null; paraAprobar?: boolean }, db: Consulta = pool): Promise<{ id: string }> {
+export async function guardarModeracion(quien: { id: string; esAdmin: boolean }, entrada: Omit<EntradaModeracion, 'precio'> & { id?: string | null }, db: Consulta = pool): Promise<{ id: string }> {
   await exigirTablas(db);
   const nota = entrada.nota?.trim() || null;
-  // Quien lidera siempre manda a aprobación; Ricardo, Luis o Sergio registran directo o, si lo eligen, también la mandan (Sergio, 26-dic-2026:
-  // «quiero probarlo con mi mail normal»).
-  const paraAprobar = !quien.esAdmin || entrada.paraAprobar === true;
-  const error = errorDeModeracion({ ...entrada, nota, precio: entrada.precio ?? null }, hoyEnMexico(), paraAprobar);
+  // Todo se manda a aprobación, también lo de Ricardo, Luis o Sergio, y quien manda no pone monto: el precio lo ponen ellos al aprobar
+  // (Sergio, 26-dic-2026: «deberíamos unificarlo... no poner el monto porque ese lo fijamos nosotros»).
+  const error = errorDeModeracion({ ...entrada, nota, precio: null }, hoyEnMexico(), true);
   if (error) throw new ZiteError({ code: 'BAD_REQUEST', message: error });
   const proyecto = (await db.query(`select id, trim(project_code) as codigo, lider_id from projects where id = $1`, [entrada.projectId])).rows[0];
   if (!proyecto?.codigo) throw new ZiteError({ code: 'BAD_REQUEST', message: 'No encontramos ese proyecto.' });
@@ -338,20 +337,25 @@ export async function guardarModeracion(quien: { id: string; esAdmin: boolean },
   }
   const [persona] = await leerPersonas(db, [entrada.userId]);
   if (!persona) throw new ZiteError({ code: 'NOT_FOUND', message: 'No encontramos a quien moderó.' });
-  const tarifa = (persona.nivelId && (await tarifasPorNivel(db)).get(persona.nivelId)) || {};
-  const precio = entrada.tipo === TIPO_A_MANO ? (entrada.precio ?? null) : precioDe({ tipo: entrada.tipo, precio: null }, tarifa);
-  if (precio == null && !paraAprobar) {
-    throw new ZiteError({ code: 'BAD_REQUEST', message: `${persona.nombre} todavía no tiene precio para «${entrada.tipo}». Pídele a Ricardo, Luis o Sergio que le pongan nivel o tarifa.` });
-  }
-  const estado = paraAprobar ? 'Por validar' : 'Validada';
-  const validadaPor = paraAprobar ? null : quien.id;
-
+  const actual = entrada.id
+    ? (await db.query(`select m.user_id, m.event_id, m.estado, m.tipo, m.precio, p.lider_id from moderaciones m left join projects p on p.id = m.project_id where m.id = $1`, [entrada.id])).rows[0]
+    : null;
   if (entrada.id) {
-    const actual = (await db.query(`select m.user_id, m.event_id, m.estado, p.lider_id from moderaciones m left join projects p on p.id = m.project_id where m.id = $1`, [entrada.id])).rows[0];
     if (!actual) throw new ZiteError({ code: 'NOT_FOUND', message: 'Esa moderación ya no existe.' });
     if (actual.event_id) throw new ZiteError({ code: 'BAD_REQUEST', message: DEL_CALENDARIO });
     if (!puedeRegistrar(quien, { userId: actual.user_id, liderId: actual.lider_id ?? null })) throw new ZiteError({ code: 'FORBIDDEN', message: NO_PUEDES });
-    if (paraAprobar && actual.estado !== 'Por validar') throw new ZiteError({ code: 'FORBIDDEN', message: YA_RESUELTA });
+    // Quien lidera corrige mientras espera; Ricardo, Luis o Sergio también lo ya resuelto, que vuelve a «Por aprobar».
+    if (!quien.esAdmin && actual.estado !== 'Por validar') throw new ZiteError({ code: 'FORBIDDEN', message: YA_RESUELTA });
+  }
+  // Precio sugerido para quien aprueba: el del nivel de quien moderó; en «Otro», el que ya tenía si es la misma persona y el mismo tipo.
+  const tarifa = (persona.nivelId && (await tarifasPorNivel(db)).get(persona.nivelId)) || {};
+  const precio = entrada.tipo === TIPO_A_MANO
+    ? (actual && actual.tipo === TIPO_A_MANO && actual.user_id === entrada.userId && actual.precio != null ? Number(actual.precio) : null)
+    : precioDe({ tipo: entrada.tipo, precio: null }, tarifa);
+  const estado = 'Por validar';
+  const validadaPor = null;
+
+  if (entrada.id) {
     await db.query(
       `update moderaciones set user_id = $2, project_id = $3, project_codigo = $4, fecha = $5, tipo = $6, cantidad = $7, precio = $8, nota = $9,
               estado = $10, validada_por = $11, validada_at = case when $11::uuid is null then null else now() end, motivo = null,
@@ -368,12 +372,8 @@ export async function guardarModeracion(quien: { id: string; esAdmin: boolean },
   );
   const id = r.rows[0].id as string;
   const que = `${cuantasDe(entrada.tipo, entrada.cantidad)} de ${proyecto.codigo}`;
-  if (paraAprobar) {
-    void avisarAprobadores(db, entrada.userId, quien.id, `Para aprobar: moderación de ${persona.nombre}`,
-      `${que}${precio != null ? `, ${pesos(redondear(precio * entrada.cantidad))}` : ', sin precio'}`, `aprobar-moderacion-${id}`);
-  } else {
-    void avisarAlDueno(db, entrada.userId, 'Moderación a tu cuenta', `${que}, ${pesos(redondear(precio! * entrada.cantidad))}`, `moderacion-${id}`);
-  }
+  void avisarAprobadores(db, entrada.userId, quien.id, `Para aprobar: moderación de ${persona.nombre}`,
+    `${que}${precio != null ? `, ${pesos(redondear(precio * entrada.cantidad))}` : ', sin precio'}`, `aprobar-moderacion-${id}`);
   return { id };
 }
 
@@ -402,11 +402,9 @@ export async function moderacionesDeMisProyectos(quien: { id: string; esAdmin: b
 }
 
 /** A quién se le puede registrar una moderación: todo el equipo, con la tarifa de su nivel para enseñar el precio al registrar. */
-export async function equipoParaRegistrar(db: Consulta = pool): Promise<{ id: string; nombre: string; nivel?: string; tarifa: Tarifa }[]> {
-  const tarifas = await tarifasPorNivel(db);
-  return (await leerPersonas(db, null)).map((p) => ({
-    id: p.id, nombre: p.nombre, ...(p.nivel ? { nivel: p.nivel } : {}), tarifa: (p.nivelId && tarifas.get(p.nivelId)) || {},
-  }));
+/** Para elegir a quién: solo nombres. Quien manda no ve niveles ni precios (los ponen Ricardo, Luis o Sergio al aprobar). */
+export async function equipoParaRegistrar(db: Consulta = pool): Promise<{ id: string; nombre: string }[]> {
+  return (await leerPersonas(db, null)).map((p) => ({ id: p.id, nombre: p.nombre }));
 }
 
 // ── pagos directos: Producción, Bono, Extra, Otro (Ricardo, Luis o Sergio) ──

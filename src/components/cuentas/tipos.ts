@@ -48,7 +48,7 @@ export interface Pedido {
   id: string; userId: string; persona?: string; tipo: TipoPago; fecha: string; monto: number | null; estado: EstadoPedido; projectId: string | null;
   codigo?: string; proyecto?: string; nota?: string; liderId: string | null; mandadoPor?: string; resueltoPor?: string; puedo: boolean;
 }
-export interface QuienModera { id: string; nombre: string; nivel?: string; tarifa: Tarifa }
+export interface QuienModera { id: string; nombre: string }
 export interface ProyectoParaRegistrar { id: string; codigo: string; nombre?: string; estado?: string; liderId: string | null; lider?: string }
 export interface SesionesDelDia { codigo: string; fecha: string; cuantas: number }
 

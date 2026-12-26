@@ -1,7 +1,7 @@
-// Mandar a aprobación (dic 2026): quien lidera un proyecto manda, a nombre de alguien de su equipo, una moderación que no vive en el
-// calendario (con el precio de su nivel ya puesto) o un pago de Producción, Extra, Bono u Otro (sin monto). Cuenta cuando Ricardo, Luis o Sergio
-// lo aprueban y ponen el monto; mientras espera se puede corregir o quitar. Ricardo, Luis o Sergio registran aquí moderaciones directo: cuentan
-// en ese momento. En el celular sale desde abajo. Ver docs/mis-pagos.md.
+// Mandar a aprobación (dic 2026): quien lidera un proyecto (y Ricardo, Luis o Sergio) manda, a nombre de alguien del equipo, una moderación
+// que no vive en el calendario o un pago de Producción, Extra, Bono u Otro. Nunca lleva monto: lo ponen Ricardo, Luis o Sergio al aprobar
+// (Sergio, 26-dic-2026: «deberíamos unificarlo... no poner el monto porque ese lo fijamos nosotros»). Mientras espera se puede corregir o
+// quitar; ellos también corrigen lo ya resuelto, que vuelve a aprobación. En el celular sale desde abajo. Ver docs/mis-pagos.md.
 import { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, Loader2, Mic, Minus, Plus, Search, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -10,8 +10,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Textarea } from '@/components/ui/textarea';
-import { TIPOS_MODERACION, TIPOS_PAGO, TIPO_A_MANO, cuantasDe, errorDeModeracion, errorDePedido, precioDe, puedeRegistrar, redondear } from '@/lib/cuentas/reglas';
-import { IconoPago, dinero, TEAL } from './EstadoDeCuenta';
+import { TIPOS_MODERACION, TIPOS_PAGO, TIPO_A_MANO, cuantasDe, errorDeModeracion, errorDePedido, puedeRegistrar } from '@/lib/cuentas/reglas';
+import { IconoPago, TEAL } from './EstadoDeCuenta';
 import type { DeMisProyectos, Pedido, ProyectoParaRegistrar, QuienModera, SesionesDelDia } from './tipos';
 
 const MODERACION = 'Moderación';
@@ -39,8 +39,6 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
   const modEditada = editando && 'moderacion' in editando ? editando.moderacion : null;
   const pedidoEditado = editando && 'pedido' in editando ? editando.pedido : null;
   const [que, setQue] = useState<string>(MODERACION);
-  // Ricardo, Luis o Sergio eligen si lo registran directo o también lo mandan a aprobación.
-  const [mandar, setMandar] = useState(false);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [buscar, setBuscar] = useState('');
   const [userId, setUserId] = useState<string | null>(null);
@@ -48,14 +46,12 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
   const [fecha, setFecha] = useState(hoy);
   const [tipo, setTipo] = useState<string>('Sesión de grupo');
   const [cantidad, setCantidad] = useState('1');
-  const [precio, setPrecio] = useState('');
   const [nota, setNota] = useState('');
   const [guardando, setGuardando] = useState(false);
   const [borrando, setBorrando] = useState(false);
 
   useEffect(() => {
     if (!abierta) return;
-    setMandar(false);
     if (modEditada) {
       setQue(MODERACION);
       setProjectId(modEditada.projectId);
@@ -63,7 +59,6 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
       setFecha(modEditada.fecha);
       setTipo(modEditada.tipo);
       setCantidad(String(modEditada.cantidad));
-      setPrecio(modEditada.tipo === TIPO_A_MANO && modEditada.precio != null ? String(modEditada.precio) : '');
       setNota(modEditada.nota ?? '');
     } else if (pedidoEditado) {
       setQue(pedidoEditado.tipo);
@@ -79,7 +74,6 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
       setFecha(hoy < inicio ? inicio : hoy);
       setTipo('Sesión de grupo');
       setCantidad('1');
-      setPrecio('');
       setNota('');
     }
     setBuscar('');
@@ -88,7 +82,6 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
 
   const proyecto = proyectos.find((p) => p.id === projectId) ?? null;
   const persona = equipo.find((p) => p.id === userId) ?? null;
-  const tarifa = persona?.tarifa ?? {};
   const encontrados = useMemo(() => {
     const q = sinAcentos(buscar.trim());
     const lista = q ? proyectos.filter((p) => sinAcentos(`${p.codigo} ${p.nombre ?? ''}`).includes(q)) : proyectos.filter((p) => p.estado === 'En curso');
@@ -111,21 +104,15 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
     return q ? elegibles.filter((p) => sinAcentos(p.nombre).includes(q)).slice(0, 8) : [];
   }, [buscarPersona, elegibles]);
 
-  // Quien lidera manda a aprobación (el precio de «Otro» y el monto de los pagos los ponen al aprobar); Ricardo, Luis o Sergio registran directo
-  // o, si lo eligen, también lo mandan.
-  const paraAprobar = !esAdmin || mandar || !!pedidoEditado;
   const esPago = que !== MODERACION;
   const n = Number(cantidad.replace(',', '.'));
-  const precioEscrito = tipo === TIPO_A_MANO && !paraAprobar;
-  const p = precioEscrito ? Number(precio.replace(/[$,\s]/g, '')) : null;
-  const precioUnitario = tipo === TIPO_A_MANO ? (precioEscrito && Number.isFinite(p) && p! > 0 ? p : null) : precioDe({ tipo, precio: null }, tarifa);
-  const total = precioUnitario != null && Number.isFinite(n) && n > 0 ? redondear(precioUnitario * n) : null;
+  // Lo ya aprobado (o no pagado) solo lo corrigen Ricardo, Luis o Sergio, y vuelve a aprobación.
+  const yaResuelto = !!modEditada && modEditada.estado !== 'Por validar';
   const delCalendario = proyecto && !esPago ? sesiones.find((s) => s.codigo === proyecto.codigo && s.fecha === fecha)?.cuantas ?? 0 : 0;
-  const entrada = { userId: userId ?? '', projectId: projectId ?? '', fecha, tipo, cantidad: n, precio: precioEscrito ? (Number.isFinite(p) ? p : null) : null, nota };
-  const sinPrecio = !esPago && !!persona && tipo !== TIPO_A_MANO && precioUnitario == null;
+  const entrada = { userId: userId ?? '', projectId: projectId ?? '', fecha, tipo, cantidad: n, precio: null, nota };
   const error = esPago
     ? errorDePedido({ userId: userId ?? '', projectId: projectId ?? '', fecha, tipo: que, nota }, hoy)
-    : errorDeModeracion(entrada, hoy, paraAprobar) ?? (sinPrecio && !paraAprobar ? `${persona!.nombre} todavía no tiene precio para «${tipo}».` : null);
+    : errorDeModeracion(entrada, hoy, true);
   const antesDeArrancar = hoy < inicio;
   const primer = primerNombre(persona?.nombre ?? '');
 
@@ -136,9 +123,9 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
       if (esPago) {
         await savePedidoPago({ id: pedidoEditado?.id ?? null, userId, projectId, fecha, tipo: que, nota: nota.trim() || null });
       } else {
-        await saveModeracion({ ...entrada, id: modEditada?.id ?? null, nota: nota.trim() || null, ...(esAdmin && mandar ? { paraAprobar: true } : {}) });
+        await saveModeracion({ id: modEditada?.id ?? null, userId, projectId, fecha, tipo, cantidad: n, nota: nota.trim() || null });
       }
-      toast.success(editando ? 'Corregido' : paraAprobar ? 'Mandado a aprobación' : `Registrada: ya cuenta para ${primer}`);
+      toast.success(yaResuelto ? 'Corregido: vuelve a aprobación' : editando ? 'Corregido' : 'Mandado a aprobación');
       onGuardada();
       onCerrar();
     } catch (e) {
@@ -149,12 +136,12 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
   };
   const borrar = async () => {
     if (!editando) return;
-    if (!window.confirm(paraAprobar ? '¿Quitar esto? Ya no llega a aprobación.' : '¿Borrar esta moderación? Deja de contar en su cuenta y no se puede deshacer.')) return;
+    if (!window.confirm(yaResuelto ? '¿Borrar esta moderación? Deja de contar en su cuenta y no se puede deshacer.' : '¿Quitar esto? Ya no llega a aprobación.')) return;
     setBorrando(true);
     try {
       if (pedidoEditado) await deletePedidoPago({ id: pedidoEditado.id });
       else if (modEditada) await deleteModeracion({ id: modEditada.id });
-      toast.success(paraAprobar ? 'Quitado' : 'Borrada');
+      toast.success(yaResuelto ? 'Borrada' : 'Quitado');
       onGuardada();
       onCerrar();
     } catch (e) {
@@ -171,28 +158,17 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
       <SheetContent side={compacta ? 'bottom' : 'right'} className={`flex flex-col gap-0 p-0 ${compacta ? 'max-h-[92vh] rounded-t-2xl' : 'w-[460px] sm:max-w-[460px]'}`}>
         <SheetHeader className="px-4 pt-4 pb-3 border-b border-border text-left">
           <SheetTitle className="text-lg">
-            {paraAprobar ? (editando ? 'Corregir lo que mandaste' : 'Mandar a aprobación') : editando ? 'Corregir moderación' : 'Registrar moderación'}
+            {editando ? 'Corregir' : 'Mandar a aprobación'}
           </SheetTitle>
           {!editando && <p className="text-xs text-muted-foreground">Lo que no está en el calendario.</p>}
         </SheetHeader>
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
-          {esAdmin && !editando && (
-            <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1" role="tablist" aria-label="Registrar o mandar">
-              {([[false, 'Registrar'], [true, 'Mandar a aprobación']] as const).map(([v, t]) => (
-                <button key={t} role="tab" aria-selected={mandar === v} onClick={() => { setMandar(v); if (!v) setQue(MODERACION); }}
-                  className={`rounded-lg px-2 py-2 text-sm font-semibold leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                    mandar === v ? 'bg-card shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
-                  {t}
-                </button>
-              ))}
-            </div>
-          )}
           {antesDeArrancar && (
             <p className="rounded-xl bg-[#F4C025]/15 border border-[#F4C025]/50 px-3 py-2 text-sm">
               Arranca el 1 de enero de 2027.
             </p>
           )}
-          {paraAprobar && !editando && (
+          {!editando && (
             <div className="space-y-2">
               <p className={etiqueta}>¿Qué es?</p>
               <div className="grid grid-cols-5 gap-1">
@@ -247,10 +223,7 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
               {persona ? (
                 <div className="flex items-center gap-3 rounded-xl border border-border px-3 py-2.5">
                   <Inicial nombre={persona.nombre} />
-                  <span className="flex-1 min-w-0">
-                    <span className="block font-semibold truncate">{persona.nombre}</span>
-                    <span className="block text-xs text-muted-foreground">{persona.nivel ? `Nivel ${persona.nivel}` : 'Sin nivel todavía'}</span>
-                  </span>
+                  <span className="flex-1 min-w-0 font-semibold truncate">{persona.nombre}</span>
                   {!editando && <button onClick={() => setUserId(null)} className="text-sm font-medium text-[#0F3D4D] dark:text-sky-300 px-2 py-1">Cambiar</button>}
                 </div>
               ) : (
@@ -273,10 +246,7 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
                       {personasEncontradas.map((x) => (
                         <button key={x.id} onClick={() => setUserId(x.id)} className="w-full flex items-center gap-3 text-left px-3 py-2.5 hover:bg-muted/40 active:bg-muted/60">
                           <Inicial nombre={x.nombre} chica />
-                          <span className="flex-1 min-w-0">
-                            <span className="block text-sm font-semibold truncate">{x.nombre}</span>
-                            <span className="block text-[11px] text-muted-foreground">{x.nivel ? `Nivel ${x.nivel}` : 'Sin nivel todavía'}</span>
-                          </span>
+                          <span className="flex-1 min-w-0 text-sm font-semibold truncate">{x.nombre}</span>
                         </button>
                       ))}
                     </div>
@@ -299,15 +269,11 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
             <div className="grid grid-cols-2 gap-2">
               {TIPOS_MODERACION.map((t) => {
                 const elegido = tipo === t.tipo;
-                const precioT = t.tipo === TIPO_A_MANO ? null : tarifa[t.tipo];
                 return (
                   <button key={t.tipo} onClick={() => setTipo(t.tipo)} aria-pressed={elegido}
-                    className={`rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    className={`rounded-xl border px-3 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                       elegido ? 'border-[#0F3D4D] bg-[#0F3D4D] text-white' : 'border-border bg-card hover:bg-muted/40'}`}>
                     <span className="block text-sm font-semibold leading-tight">{t.tipo}</span>
-                    <span className={`block text-[11px] mt-0.5 ${elegido ? 'text-white/75' : 'text-muted-foreground'}`}>
-                      {t.tipo === TIPO_A_MANO ? (paraAprobar ? 'Precio al aprobar' : 'Tú pones el precio') : !persona ? 'Según su nivel' : precioT != null ? `${dinero(precioT)} cada una` : 'Sin precio aún'}
-                    </span>
                   </button>
                 );
               })}
@@ -333,12 +299,6 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
             )}
           </div>
 
-          {precioEscrito && (
-            <div className="space-y-2">
-              <label htmlFor="mod-precio" className={etiqueta}>¿Cuánto vale cada una?</label>
-              <Input id="mod-precio" inputMode="decimal" value={precio} onChange={(e) => setPrecio(e.target.value)} placeholder="$0" className={campo} />
-            </div>
-          )}
           </>)}
 
           <div className="space-y-2">
@@ -351,45 +311,18 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
         </div>
 
         <div className="border-t border-border px-4 py-3 space-y-2.5 bg-card">
-          {esPago ? (
-            <>
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-sm text-muted-foreground min-w-0 truncate">{que}{persona ? ` para ${primer}` : ''}</span>
-                <span className="text-base font-bold shrink-0 text-muted-foreground">Monto por definir</span>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-sm text-muted-foreground min-w-0 truncate">
-                  {Number.isFinite(n) && n > 0 ? cuantasDe(tipo, n) : 'Cuántas'}{precioUnitario != null ? ` × ${dinero(precioUnitario)}` : ''}
-                </span>
-                <span className="text-xl font-bold tabular-nums shrink-0" style={{ color: total != null ? TEAL : undefined }}>
-                  {total != null ? dinero(total) : persona ? (paraAprobar ? 'Por definir' : 'Sin precio') : '$0'}
-                </span>
-              </div>
-              {sinPrecio && !paraAprobar ? (
-                <p className="text-[11px] text-[#DC7A09]">{primer} todavía no tiene precio para esto.</p>
-              ) : persona && paraAprobar ? (
-                <p className="text-[11px] text-muted-foreground">
-                  {total != null
-                    ? 'Precio de su nivel. Cuenta cuando lo aprueben.'
-                    : 'El precio se pone al aprobar.'}
-                </p>
-              ) : persona && (
-                <p className="text-[11px] text-muted-foreground">Cuenta al momento.</p>
-              )}
-            </>
-          )}
+          <p className="text-sm text-muted-foreground truncate">
+            {esPago ? que : Number.isFinite(n) && n > 0 ? cuantasDe(tipo, n) : 'Cuántas'}{persona ? ` para ${primer}` : ''}
+          </p>
           <div className="flex gap-2">
             {editando && (
               <Button variant="outline" onClick={borrar} disabled={borrando || guardando} className="gap-1.5 text-[#D32222] border-[#D32222]/40">
-                {borrando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />} {paraAprobar ? 'Quitar' : 'Borrar'}
+                {borrando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />} {yaResuelto ? 'Borrar' : 'Quitar'}
               </Button>
             )}
             <Button onClick={guardar} disabled={guardando || borrando || antesDeArrancar} className="flex-1 h-11 text-base gap-2 bg-[#0F3D4D] hover:bg-[#0F3D4D]/90 text-white">
               {guardando && <Loader2 className="w-4 h-4 animate-spin" />}
-              {editando ? 'Guardar cambios' : paraAprobar ? 'Mandar' : 'Registrar'}
+              {yaResuelto ? 'Mandar otra vez' : editando ? 'Guardar cambios' : 'Mandar'}
             </Button>
           </div>
         </div>

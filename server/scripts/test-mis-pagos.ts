@@ -310,12 +310,12 @@ await prueba('el líder manda la moderación de Ana: espera visto bueno con el p
   let ca: any = await getMisPagos.run({}, comoAna);
   assert.equal(ca.cuenta.cuenta.acumulado, 0);
   assert.deepEqual(ca.cuenta.enEspera.map((x: any) => [x.id, x.origen, x.titulo, x.monto, x.motivo]), [[modAna, 'moderacion', '2 sesiones de grupo', 5600, 'aprobacion']]);
-  // Lo que ve Beto para mandar: solo sus proyectos, quién puede moderar con su tarifa y lo ya mandado, que puede corregir mientras espera.
+  // Lo que ve Beto para mandar: solo sus proyectos, quién puede moderar (sin niveles ni precios) y lo ya mandado, que puede corregir mientras espera.
   let cb: any = await getMisPagos.run({}, comoBeto);
   const codigos = cb.registro.proyectos.map((p: any) => p.codigo);
   assert.ok(codigos.includes('ALFA') && !codigos.includes('SOLO'));
   assert.deepEqual(cb.registro.recientes.map((x: any) => [x.id, x.persona, x.monto, x.estado, x.puedo]), [[modAna, 'Ana Prueba', 5600, 'Por validar', true]]);
-  assert.equal(cb.registro.equipo.find((p: any) => p.id === ana).tarifa['Sesión de grupo'], 2800);
+  assert.deepEqual(cb.registro.equipo.find((p: any) => p.id === ana), { id: ana, nombre: 'Ana Prueba' });
   // En «Por aprobar» llega con su precio sugerido, que se puede cambiar.
   const pa = ((await getPagosEquipo.run({}, comoSergio)) as any).porAprobar.find((x: any) => x.id === modAna);
   assert.deepEqual([pa.origen, pa.motivo, pa.precio, pa.monto, pa.fijo, pa.mandadoPor], ['moderacion', 'aprobacion', 2800, 5600, false, 'Beto Prueba']);
@@ -332,25 +332,38 @@ await prueba('el líder manda la moderación de Ana: espera visto bueno con el p
   cb = await getMisPagos.run({}, comoBeto);
   assert.deepEqual(cb.registro.recientes.map((x: any) => [x.estado, x.puedo]), [['Validada', false]]);
 });
-await prueba('nadie registra las suyas; sin precio no se registra; las del líder las registran Ricardo, Luis o Sergio', async () => {
+const aprobar = (id: string, precio?: number) => resolvePorAprobarCuenta.run({ origen: 'moderacion', id, aprobar: true, ...(precio != null ? { precio } : {}) }, comoSergio);
+await prueba('nadie manda las suyas; sin precio también se manda; las del líder las mandan Ricardo, Luis o Sergio y cuentan al aprobarlas', async () => {
   await assert.rejects(() => registrar(comoBeto, { userId: beto, projectId: alfa }), rechazadoPor('FORBIDDEN'));
   await assert.rejects(() => registrar(comoSergio, { userId: sergio, projectId: sinLider }), rechazadoPor('FORBIDDEN'));
-  await assert.rejects(() => registrar(comoSergio, { userId: carla, projectId: sinLider }), rechazadoPor('BAD_REQUEST', /precio/));
-  await registrar(comoSergio, { userId: beto, projectId: alfa, fecha: '2027-01-14', tipo: 'Otro', precio: 4200, nota: 'Taller creativo' });
+  const deCarla = await registrar(comoSergio, { userId: carla, projectId: sinLider });
+  assert.equal(((await getPagosEquipo.run({}, comoSergio)) as any).porAprobar.find((x: any) => x.id === deCarla).precio, null);
+  await deleteModeracion.run({ id: deCarla }, comoSergio);
+  // Aunque se mande un precio, no se toma: lo ponen al aprobar.
+  const deBeto = await registrar(comoSergio, { userId: beto, projectId: alfa, fecha: '2027-01-14', tipo: 'Otro', precio: 9999, nota: 'Taller creativo' });
+  assert.equal(await ganado(comoBeto), 0);
+  assert.equal(((await getPagosEquipo.run({}, comoSergio)) as any).porAprobar.find((x: any) => x.id === deBeto).precio, null);
+  await aprobar(deBeto, 4200);
   assert.equal(await ganado(comoBeto), 4200);
 });
 await prueba('proyecto sin líder: solo Ricardo, Luis o Sergio', async () => {
   await assert.rejects(() => registrar(comoBeto, { userId: ana, projectId: sinLider }), rechazadoPor('FORBIDDEN'));
   const m = await registrar(comoSergio, { userId: ana, projectId: sinLider, fecha: '2027-01-16' });
+  assert.equal(await ganado(comoAna), 5600);
+  await aprobar(m);
   assert.equal(await ganado(comoAna), 5600 + 2800);
   assert.ok(!((await getMisPagos.run({}, comoBeto)) as any).registro.recientes.some((x: any) => x.id === m));
 });
-await prueba('el precio queda fijo al aprobar; ya aprobada, solo Ricardo, Luis o Sergio la corrigen, con el precio de hoy', async () => {
+await prueba('el precio queda fijo al aprobar; ya aprobada, solo Ricardo, Luis o Sergio la corrigen y vuelve a aprobación con el precio de hoy', async () => {
   const e: any = await getPagosEquipo.run({}, comoSergio);
   await saveTarifasModeracion.run({ niveles: e.niveles.map((x: any) => ({ id: x.id, nombre: x.nombre, precios: { ...x.precios, 'Sesión de grupo': 3000 } })) }, comoSergio);
   assert.equal(await ganado(comoAna), 5600 + 2800);
   await assert.rejects(() => registrar(comoBeto, { id: modAna, userId: ana, projectId: alfa, cantidad: 3 }), rechazadoPor('FORBIDDEN', /aprobaron/));
   await registrar(comoSergio, { id: modAna, userId: ana, projectId: alfa, cantidad: 3 });
+  // Mientras se vuelve a aprobar, deja de contar.
+  assert.equal(await ganado(comoAna), 2800);
+  assert.equal(((await getMisPagos.run({}, comoAna)) as any).cuenta.enEspera.find((x: any) => x.id === modAna).monto, 9000);
+  await aprobar(modAna);
   assert.equal(await ganado(comoAna), 9000 + 2800);
 });
 await prueba('corregir y borrar: el líder, mientras espera; quien moderó y los demás no', async () => {
@@ -523,19 +536,18 @@ await prueba('moderación mandada sin precio: el precio de cada una se pone al a
   await resolvePorAprobarCuenta.run({ origen: 'moderacion', id: m2, aprobar: false }, comoSergio);
   assert.equal(await ganado(comoAna), 17800 + 4500 + 3000);
 });
-await prueba('Ricardo, Luis o Sergio también pueden mandar a aprobación en vez de registrar directo', async () => {
-  // Ana no tiene nivel (desde «borrar un nivel»): directo no se puede sin precio; mandada, sí, y el precio se pone al aprobar.
-  await assert.rejects(() => registrar(comoSergio, { userId: ana, projectId: alfa, fecha: '2027-01-18', tipo: 'Seguimiento', cantidad: 2 }), rechazadoPor('BAD_REQUEST', /precio/));
-  const m = ((await saveModeracion.run({ userId: ana, projectId: alfa, fecha: '2027-01-18', tipo: 'Seguimiento', cantidad: 2, paraAprobar: true }, comoSergio)) as any).id;
+await prueba('lo que manda Sergio también espera aprobación; sin nivel llega sin precio y se pone al aprobar', async () => {
+  // Ana no tiene nivel (desde «borrar un nivel»).
+  const m = await registrar(comoSergio, { userId: ana, projectId: alfa, fecha: '2027-01-18', tipo: 'Seguimiento', cantidad: 2 });
   const pa = ((await getPagosEquipo.run({}, comoSergio)) as any).porAprobar.find((x: any) => x.id === m);
   assert.deepEqual([pa.origen, pa.mandadoPor, pa.precio], ['moderacion', 'Sergio Prueba', null]);
   assert.equal(await ganado(comoAna), 17800 + 4500 + 3000);
   await resolvePorAprobarCuenta.run({ origen: 'moderacion', id: m, aprobar: true, precio: 200 }, comoSergio);
   assert.equal(await ganado(comoAna), 17800 + 4500 + 3000 + 400);
-  // Quien lidera no se brinca la aprobación aunque lo pida al revés.
-  const m2 = ((await saveModeracion.run({ userId: ana, projectId: alfa, fecha: '2027-01-18', tipo: 'Seguimiento', cantidad: 1, paraAprobar: false }, comoBeto)) as any).id;
+  // Nadie se brinca la aprobación, aunque lo pida.
+  const m2 = ((await saveModeracion.run({ userId: ana, projectId: alfa, fecha: '2027-01-18', tipo: 'Seguimiento', cantidad: 1, paraAprobar: false } as any, comoSergio)) as any).id;
   assert.ok(((await getPagosEquipo.run({}, comoSergio)) as any).porAprobar.some((x: any) => x.id === m2));
-  await deleteModeracion.run({ id: m2 }, comoBeto);
+  await deleteModeracion.run({ id: m2 }, comoSergio);
 });
 await prueba('con el candado puesto: nadie más entra, ni por la dirección', async () => {
   _fijarSoloParaPruebas(['sergio@sapience.com.mx']);

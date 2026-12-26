@@ -67,7 +67,7 @@ export default function MisPagosPage() {
   const nombreMirado = mirando ? (datos?.personas.find((p) => p.id === como)?.nombre ?? datos?.cuenta?.persona.nombre ?? '') : '';
   const abrirNueva = () => { setEditando(null); setRegistrando(true); };
   // Quien lidera manda a aprobación; Ricardo, Luis o Sergio registran directo (cuenta al momento).
-  const textoBoton = datos?.esAdmin ? 'Registrar o mandar' : 'Mandar a aprobación';
+  const textoBoton = 'Mandar a aprobación';
 
   let cuerpo: React.ReactNode;
   if (error) {

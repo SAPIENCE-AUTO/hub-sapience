@@ -31,7 +31,7 @@ export default createEndpoint({
       proyectos: z.array(z.object({
         id: z.string(), codigo: z.string(), nombre: z.string().optional(), estado: z.string().optional(), liderId: z.string().nullable(), lider: z.string().optional(),
       })),
-      equipo: z.array(z.object({ id: z.string(), nombre: z.string(), nivel: z.string().optional(), tarifa: z.record(z.string(), z.number()) })),
+      equipo: z.array(z.object({ id: z.string(), nombre: z.string() })),
       recientes: z.array(DeMisProyectosSchema),
       sesiones: z.array(z.object({ codigo: z.string(), fecha: z.string(), cuantas: z.number() })),
       /** Las sesiones del calendario de sus proyectos que necesitan algo (moderador, dinámica, precio o visto bueno). */
