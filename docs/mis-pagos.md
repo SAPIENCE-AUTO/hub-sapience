@@ -12,8 +12,9 @@ Decisiones de Sergio (25-dic-2026):
 - **Todos pueden recibir pagos adicionales** («todos son susceptibles a pagos adicionales que pueden ser management, moderaciones,
   producción, pagos extras»). Ya no se marca a nadie como «recibe management»: todo el equipo tiene cuenta sin tener que agregarlo.
 - **Cada pago llega de su lado** («desde el registro de management, desde el módulo de moderaciones o directamente meterlo ahí»):
-  - **Moderaciones: las registra el líder de cada proyecto**, a nombre de quien moderó, y cuentan en ese momento (ya no hay paso de
-    validar). Las del propio líder, o de un proyecto sin líder, las registran Ricardo, Luis o Sergio. Nadie registra las suyas.
+  - **Moderaciones: salen del calendario de cada proyecto** (ver «Moderaciones desde el calendario» abajo). Lo que no vive en el
+    calendario (comunidades online, preworks, seguimientos) lo registra a mano el líder de cada proyecto, a nombre de quien moderó, y
+    cuenta en ese momento. Las del propio líder, o de un proyecto sin líder, las registran Ricardo, Luis o Sergio. Nadie registra las suyas.
   - **Management: lo cierran Ricardo, Luis o Sergio** proyecto por proyecto (la idea es cada semana). Al cerrarlo, la parte de cada
     persona del equipo le cuenta con el monto de ese momento.
   - **Otros pagos: Producción, Bono, Extra y Otro** (con nota), que meten directo Ricardo, Luis o Sergio. Nadie se mete un pago a sí mismo.
@@ -25,7 +26,37 @@ Decisiones de Sergio (25-dic-2026):
 - **Las personas externas siguen con orden de compra.** Aquí solo está el equipo.
 - **Lo de antes de enero de 2027** entra como un saldo inicial por persona («se le debía» o «llevaba adelantado»).
 - **Es para todo el equipo** («mejor para todos de una vez para no arreglar después»): todos ven su nómina y sus pagos adicionales; quien
-  lidera proyectos ve además «De mis proyectos», donde registra las moderaciones.
+  lidera proyectos ve además «De mis proyectos», donde ve lo que falta en sus calendarios y registra lo demás.
+
+## Moderaciones desde el calendario
+
+Decisión de Sergio (25-dic-2026): «para moderaciones, se lleve un control desde el calendario de cada proyecto... si condiciono el pago de
+moderaciones a haberlas registrado en tiempo, pues se van a disciplinar a irlo llenando».
+
+- **La columna «Moderador».** La columna de persona «Responsable» de los calendarios se llamó «Moderador» (178 calendarios, una por
+  calendario; los timelines conservan su «Responsable»). Los calendarios nuevos ya nacen con «Moderador». Ahí se pone a quien modera cada
+  sesión; lo puede poner cualquiera del proyecto, también quien modera.
+- **Cuenta sola cuando pasa la sesión** («sola cuando pasa la fecha»): al terminar (inicio + duración; una hora si no tiene), la sesión se
+  vuelve moderación en la cuenta de quien moderó, con el precio de su nivel en ese momento, que ya no cambia. No cuentan las que tengan
+  Status «Cancelada», «Caída» o «Reprogramada»; si una sesión se cancela después, se quita, y si cambian al moderador, pasa a la otra persona.
+- **El tipo sale de la columna «Dinámica»** (sesión, grupo, focus → Sesión de grupo; entrevista, IDI → Entrevista; tríada, díada, dupla;
+  in-home, shop along, acompañamiento, visita, salida, comida → Etnografía o acompañamiento). Si no se reconoce o está vacía, la sesión no
+  cuenta y el líder la ve como «Falta la dinámica»: la corrige en el calendario.
+- **El plazo se aprieta por etapas** («idealmente antes de la sesión pero no quiero ser super rígido al inicio»), en `PLAZOS` de
+  `src/lib/cuentas/calendario.ts`: en enero de 2027, a más tardar el viernes de la semana de la sesión; en febrero, a más tardar el día
+  siguiente; desde marzo, antes de que empiece. Las fechas se cambian ahí si se quiere ir más lento. La hora en que se puso al moderador
+  se guarda al guardar la celda (`moderador_asignaciones`); volver a poner a la misma persona no la cambia.
+- **Si se puso tarde, espera visto bueno**: queda «Por validar», no cuenta y quien moderó lo ve en «En espera de visto bueno». Ricardo,
+  Luis o Sergio la aprueban o no en «Pagos del equipo», pestaña «Por aprobar»; nadie la suya. A quien moderó le llega un aviso en los dos casos.
+- **Quien lidera** ve en «De mis proyectos», bloque «Del calendario», las sesiones de sus proyectos que necesitan algo (sin moderador, sin
+  dinámica, sin precio, esperando visto bueno), con la línea de etapas del plazo; tocar una abre el calendario de ese proyecto. Arriba de
+  cada calendario sale una franja con cuántas sesiones no tienen moderador (del último mes y de los próximos 7 días). Además, cada día a
+  las 10 de la mañana le llega un aviso al celular si mañana hay sesiones suyas sin moderador (`server/moderadoresAvisosProgramados.ts`,
+  solo en Render; `MODERADORES_AVISOS=off` lo apaga).
+- **Cada persona** ve sus próximas sesiones como moderador, con lo que contarían.
+- **A mano ya no van las del calendario**: el líder no puede registrar una sesión de grupo, entrevista, tríada o etnografía de un proyecto
+  que ese día tiene sesiones en su calendario; las que salieron del calendario no se corrigen ni se borran a mano (se corrigen en el calendario).
+- La revisión corre cada vez que alguien abre «Mis pagos» o «Pagos del equipo» (`sincronizarCalendario`); no hay que hacer nada más.
 
 ## Quién ve qué
 
@@ -87,7 +118,11 @@ Toda la regla está en `src/lib/cuentas/reglas.ts` (`calcularCuenta`, `puedeRegi
 - Pantallas: `src/pages/MisPagosPage.tsx`, `src/pages/PagosEquipoPage.tsx`, `src/components/cuentas/` y `src/components/nomina/`.
 - Nómina: servidor en `src/serverUtils/nomina/servicio.ts`; endpoints `getMiNomina`, `getNominaReciboArchivo`, `uploadNominaRecibos`,
   `getNominaEquipo`, `confirmNominaPersona`, `deleteNominaRecibo`.
-- Avisos al celular, siempre a quien le cae el pago: al registrarle una moderación, al meterle otro pago y al cerrar un management.
+- Avisos al celular, siempre a quien le cae el pago: al registrarle una moderación, al meterle otro pago, al cerrar un management y al
+  aprobar (o no) una moderación puesta tarde. Al líder, el de «mañana hay sesiones sin moderador».
+- Calendario: reglas puras en `src/lib/cuentas/calendario.ts` (plazos, tipo de dinámica), servidor en `src/serverUtils/cuentas/calendario.ts`
+  (anotar al moderador desde `saveCellValue`, sincronizar, pendientes, próximas, por aprobar), endpoint `resolveModeracionTarde`, pantallas
+  en `src/components/cuentas/DelCalendario.tsx` y la franja `src/components/pm/AvisoSinModerador.tsx`.
 - Al registrar, el proyecto ya va elegido si el líder tiene uno solo, sugiere a quienes ya moderaron en ese proyecto y, si el calendario
   del Hub tiene sesiones de ese proyecto ese día, sugiere la cantidad («Usar 3»).
 
@@ -102,12 +137,20 @@ quedó en la tabla pero ya no se usa.
 El mismo script marca como «ya se pagó antes» el management de todo proyecto que no esté En curso ni Stand by (ensayo en producción del
 25-dic-2026: 247 repartos de proyectos finalizados; quedan 8 por cerrar, 7 en curso y 1 en stand by).
 
+Calendario: `moderador_asignaciones` (quién y cuándo se puso al moderador de cada sesión) y la columna `moderaciones.event_id` (la sesión
+de donde salió). Las crea `server/scripts/add-moderador-calendario.ts`, que además cambia «Responsable» por «Moderador» en los calendarios y
+anota a los moderadores ya puestos, con la hora de su celda (ensayo en producción del 25-dic-2026: 178 columnas, 82 moderadores). **No se
+ejecuta solo y va antes de subir el código.** Sin esa tabla, «Mis pagos» dice que todavía no está listo y el calendario sigue funcionando.
+
 Nómina: `nomina_personas` (de quién es cada RFC) y `nomina_recibos` (uno por folio fiscal), más el bucket privado `nomina`. Los crea
 `server/scripts/add-nomina-tables.ts`, **que no se ejecuta solo y va antes de subir el código**.
 
 ## Pruebas
 
 `server/scripts/test-mis-pagos.ts`: 27 pruebas (reglas puras y endpoints de punta a punta contra PGlite con el esquema real: quién registra, precios, otros pagos, fijos, management para todo el equipo; datos inventados).
+`server/scripts/test-moderador-calendario.ts`: 16 pruebas (tipo de dinámica, plazos por etapa, la hora al guardar la celda, que cuente sola,
+cancelada, sin precio, puesta tarde y su visto bueno, nadie aprueba la suya, cambio de moderador, bloqueo a mano, aviso al líder, cambio de
+nombre solo en calendarios; datos inventados).
 `server/scripts/test-nomina.ts`: 17 pruebas (leer recibos, tandas de subida, subir y emparejar, confirmar, quién ve y baja qué, el candado;
 recibos y RFC inventados).
 

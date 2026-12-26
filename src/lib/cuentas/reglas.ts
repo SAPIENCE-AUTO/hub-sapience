@@ -191,6 +191,8 @@ export interface ModeracionCuenta {
   precio: number | null;
   nota?: string;
   estado: EstadoModeracion;
+  /** Si salió de una sesión del calendario (docs/mis-pagos.md): esas se corrigen en el calendario, no a mano. */
+  eventId?: string;
   liderId: string | null;
   lider?: string;
   validadaPor?: string;
@@ -277,7 +279,7 @@ export function calcularCuenta(d: DatosCuenta, hoy: string): ResumenCuenta {
     if (m.estado !== 'Validada' || monto == null) continue;
     movimientos.push({
       id: `m-${m.id}`, fecha: m.fecha, tipo: 'moderacion', moneda: 'MXN', lado: 'ganado', moderacion: m, monto,
-      titulo: cuantasDe(m.tipo, m.cantidad), detalle: [m.codigo, m.proyecto].filter(Boolean).join(' '),
+      titulo: cuantasDe(m.tipo, m.cantidad), detalle: [m.codigo, m.proyecto].filter(Boolean).join(' ') + (m.eventId ? ', del calendario' : ''),
     });
     acumulado += monto;
     porOrigen.moderacion += monto;

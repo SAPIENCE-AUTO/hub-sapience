@@ -17,6 +17,7 @@ import { checkRateLimit, clientIp } from './rateLimit';
 import { origenPermitido } from './corsFormularios';
 import { programarAvisosDePrework } from './preworkAvisosProgramados';
 import { programarLecturaDeAlegra } from './cobranzaAlegraProgramada';
+import { programarAvisosDeModerador } from './moderadoresAvisosProgramados';
 import type { CompiledEndpoint } from './compat/endpoint';
 
 /**
@@ -242,3 +243,5 @@ serve({ fetch: app.fetch, port }, (info) => {
 programarAvisosDePrework();
 // Cobranza lee el Alegra de AGC cada mañana (server/cobranzaAlegraProgramada.ts; solo en Render y con las llaves de Alegra).
 programarLecturaDeAlegra();
+// A quien lidera un proyecto le llega un aviso si mañana hay sesiones sin moderador (server/moderadoresAvisosProgramados.ts; solo en Render).
+programarAvisosDeModerador();

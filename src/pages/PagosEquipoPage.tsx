@@ -6,7 +6,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from 'zite-auth-sdk';
 import { Eye, HandCoins, Loader2, Plus, Search, Settings2, Users, X } from 'lucide-react';
-import { getMisPagos, getPagosEquipo } from 'zite-endpoints-sdk';
+import { getMisPagos, getPagosEquipo, resolveModeracionTarde } from 'zite-endpoints-sdk';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -20,10 +21,11 @@ import { CierresManagement } from '@/components/cuentas/CierresManagement';
 import { AgregarPago } from '@/components/cuentas/AgregarPago';
 import { Inicial } from '@/components/cuentas/RegistrarModeracion';
 import { NominaEquipo } from '@/components/nomina/NominaEquipo';
+import { PorAprobarLista } from '@/components/cuentas/DelCalendario';
 import { ADMIN_CUENTAS, nombreDelMes, type PagoCuenta } from '@/lib/cuentas/reglas';
 import type { FilaEquipo, MisPagos, PagosEquipo, PersonaCuenta } from '@/components/cuentas/tipos';
 
-type Pestana = 'personas' | 'pagos' | 'management' | 'tarifas' | 'nomina';
+type Pestana = 'personas' | 'aprobar' | 'pagos' | 'management' | 'tarifas' | 'nomina';
 const sinAcentos = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const fechaCorta = (f: string) => new Date(`${f}T12:00:00`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
 
@@ -92,6 +94,7 @@ export default function PagosEquipoPage() {
 
   const PESTANAS: { clave: Pestana; nombre: string; cuantos?: number }[] = veCuentas ? [
     { clave: 'personas', nombre: 'Personas' },
+    { clave: 'aprobar', nombre: 'Por aprobar', cuantos: (datos?.porAprobar ?? []).length },
     { clave: 'pagos', nombre: 'Otros pagos' },
     { clave: 'management', nombre: 'Management', cuantos: totales.porCerrar },
     { clave: 'tarifas', nombre: 'Tarifas' },
@@ -213,6 +216,18 @@ export default function PagosEquipoPage() {
           </div>
         ))}
       </div>
+    );
+  } else if (pestana === 'aprobar') {
+    cuerpo = (
+      <PorAprobarLista lista={datos.porAprobar ?? []} yoId={datos.yoId} onResolver={async (id, aprobar) => {
+        try {
+          await resolveModeracionTarde({ id, aprobar });
+          toast.success(aprobar ? 'Aprobada: ya cuenta' : 'Listo: no se paga');
+        } catch (e) {
+          toast.error((e as Error).message || 'No se pudo guardar.');
+        }
+        await cargar();
+      }} />
     );
   } else if (pestana === 'management') {
     cuerpo = <CierresManagement porCerrar={datos.porCerrar ?? []} cerrados={datos.cerrados ?? []} onHecho={() => void cargar()} />;

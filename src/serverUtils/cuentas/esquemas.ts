@@ -18,6 +18,7 @@ export const ModeracionSchema = z.object({
   precio: z.number().nullable(),
   nota: z.string().optional(),
   estado: Estado,
+  eventId: z.string().optional(),
   liderId: z.string().nullable(),
   lider: z.string().optional(),
   validadaPor: z.string().optional(),
@@ -82,12 +83,33 @@ const EnCaminoSchema = z.object({
   repartoId: z.string(), codigo: z.string(), proyecto: z.string().optional(), estado: z.string().optional(), porcentaje: z.number(), monto: z.number(), moneda: Moneda,
 });
 
+export const ProximaSchema = z.object({
+  eventId: z.string(), codigo: z.string(), proyecto: z.string().optional(), nombre: z.string().optional(), inicio: z.string(),
+  tipo: z.string().optional(), monto: z.number().optional(),
+});
+
 export const CuentaSchema = z.object({
   persona: PersonaSchema,
   tarifa: z.record(z.string(), z.number()),
   fijos: z.array(FijoSchema),
   cuenta: ResumenSchema.extend({ movimientos: z.array(MovimientoSchema) }),
   enCamino: z.array(EnCaminoSchema),
+  /** Moderaciones del calendario con el moderador puesto tarde: esperan visto bueno de Ricardo, Luis o Sergio. */
+  enEspera: z.array(ModeracionSchema),
+  /** Las próximas sesiones del calendario que va a moderar. */
+  proximas: z.array(ProximaSchema).optional(),
+});
+
+/** Una sesión del calendario que necesita algo (para quien lidera). */
+export const SesionPendienteSchema = z.object({
+  eventId: z.string(), codigo: z.string(), proyecto: z.string().optional(), nombre: z.string().optional(), inicio: z.string(), limite: z.string(),
+  dinamica: z.string().optional(), moderador: z.string().optional(), motivo: z.enum(['sin-moderador', 'sin-tipo', 'sin-precio', 'tarde']),
+  monto: z.number().optional(), moderacionId: z.string().optional(),
+});
+/** Una moderación del calendario con el moderador puesto tarde, para que Ricardo, Luis o Sergio la aprueben o no. */
+export const PorAprobarSchema = z.object({
+  id: z.string(), userId: z.string(), persona: z.string(), codigo: z.string(), proyecto: z.string().optional(), nombre: z.string().optional(),
+  tipo: z.string(), monto: z.number(), inicio: z.string(), limite: z.string(), puestoAt: z.string().optional(),
 });
 
 const PersonaCierreSchema = z.object({

@@ -3,6 +3,7 @@ import { createEndpoint, CellValues, BoardColumns, CalendarEvents, RecruitmentRo
 import { publishEvent } from '../lib/ably';
 import { resolveWriteBoardId, smartWriteCellValue } from '../serverUtils/smartWrite';
 import { resolveBoardId } from '../serverUtils/resolveBoardId';
+import { anotarModerador } from '../serverUtils/cuentas/calendario';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Calendar dynamic columns that mirror native CalendarEvents fields
@@ -233,6 +234,12 @@ export default createEndpoint({
       });
       cellId = result.id;
       console.log(`[saveCellValue] smartWrite: action=${result.action} boardIdUsed=${result.boardIdUsed}`);
+    }
+
+    // «Mis pagos»: quién y cuándo puso al moderador de una sesión del calendario (docs/mis-pagos.md). No hace nada si la columna no es
+    // «Moderador»; nunca truena.
+    if (entityType === 'event') {
+      await anotarModerador({ eventId: rowId, columnId, userId: isEmpty ? null : (values.textValue ?? null), quien: context.user?.id ?? null });
     }
 
     // ── Phase 4: Sync RecruitmentRows.cellData (recruitment boards only) ─

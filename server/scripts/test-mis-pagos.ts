@@ -232,6 +232,7 @@ await repartir(alfa, [
 ]);
 
 const { marcarManagementAnterior } = await import('./add-cuentas-tables');
+const { DDL_MODERADOR_CALENDARIO } = await import('./add-moderador-calendario');
 // Las tablas se crean con el SQL de los propios scripts, no con una copia que se pueda desviar.
 const ddlDe = (archivo: string) => fs.readFileSync(new URL(archivo, import.meta.url), 'utf8').match(/pool\.query\(`([\s\S]*?)`\)/)?.[1];
 const ddlCuentas = ddlDe('./add-cuentas-tables.ts');
@@ -246,6 +247,8 @@ await prueba('crear las tablas dos veces no rompe nada; el management de proyect
   await pg.exec(ddlCuentas!);
   await pg.exec(ddlPagos!);
   await pg.exec(ddlPagos!);
+  await pg.exec(DDL_MODERADOR_CALENDARIO);
+  await pg.exec(DDL_MODERADOR_CALENDARIO);
   assert.equal(await marcarManagementAnterior(), 1);
   assert.equal(await marcarManagementAnterior(), 0);
   const r = await pg.query<{ project_codigo: string; cuenta: boolean }>(`select project_codigo, cuenta from cuentas_management_cierres`);

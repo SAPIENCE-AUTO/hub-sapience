@@ -35,7 +35,7 @@ export function ModeracionesDeMisProyectos({ lista, hoy, onAbrir, soloMirar, com
   return (
     <div className="space-y-5">
       <section className="rounded-2xl text-white px-4 py-4" style={{ background: TEAL }}>
-        <p className="text-xs font-semibold uppercase tracking-wider text-white/70">Registradas este mes</p>
+        <p className="text-xs font-semibold uppercase tracking-wider text-white/70">Moderaciones de este mes</p>
         <div className="flex items-end justify-between gap-3 mt-1">
           <p className={`${compacta ? 'text-4xl' : 'text-[40px]'} font-bold leading-none tabular-nums`} style={{ color: ORO }}>{dinero(totalMes)}</p>
           <p className="text-right text-[13px] text-white/80 leading-tight">
@@ -45,15 +45,15 @@ export function ModeracionesDeMisProyectos({ lista, hoy, onAbrir, soloMirar, com
         </div>
         <p className="text-[13px] text-white/80 mt-2.5 leading-snug">
           {esAdmin
-            ? 'Registras las de proyectos sin líder y las de cada líder. Cuentan en cuanto las guardas.'
-            : `Registras las moderaciones de ${cuantosProyectos === 1 ? 'tu proyecto' : `tus ${cuantosProyectos} proyectos`}. Cuentan en cuanto las guardas y a cada persona le llega un aviso.`}
+            ? 'Las del calendario cuentan solas cuando pasa la sesión. A mano registras lo demás, también lo de proyectos sin líder.'
+            : `Las sesiones del calendario de ${cuantosProyectos === 1 ? 'tu proyecto' : `tus ${cuantosProyectos} proyectos`} cuentan solas cuando pasan. A mano registras lo que no vive en el calendario.`}
         </p>
       </section>
 
       {porDia.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border p-6 text-center">
           <span className="mx-auto mb-2 w-11 h-11 rounded-full flex items-center justify-center" style={{ background: `${ORO}33`, color: TEAL }}><Mic className="w-5 h-5" /></span>
-          <p className="text-sm text-muted-foreground">Todavía no hay moderaciones registradas en los últimos 90 días.</p>
+          <p className="text-sm text-muted-foreground">Todavía no hay moderaciones de los últimos 90 días.</p>
         </div>
       ) : porDia.map((g) => (
         <div key={g.fecha}>
@@ -68,7 +68,7 @@ export function ModeracionesDeMisProyectos({ lista, hoy, onAbrir, soloMirar, com
                   <Inicial nombre={m.persona ?? '?'} />
                   <span className="flex-1 min-w-0">
                     <span className="block text-[15px] font-semibold leading-tight truncate">{m.persona ?? 'Alguien'}</span>
-                    <span className="block text-xs text-muted-foreground mt-0.5 truncate">{cuantasDe(m.tipo, m.cantidad)}, {m.codigo}</span>
+                    <span className="block text-xs text-muted-foreground mt-0.5 truncate">{cuantasDe(m.tipo, m.cantidad)}, {m.codigo}{m.eventId ? ', del calendario' : ''}</span>
                   </span>
                   <span className="text-[15px] font-bold tabular-nums shrink-0" style={{ color: TEAL }}>{m.monto != null ? dinero(m.monto) : 'Sin precio'}</span>
                 </Cont>

@@ -13,6 +13,7 @@ import { useAtrasCierra } from '@/hooks/useAtrasCierra';
 import { ManagementEnCamino, Movimientos, ResumenGrande, TEAL, fechaLarga } from '@/components/cuentas/EstadoDeCuenta';
 import { RegistrarModeracion } from '@/components/cuentas/RegistrarModeracion';
 import { ModeracionesDeMisProyectos } from '@/components/cuentas/ModeracionesDeMisProyectos';
+import { EnEsperaYProximas, PendientesDelCalendario } from '@/components/cuentas/DelCalendario';
 import { MiNomina } from '@/components/nomina/MiNomina';
 import type { DeMisProyectos, MisPagos } from '@/components/cuentas/tipos';
 
@@ -80,9 +81,12 @@ export default function MisPagosPage() {
     cuerpo = <MiNomina userId={mirando ? como : null} compacta={compacta} propia={!mirando} />;
   } else if (viendo === 'proyectos') {
     cuerpo = (
-      <ModeracionesDeMisProyectos lista={datos.registro.recientes} hoy={datos.hoy} compacta={compacta} soloMirar={mirando}
-        cuantosProyectos={datos.registro.proyectos.length} esAdmin={mirando ? false : datos.esAdmin}
-        onAbrir={(m) => { setEditando(m); setRegistrando(true); }} />
+      <div className="space-y-5">
+        <PendientesDelCalendario pendientes={datos.registro.pendientes} plazoHoy={datos.plazo.hoy} hoy={datos.hoy} inicio={datos.inicio} compacta={compacta} />
+        <ModeracionesDeMisProyectos lista={datos.registro.recientes} hoy={datos.hoy} compacta={compacta} soloMirar={mirando}
+          cuantosProyectos={datos.registro.proyectos.length} esAdmin={mirando ? false : datos.esAdmin}
+          onAbrir={(m) => { setEditando(m); setRegistrando(true); }} />
+      </div>
     );
   } else {
     const c = datos.cuenta!;
@@ -96,6 +100,7 @@ export default function MisPagosPage() {
         )}
         <ResumenGrande datos={c} compacta={compacta} propia={!mirando} />
         <ManagementEnCamino enCamino={c.enCamino} />
+        <EnEsperaYProximas enEspera={c.enEspera ?? []} proximas={c.proximas ?? []} propia={!mirando} />
         {sinMovimientos ? (
           <div className="rounded-2xl border border-dashed border-border p-6 text-center">
             <p className="text-sm text-muted-foreground">
@@ -106,8 +111,9 @@ export default function MisPagosPage() {
           <Movimientos datos={c} />
         )}
         <p className="text-[11px] text-muted-foreground px-1">
-          Las moderaciones las registra quien lidera cada proyecto; el management y los demás pagos, Ricardo, Luis o Sergio. Todo cuenta desde que se
-          registra. Al corte de cada trimestre se paga lo que se deba y la cuenta sigue. Si se lleva adelantado, no se regresa nada.
+          Las moderaciones salen del calendario de cada proyecto: cuentan solas cuando pasa la sesión, si el moderador se puso a tiempo. Lo que no
+          vive en el calendario lo registra quien lidera; el management y los demás pagos, Ricardo, Luis o Sergio. Al corte de cada trimestre se
+          paga lo que se deba y la cuenta sigue. Si se lleva adelantado, no se regresa nada.
           {c.fijos.length > 0 && ` El fijo a cuenta vale desde el ${fechaLarga(c.fijos[0].desde)}.`}
         </p>
       </div>

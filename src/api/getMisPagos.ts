@@ -5,12 +5,15 @@ import {
   cuentaDe, equipoParaRegistrar, hayTablasCuentas, hoyEnMexico, moderacionesDeMisProyectos, personasParaVerComo, proyectosParaRegistrar, quienEs,
   sesionesDelCalendario,
 } from '../serverUtils/cuentas/servicio';
-import { CuentaSchema, DeMisProyectosSchema } from '../serverUtils/cuentas/esquemas';
+import { CuentaSchema, DeMisProyectosSchema, SesionPendienteSchema } from '../serverUtils/cuentas/esquemas';
+import { pendientesDelCalendario, proximasDe, sincronizarSinTronar } from '../serverUtils/cuentas/calendario';
+import { PLAZOS, TEXTO_PLAZO, reglaDelDia } from '../lib/cuentas/calendario';
 
 /**
  * «Mis pagos» (dic 2026): la cuenta de pagos adicionales de quien entra (moderaciones, management y pagos directos) y, si lidera proyectos, lo
  * que necesita para registrar las moderaciones de su equipo. Ricardo, Luis y Sergio pueden pedir la de otra persona con `userId` y la ven como
- * la ve ella («Ver como»: también lo que esa persona podría registrar); para eso reciben `personas`. Ver docs/mis-pagos.md.
+ * la ve ella («Ver como»: también lo que esa persona podría registrar); para eso reciben `personas`. Antes de leer, pone al día las moderaciones
+ * que salen de las sesiones del calendario (src/serverUtils/cuentas/calendario.ts). Ver docs/mis-pagos.md.
  */
 export default createEndpoint({
   authenticated: true,
@@ -31,7 +34,11 @@ export default createEndpoint({
       equipo: z.array(z.object({ id: z.string(), nombre: z.string(), nivel: z.string().optional(), tarifa: z.record(z.string(), z.number()) })),
       recientes: z.array(DeMisProyectosSchema),
       sesiones: z.array(z.object({ codigo: z.string(), fecha: z.string(), cuantas: z.number() })),
+      /** Las sesiones del calendario de sus proyectos que necesitan algo (moderador, dinámica, precio o visto bueno). */
+      pendientes: z.array(SesionPendienteSchema),
     }),
+    /** El plazo para poner al moderador: el de hoy y las etapas (se aprieta poco a poco). */
+    plazo: z.object({ hoy: z.string(), etapas: z.array(z.object({ desde: z.string(), texto: z.string() })) }),
     tipos: z.array(z.string()),
     tiposPago: z.array(z.string()),
     personas: z.array(z.object({ id: z.string(), nombre: z.string(), configurada: z.boolean() })),
@@ -41,17 +48,23 @@ export default createEndpoint({
     const userId = input.userId ?? yo.id;
     const esYo = userId === yo.id;
     if (!esYo && !yo.esAdmin) throw new ZiteError({ code: 'FORBIDDEN', message: 'Solo puedes ver tu propia cuenta.' });
-    const base = { hoy: hoyEnMexico(), inicio: INICIO_CUENTAS, esAdmin: yo.esAdmin, esYo, tipos: [...TIPOS], tiposPago: [...TIPOS_PAGO] };
-    const sinRegistro = { proyectos: [], equipo: [], recientes: [], sesiones: [] };
+    const hoy = hoyEnMexico();
+    const plazo = { hoy: TEXTO_PLAZO[reglaDelDia(hoy < INICIO_CUENTAS ? INICIO_CUENTAS : hoy)], etapas: PLAZOS.map((p) => ({ desde: p.desde, texto: TEXTO_PLAZO[p.regla] })) };
+    const base = { hoy, inicio: INICIO_CUENTAS, esAdmin: yo.esAdmin, esYo, tipos: [...TIPOS], tiposPago: [...TIPOS_PAGO], plazo };
+    const sinRegistro = { proyectos: [], equipo: [], recientes: [], sesiones: [], pendientes: [] };
     if (!(await hayTablasCuentas())) return { ...base, sinTablas: true, cuenta: null, registro: sinRegistro, personas: [] };
     const personas = yo.esAdmin ? await personasParaVerComo() : [];
     // «Ver como»: lo que esa persona vería, con sus propios permisos para registrar (sin el candado de «todavía no está abierto»).
     const mirada = esYo ? yo : { id: userId, esAdmin: ADMIN_CUENTAS.includes(personas.find((p) => p.id === userId)?.email ?? '') };
-    const [cuenta, proyectos] = await Promise.all([cuentaDe(userId), proyectosParaRegistrar(mirada)]);
+    await sincronizarSinTronar();
+    const [laCuenta, proximas, proyectos] = await Promise.all([cuentaDe(userId), proximasDe(userId), proyectosParaRegistrar(mirada)]);
+    const cuenta = { ...laCuenta, proximas };
     // Quien no lidera ningún proyecto no registra: no hace falta traer lo demás.
     const registro = proyectos.length === 0 ? sinRegistro : await (async () => {
-      const [equipo, recientes, sesiones] = await Promise.all([equipoParaRegistrar(), moderacionesDeMisProyectos(mirada), sesionesDelCalendario()]);
-      return { proyectos, equipo, recientes, sesiones };
+      const [equipo, recientes, sesiones, pendientes] = await Promise.all([
+        equipoParaRegistrar(), moderacionesDeMisProyectos(mirada), sesionesDelCalendario(), pendientesDelCalendario(mirada),
+      ]);
+      return { proyectos, equipo, recientes, sesiones, pendientes };
     })();
     return { ...base, sinTablas: false, cuenta, registro, personas: personas.map(({ id, nombre, configurada }) => ({ id, nombre, configurada })) };
   },

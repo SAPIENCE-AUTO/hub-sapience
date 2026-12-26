@@ -1,7 +1,8 @@
 import { BoardColumns } from '../../server/compat';
 
 export const CAL_DEFAULT_COLUMNS = [
-  { columnName: 'Responsable',            columnType: 'Persona',  columnOrder: 500   },
+  // Quien modera la sesión: de aquí salen sus moderaciones en «Mis pagos» (docs/mis-pagos.md). Antes se llamaba «Responsable».
+  { columnName: 'Moderador',              columnType: 'Persona',  columnOrder: 500   },
   { columnName: 'Fecha y hora',           columnType: 'Datetime', columnOrder: 1000  },
   { columnName: 'Duración (hrs)',         columnType: 'Número',   columnOrder: 2000  },
   { columnName: 'Dinámica',               columnType: 'Texto',    columnOrder: 3000  },

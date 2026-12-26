@@ -24,7 +24,7 @@ const BOARD_DEFAULTS: { prefix: string; cols: { name: string; type: string; opti
   {
     prefix: 'cal-',
     cols: [
-      { name: 'Responsable',            type: 'Persona',  order: 500   },
+      { name: 'Moderador',              type: 'Persona',  order: 500   },
       { name: 'Fecha y hora',           type: 'Datetime', order: 1000  },
       { name: 'Duración (hrs)',         type: 'Número',   order: 2000  },
       { name: 'Dinámica',               type: 'Texto',    order: 3000  },

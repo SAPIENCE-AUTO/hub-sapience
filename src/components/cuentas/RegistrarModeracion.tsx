@@ -139,6 +139,11 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
       <SheetContent side={compacta ? 'bottom' : 'right'} className={`flex flex-col gap-0 p-0 ${compacta ? 'max-h-[92vh] rounded-t-2xl' : 'w-[460px] sm:max-w-[460px]'}`}>
         <SheetHeader className="px-4 pt-4 pb-3 border-b border-border text-left">
           <SheetTitle className="text-lg">{editando ? 'Corregir moderación' : 'Registrar moderación'}</SheetTitle>
+          {!editando && (
+            <p className="text-xs text-muted-foreground leading-snug">
+              Las sesiones del calendario cuentan solas: ahí se pone al moderador de cada una. Aquí va lo que no vive en el calendario, como comunidades online, preworks o seguimientos.
+            </p>
+          )}
         </SheetHeader>
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
           {antesDeArrancar && (

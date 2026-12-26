@@ -17,6 +17,7 @@ import { getLocationColor } from '../WeeklyCalendar';
 import { ColumnFilterPopover } from '../ColumnFilterPopover';
 import type { CalEvent } from './pmTypes';
 import { TalksFilaCell } from './TalksFilaCell';
+import { AvisoSinModerador } from './AvisoSinModerador';
 import { ordenarFilas, ordenTrasSoltar, quedaDondeEstaba, type DondeSoltar } from '@/lib/ordenFilas';
 
 // Columna «Talks» (TalksFilaCell.tsx): «Abrir en Talks» y los tres links con botón de copiar caben en una sola línea con este ancho.
@@ -278,6 +279,7 @@ export function EventsTable({ events, onEdit, onOpenInvite, onDelete, onBulkDele
   const EVT_LOCS = ['Online', 'Sala 5-A', 'Sala 5-B', 'Sala 5-C', 'Sala 6-A', 'Sala 6-B', 'Sala 6-D', 'Sala 6-F', 'Sala 6-G', 'Sala 6-H', 'Otro'];
   const locCol    = dynCols.columns.find(c => c.columnName === 'Ubicación Interna') ?? dynCols.columns.find(c => c.columnName === 'Ubicación (interna)') ?? dynCols.columns.find(c => c.columnName === 'Espacio');
   const personCol = dynCols.columns.find(c => c.columnName === 'Moderador') ?? dynCols.columns.find(c => c.columnName === 'Persona/Moderador');
+  const statusCol = dynCols.columns.find(c => c.columnName === 'Status');
   // locCol ya tiene su propia columna fija ("Ubic. Interna", más abajo) — sin
   // esto, DynamicColumnHeaders/Cells la vuelve a mostrar con su nombre real
   // ("Ubicación Interna"/"Ubicación (interna)"), duplicada.
@@ -882,6 +884,9 @@ export function EventsTable({ events, onEdit, onOpenInvite, onDelete, onBulkDele
           {expandedGroups.size > 0 ? 'Colapsar todos' : 'Expandir todos'}
         </Button>
       </div>
+      <AvisoSinModerador eventos={events} conColumna={personCol?.columnType === 'Persona'}
+        moderadorDe={(id) => (personCol ? dynCols.getCellVal(id, personCol.id)?.textValue : undefined)}
+        estadoDe={(id) => (statusCol ? dynCols.getCellVal(id, statusCol.id)?.textValue : undefined)} />
       <div ref={tableContainerRef}
         className="bg-card border rounded-lg overflow-auto max-h-[calc(100vh-360px)]"
         style={{ position: 'relative' }}
