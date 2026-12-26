@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePantallaCompacta } from '@/hooks/usePantallaCompacta';
 import { useAtrasCierra } from '@/hooks/useAtrasCierra';
-import { ManagementEnCamino, Movimientos, ResumenGrande, TEAL, fechaLarga } from '@/components/cuentas/EstadoDeCuenta';
+import { ManagementEnCamino, Movimientos, ResumenGrande, TEAL } from '@/components/cuentas/EstadoDeCuenta';
 import { RegistrarModeracion } from '@/components/cuentas/RegistrarModeracion';
 import { ModeracionesDeMisProyectos } from '@/components/cuentas/ModeracionesDeMisProyectos';
 import { EnEsperaYProximas, PendientesDelCalendario } from '@/components/cuentas/DelCalendario';
@@ -65,7 +65,6 @@ export default function MisPagosPage() {
   const viendo: Apartado = !tieneExtras ? 'nomina' : apartado && apartados.some(([c]) => c === apartado) ? apartado : 'nomina';
   const puedeRegistrar = lidera && !antesDeArrancar && !mirando && viendo === 'proyectos';
   const nombreMirado = mirando ? (datos?.personas.find((p) => p.id === como)?.nombre ?? datos?.cuenta?.persona.nombre ?? '') : '';
-  const primer = (s: string) => s.split(' ')[0] || s;
   const abrirNueva = () => { setEditando(null); setRegistrando(true); };
   // Quien lidera manda a aprobación; Ricardo, Luis o Sergio registran directo (cuenta al momento).
   const textoBoton = datos?.esAdmin ? 'Registrar moderación' : 'Mandar a aprobación';
@@ -104,7 +103,7 @@ export default function MisPagosPage() {
       <div className="space-y-5">
         {antesDeArrancar && (
           <p className="rounded-2xl bg-[#F4C025]/15 border border-[#F4C025]/50 px-4 py-3 text-sm">
-            <b>Arranca el 1 de enero de 2027.</b> Desde ese día ves aquí cada moderación, management u otro pago que {mirando ? 'le' : 'te'} registren.
+            <b>Arranca el 1 de enero de 2027.</b>
           </p>
         )}
         <ResumenGrande datos={c} compacta={compacta} propia={!mirando} />
@@ -112,20 +111,11 @@ export default function MisPagosPage() {
         <EnEsperaYProximas enEspera={c.enEspera ?? []} proximas={c.proximas ?? []} propia={!mirando} />
         {sinMovimientos ? (
           <div className="rounded-2xl border border-dashed border-border p-6 text-center">
-            <p className="text-sm text-muted-foreground">
-              Cuando {mirando ? 'le' : 'te'} registren una moderación, un management u otro pago, aparece aquí al momento.
-            </p>
+            <p className="text-sm text-muted-foreground">Todavía no hay movimientos.</p>
           </div>
         ) : (
           <Movimientos datos={c} />
         )}
-        <p className="text-[11px] text-muted-foreground px-1">
-          Las moderaciones salen del calendario de cada proyecto: cuentan solas cuando pasa la sesión, si el moderador se puso a tiempo. Lo que no
-          vive en el calendario, y otros pagos como producción o extras, lo manda quien lidera y cuenta cuando lo aprueban Ricardo, Luis o Sergio.
-          El management cuenta cuando se cierra cada proyecto. Al corte de cada trimestre se paga lo que se deba y la cuenta sigue. Si se lleva
-          adelantado, no se regresa nada.
-          {c.fijos.length > 0 && ` El fijo a cuenta vale desde el ${fechaLarga(c.fijos[0].desde)}.`}
-        </p>
       </div>
     );
   }
@@ -157,7 +147,7 @@ export default function MisPagosPage() {
           </select>
           {mirando && (
             <p className="basis-full text-xs">
-              Así ve su cuenta <b>{nombreMirado}</b>. Solo para mirar: desde aquí no se registra nada.{' '}
+              Así la ve <b>{nombreMirado}</b>. Solo para mirar.{' '}
               <button onClick={() => verComo('')} className="font-semibold underline underline-offset-2">Volver a la mía</button>
             </p>
           )}
@@ -188,9 +178,6 @@ export default function MisPagosPage() {
         <RegistrarModeracion abierta={registrando} onCerrar={() => { setRegistrando(false); setEditando(null); }} onGuardada={() => void cargar()}
           compacta={compacta} hoy={datos.hoy} inicio={datos.inicio} proyectos={datos.registro.proyectos} equipo={datos.registro.equipo}
           recientes={datos.registro.recientes} sesiones={datos.registro.sesiones} editando={editando} yoId={miId} esAdmin={datos.esAdmin} />
-      )}
-      {mirando && lidera && viendo === 'proyectos' && (
-        <p className="mt-4 text-[11px] text-muted-foreground px-1">{primer(nombreMirado)} manda aquí a aprobación lo de los proyectos que lidera.</p>
       )}
     </div>
   );

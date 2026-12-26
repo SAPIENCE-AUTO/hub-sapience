@@ -42,8 +42,8 @@ export function ResumenGrande({ datos, compacta, propia }: { datos: CuentaDePers
         </p>
         <p className="text-[13px] text-white/80 mt-2 leading-snug">
           {aFavor
-            ? (c.saldo > 0 ? `Se paga en el corte del trimestre, el ${fechaLarga(c.trimestre.fin)}.` : 'Vas al día: lo ganado y lo pagado van parejos.')
-            : 'Se te ha pagado más de lo que llevas ganado. No regresas nada: lo que vayas ganando lo cubre.'}
+            ? (c.saldo > 0 ? `Se paga el ${fechaLarga(c.trimestre.fin)}.` : 'Vas al día.')
+            : 'Lo que vayas ganando lo cubre.'}
         </p>
       </div>
       <div className="px-4 py-3.5 space-y-2.5">
@@ -68,19 +68,11 @@ export function ResumenGrande({ datos, compacta, propia }: { datos: CuentaDePers
             </div>
           ) : <p className="text-[11px] text-muted-foreground mt-0.5">Moderaciones, management y otros pagos</p>}
         </div>
-        <Barra etiqueta="Pagado" ayuda={c.fijoDelMes > 0 ? `${propia ? 'Tu' : 'Su'} fijo a cuenta: ${dinero(c.fijoDelMes)} al mes` : `Lo que se ${propia ? 'te' : 'le'} ha pagado a cuenta`} monto={pagadoTotal} tope={tope} color={TEAL} />
-        {c.saldoInicial !== 0 && (
-          <p className="text-[11px] text-muted-foreground">
-            Incluye {c.saldoInicial > 0 ? `${dinero(c.saldoInicial)} a ${propia ? 'tu' : 'su'} favor` : `${dinero(-c.saldoInicial)} adelantados`} de antes de enero de 2027.
-          </p>
-        )}
+        <Barra etiqueta="Pagado" ayuda={c.fijoDelMes > 0 ? `Fijo: ${dinero(c.fijoDelMes)} al mes` : ''} monto={pagadoTotal} tope={tope} color={TEAL} />
+        {c.saldoInicial < 0 && <p className="text-[11px] text-muted-foreground">Incluye {dinero(-c.saldoInicial)} de antes de 2027.</p>}
         {c.otrasMonedas.map((o) => (
           <p key={o.moneda} className="text-xs text-muted-foreground">Además, management en {o.moneda}: <span className="font-semibold text-foreground tabular-nums">{dinero(o.acumulado, o.moneda)}</span> por pagar.</p>
         ))}
-      </div>
-      <div className="px-4 py-2.5 border-t border-border bg-muted/30 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span>Corte de {c.trimestre.etiqueta.charAt(0).toLowerCase() + c.trimestre.etiqueta.slice(1)}: ganado <b className="text-foreground tabular-nums">{dinero(c.trimestre.acumulado)}</b>, pagado <b className="text-foreground tabular-nums">{dinero(c.trimestre.pagado)}</b></span>
-        <span>Nivel: <b className="text-foreground">{datos.persona.nivel ?? 'sin asignar'}</b></span>
       </div>
     </section>
   );
@@ -97,7 +89,7 @@ function Barra({ etiqueta, ayuda, monto, tope, color }: { etiqueta: string; ayud
       <div className="h-2.5 rounded-full bg-muted mt-1 overflow-hidden" role="presentation">
         <div className="h-full rounded-full" style={{ width: `${ancho}%`, background: color }} />
       </div>
-      <p className="text-[11px] text-muted-foreground mt-0.5">{ayuda}</p>
+      {ayuda && <p className="text-[11px] text-muted-foreground mt-0.5">{ayuda}</p>}
     </div>
   );
 }

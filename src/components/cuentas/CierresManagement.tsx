@@ -48,7 +48,7 @@ export function CierresManagement({ porCerrar, cerrados, onHecho }: { porCerrar:
     <div className="space-y-6">
       <section className="space-y-3">
         <p className="text-sm text-muted-foreground">
-          Cierra el management de un proyecto cuando el reparto ya esté bien. Desde ese momento le cuenta a cada persona que lo recibe. Lo de personas externas sigue con orden de compra.
+          Al cerrarlo, le cuenta a cada persona del reparto.
         </p>
         {porCerrar.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">No hay management por cerrar.</div>

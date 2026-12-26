@@ -134,7 +134,7 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
       } else {
         await saveModeracion({ ...entrada, id: modEditada?.id ?? null, nota: nota.trim() || null });
       }
-      toast.success(editando ? 'Corregido' : paraAprobar ? 'Mandado: llega a Ricardo, Luis y Sergio para aprobar' : `Registrada: ya cuenta para ${primer}`);
+      toast.success(editando ? 'Corregido' : paraAprobar ? 'Mandado a aprobación' : `Registrada: ya cuenta para ${primer}`);
       onGuardada();
       onCerrar();
     } catch (e) {
@@ -169,18 +169,12 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
           <SheetTitle className="text-lg">
             {paraAprobar ? (editando ? 'Corregir lo que mandaste' : 'Mandar a aprobación') : editando ? 'Corregir moderación' : 'Registrar moderación'}
           </SheetTitle>
-          {!editando && (
-            <p className="text-xs text-muted-foreground leading-snug">
-              {paraAprobar
-                ? 'Las sesiones del calendario cuentan solas: ahí se pone al moderador de cada una. Aquí mandas lo demás y Ricardo, Luis o Sergio lo aprueban y ponen el monto.'
-                : 'Las sesiones del calendario cuentan solas: ahí se pone al moderador de cada una. Aquí va lo que no vive en el calendario, como comunidades online, preworks o seguimientos.'}
-            </p>
-          )}
+          {!editando && <p className="text-xs text-muted-foreground">Lo que no está en el calendario.</p>}
         </SheetHeader>
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
           {antesDeArrancar && (
             <p className="rounded-xl bg-[#F4C025]/15 border border-[#F4C025]/50 px-3 py-2 text-sm">
-              Esto arranca el 1 de enero de 2027. Las moderaciones de antes se pagan como siempre.
+              Arranca el 1 de enero de 2027.
             </p>
           )}
           {paraAprobar && !editando && (
@@ -337,7 +331,7 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
               {esPago ? '¿Qué hizo?' : `Nota ${tipo === TIPO_A_MANO ? '(qué se moderó)' : '(opcional)'}`}
             </label>
             <Textarea id="mod-nota" value={nota} onChange={(e) => setNota(e.target.value)} rows={esPago ? 3 : 2} maxLength={500}
-              placeholder={esPago ? 'Por ejemplo: produjo las 6 sesiones de la semana. Con esto deciden el monto.' : tipo === TIPO_A_MANO ? 'Por ejemplo: taller creativo con mamás' : 'Algo que deba saber quien moderó'} />
+              placeholder={esPago ? 'Por ejemplo: produjo las 6 sesiones de la semana' : tipo === TIPO_A_MANO ? 'Por ejemplo: taller creativo con mamás' : 'Algo que deba saber quien moderó'} />
           </div>
         </div>
 
@@ -348,7 +342,6 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
                 <span className="text-sm text-muted-foreground min-w-0 truncate">{que}{persona ? ` para ${primer}` : ''}</span>
                 <span className="text-base font-bold shrink-0 text-muted-foreground">Monto por definir</span>
               </div>
-              <p className="text-[11px] text-muted-foreground">Ricardo, Luis o Sergio ponen el monto al aprobarlo.{persona ? ` Cuando lo aprueben, cuenta para ${primer} y le llega un aviso.` : ''}</p>
             </>
           ) : (
             <>
@@ -361,15 +354,15 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
                 </span>
               </div>
               {sinPrecio && !paraAprobar ? (
-                <p className="text-[11px] text-[#DC7A09]">{primer} todavía no tiene precio para esto. Pídele a Ricardo, Luis o Sergio que le pongan nivel o tarifa.</p>
+                <p className="text-[11px] text-[#DC7A09]">{primer} todavía no tiene precio para esto.</p>
               ) : persona && paraAprobar ? (
                 <p className="text-[11px] text-muted-foreground">
                   {total != null
-                    ? `Es el precio de su nivel. Cuenta para ${primer} cuando Ricardo, Luis o Sergio lo aprueban; pueden ajustarlo.`
-                    : `Sin precio todavía: lo ponen Ricardo, Luis o Sergio al aprobarlo.`}
+                    ? 'Precio de su nivel. Cuenta cuando lo aprueben.'
+                    : 'El precio se pone al aprobar.'}
                 </p>
               ) : persona && (
-                <p className="text-[11px] text-muted-foreground">Cuenta para {primer} en cuanto la registras y le llega un aviso.</p>
+                <p className="text-[11px] text-muted-foreground">Cuenta al momento.</p>
               )}
             </>
           )}

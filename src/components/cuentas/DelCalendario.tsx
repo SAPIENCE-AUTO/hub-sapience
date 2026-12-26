@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { CalendarDays, Check, ChevronRight, Clock, Loader2, Mic } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { PLAZOS, TEXTO_PENDIENTE, TEXTO_PLAZO_CORTO, reglaDelDia, type MotivoPendiente } from '@/lib/cuentas/calendario';
+import { TEXTO_PENDIENTE, TEXTO_PLAZO_CORTO, reglaDelDia, type MotivoPendiente } from '@/lib/cuentas/calendario';
 import { redondear as redondearDos } from '@/lib/cuentas/reglas';
 import { ALERTA, EXITO, IconoPago, PELIGRO, TEAL, dinero } from './EstadoDeCuenta';
 import { Inicial } from './RegistrarModeracion';
@@ -18,7 +18,6 @@ const numDia = (iso: string) => new Date(iso).toLocaleDateString('es-MX', { time
 const hora = (iso: string) => new Date(iso).toLocaleTimeString('es-MX', { timeZone: MX, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const fechaCorta = (iso: string) => new Date(iso).toLocaleDateString('es-MX', { timeZone: MX, day: 'numeric', month: 'short' }).replace('.', '');
 const fechaDia = (dia: string) => new Date(`${dia}T12:00:00`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }).replace('.', '');
-const mesDe = (dia: string) => new Date(`${dia}T12:00:00`).toLocaleDateString('es-MX', { month: 'long' });
 const irAlCalendario = (codigo: string) => `/operacion/proyectos/${encodeURIComponent(codigo)}?tab=calendar`;
 
 const COLOR: Record<MotivoPendiente, string> = { 'sin-moderador': ALERTA, 'sin-tipo': ALERTA, 'sin-precio': '#6B7C82', tarde: PELIGRO };
@@ -40,27 +39,6 @@ function CajaDia({ iso }: { iso: string }) {
   );
 }
 
-/** El plazo para poner al moderador, como línea de etapas: la de hoy resaltada. */
-export function LineaDePlazos({ hoy, inicio }: { hoy: string; inicio: string }) {
-  const actual = reglaDelDia(hoy < inicio ? inicio : hoy);
-  return (
-    <ol className="grid grid-cols-3 gap-1.5" aria-label="Plazo para poner al moderador">
-      {PLAZOS.map((p, i) => {
-        const esHoy = p.regla === actual;
-        const ultimo = i === PLAZOS.length - 1;
-        return (
-          <li key={p.desde} className={`rounded-xl px-2.5 py-2 ${esHoy ? 'text-white' : 'bg-muted/60 text-muted-foreground'}`} style={esHoy ? { background: TEAL } : undefined}>
-            <span className={`block text-[10px] font-semibold uppercase tracking-wide ${esHoy ? 'text-[#F4C025]' : ''}`}>
-              {ultimo ? `Desde ${mesDe(p.desde)}` : mesDe(p.desde)}
-            </span>
-            <span className={`block text-[12px] leading-snug mt-0.5 ${esHoy ? 'font-semibold' : ''}`}>{TEXTO_PLAZO_CORTO[p.regla]}</span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
 /** Para quien lidera: las sesiones de sus proyectos que necesitan algo. Tocar una abre el calendario de ese proyecto. */
 export function PendientesDelCalendario({ pendientes, plazoHoy, hoy, inicio, compacta }: {
   pendientes: SesionPendiente[]; plazoHoy: string; hoy: string; inicio: string; compacta: boolean;
@@ -75,13 +53,12 @@ export function PendientesDelCalendario({ pendientes, plazoHoy, hoy, inicio, com
         <div className="flex items-start gap-3">
           <span className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0" style={{ background: `${TEAL}14`, color: TEAL }}><CalendarDays className="w-[18px] h-[18px]" /></span>
           <div className="min-w-0">
-            <h2 className="text-[15px] font-bold leading-tight">Del calendario</h2>
-            <p className="text-xs text-muted-foreground leading-snug mt-0.5">
-              Cada sesión cuenta sola cuando pasa, para quien la moderó. El moderador se pone en el calendario {plazoHoy}; si se pone después, el pago espera visto bueno.
+            <h2 className="text-[15px] font-bold leading-tight">Moderadores del calendario</h2>
+            <p className="text-xs text-muted-foreground leading-snug mt-0.5 flex items-center gap-1">
+              <Clock className="w-3 h-3 shrink-0" /> Plazo: {TEXTO_PLAZO_CORTO[reglaDelDia(hoy < inicio ? inicio : hoy)].toLowerCase()}
             </p>
           </div>
         </div>
-        <LineaDePlazos hoy={hoy} inicio={inicio} />
         {cuantos.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {cuantos.map(([m, n]) => (
@@ -95,7 +72,7 @@ export function PendientesDelCalendario({ pendientes, plazoHoy, hoy, inicio, com
       {ordenadas.length === 0 ? (
         <div className="flex items-center gap-2.5 px-4 py-3 border-t border-border">
           <span className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-white" style={{ background: EXITO }}><Check className="w-4 h-4" /></span>
-          <p className="text-sm">Todas las sesiones de {compacta ? 'tus proyectos' : 'los proyectos que lideras'} tienen moderador y dinámica.</p>
+          <p className="text-sm">Todas tienen moderador.</p>
         </div>
       ) : (
         <div className="divide-y divide-border border-t border-border">
@@ -131,9 +108,9 @@ export function PendientesDelCalendario({ pendientes, plazoHoy, hoy, inicio, com
 export function EnEsperaYProximas({ enEspera, proximas, propia }: { enEspera: EnEspera[]; proximas: ProximaSesion[]; propia: boolean }) {
   if (enEspera.length === 0 && proximas.length === 0) return null;
   const explica = (m: EnEspera) => {
-    if (m.motivo === 'tarde') return 'El moderador se puso tarde en el calendario.';
-    if (m.origen === 'pago') return m.nota ?? 'Lo mandó quien lidera el proyecto.';
-    return 'La mandó quien lidera el proyecto.';
+    if (m.motivo === 'tarde') return 'moderador puesto tarde';
+    if (m.origen === 'pago') return m.nota ?? null;
+    return null;
   };
   return (
     <div className="space-y-4">
@@ -149,7 +126,7 @@ export function EnEsperaYProximas({ enEspera, proximas, propia }: { enEspera: En
                 </span>
                 <span className="flex-1 min-w-0">
                   <span className="block text-sm font-semibold truncate">{[m.titulo, m.codigo].filter(Boolean).join(', ')}</span>
-                  <span className="block text-[11px] text-muted-foreground line-clamp-2">{fechaDia(m.fecha)}. {explica(m)}</span>
+                  <span className="block text-[11px] text-muted-foreground line-clamp-2">{[fechaDia(m.fecha), explica(m)].filter(Boolean).join(', ')}</span>
                 </span>
                 <span className="text-right shrink-0 leading-tight">
                   <span className="block text-sm font-bold tabular-nums text-muted-foreground">{m.monto != null ? dinero(m.monto) : 'Por definir'}</span>
@@ -158,9 +135,6 @@ export function EnEsperaYProximas({ enEspera, proximas, propia }: { enEspera: En
               </div>
             ))}
           </div>
-          <p className="text-[11px] text-muted-foreground mt-1.5 px-1">
-            Cuenta cuando Ricardo, Luis o Sergio {propia ? 'lo aprueban; te' : 'lo aprueban; le'} llega un aviso. Si no se aprueba, no se paga.
-          </p>
         </section>
       )}
       {proximas.length > 0 && (
@@ -216,7 +190,7 @@ export function PorAprobarLista({ lista, yoId, onResolver }: { lista: PorAprobar
     return (
       <div className="rounded-2xl border border-dashed border-border p-6 text-center space-y-2">
         <span className="mx-auto w-10 h-10 rounded-full flex items-center justify-center text-white" style={{ background: EXITO }}><Check className="w-5 h-5" /></span>
-        <p className="text-sm text-muted-foreground">No hay nada esperando. Aquí llega lo que mandan quienes lideran proyectos y las sesiones con el moderador puesto tarde.</p>
+        <p className="text-sm text-muted-foreground">No hay nada esperando.</p>
       </div>
     );
   }
@@ -232,9 +206,6 @@ export function PorAprobarLista({ lista, yoId, onResolver }: { lista: PorAprobar
           </span>
         ))}
       </div>
-      <p className="text-xs text-muted-foreground px-1">
-        Si lo apruebas, cuenta en la cuenta de esa persona con el monto que quede aquí; si no, no se paga. En los dos casos le llega un aviso.
-      </p>
       <div className="rounded-2xl border border-border bg-card divide-y divide-border overflow-hidden">
         {lista.map((m) => {
           const esPago = m.origen === 'pago';
@@ -273,7 +244,7 @@ export function PorAprobarLista({ lista, yoId, onResolver }: { lista: PorAprobar
                 </div>
               )}
               {mia ? (
-                <p className="text-xs text-muted-foreground">Es tuyo: lo aprueba alguien más de Ricardo, Luis o Sergio.</p>
+                <p className="text-xs text-muted-foreground">Es tuyo: lo aprueba alguien más.</p>
               ) : (
                 <>
                   {editable && (

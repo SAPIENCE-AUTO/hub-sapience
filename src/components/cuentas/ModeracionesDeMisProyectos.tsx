@@ -67,17 +67,12 @@ export function ModeracionesDeMisProyectos({ lista, pedidos, hoy, onAbrir, soloM
             <br />{personasMes} {personasMes === 1 ? 'persona' : 'personas'} este mes
           </p>
         </div>
-        <p className="text-[13px] text-white/80 mt-2.5 leading-snug">
-          {esAdmin
-            ? 'Las del calendario cuentan solas cuando pasa la sesión. Lo que registras aquí cuenta al momento; lo que mandan quienes lideran llega a «Por aprobar».'
-            : `Las sesiones del calendario de ${cuantosProyectos === 1 ? 'tu proyecto' : `tus ${cuantosProyectos} proyectos`} cuentan solas cuando pasan. Lo demás lo mandas a aprobación y Ricardo, Luis o Sergio ponen el monto.`}
-        </p>
       </section>
 
       {porDia.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border p-6 text-center">
           <span className="mx-auto mb-2 w-11 h-11 rounded-full flex items-center justify-center" style={{ background: `${ORO}33`, color: TEAL }}><Mic className="w-5 h-5" /></span>
-          <p className="text-sm text-muted-foreground">Todavía no hay nada de los últimos 90 días.</p>
+          <p className="text-sm text-muted-foreground">Nada en los últimos 90 días.</p>
         </div>
       ) : porDia.map((g) => (
         <div key={g.fecha}>

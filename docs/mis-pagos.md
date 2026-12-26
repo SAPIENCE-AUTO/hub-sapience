@@ -28,6 +28,9 @@ Decisiones de Sergio (25-dic-2026):
 - **Lo de antes de enero de 2027** entra como un saldo inicial por persona («se le debía» o «llevaba adelantado»).
 - **Es para todo el equipo** («mejor para todos de una vez para no arreglar después»): todos ven su nómina y sus pagos adicionales; quien
   lidera proyectos ve además «Revisar y mandar», donde ve lo que falta en sus calendarios y manda lo demás a aprobación.
+- **Poco texto en pantalla** (Sergio, 26-dic-2026: «Trae mucho texto no? Incluso cosas que platicamos aquí que ni al caso que vean los
+  usuarios»): las reglas viven en esta guía, no en las pantallas. Cada persona ve cifras, estados y el plazo de hoy; nada de quién decide qué,
+  las etapas del plazo, el nivel ni el corte del trimestre.
 - **El orden de «Mis pagos»** (Sergio: «primero va nómina, después mis pagos adicionales y luego lo que tienen que revisar y mandar al
   aprobacion»): Nómina, Pagos adicionales y, a quien lidera proyectos, Revisar y mandar. Abre en Nómina; los avisos traen `?ver=nomina`
   o `?ver=extras`.
@@ -69,8 +72,8 @@ moderaciones a haberlas registrado en tiempo, pues se van a disciplinar a irlo l
   se guarda al guardar la celda (`moderador_asignaciones`); volver a poner a la misma persona no la cambia.
 - **Si se puso tarde, espera visto bueno**: queda «Por validar», no cuenta y quien moderó lo ve en «Esperando visto bueno». Ricardo,
   Luis o Sergio la aprueban o no en «Pagos del equipo», pestaña «Por aprobar»; nadie la suya. A quien moderó le llega un aviso en los dos casos.
-- **Quien lidera** ve en «Revisar y mandar», bloque «Del calendario», las sesiones de sus proyectos que necesitan algo (sin moderador, sin
-  dinámica, sin precio, esperando visto bueno), con la línea de etapas del plazo; tocar una abre el calendario de ese proyecto. Arriba de
+- **Quien lidera** ve en «Revisar y mandar», bloque «Moderadores del calendario», las sesiones de sus proyectos que necesitan algo (sin moderador, sin
+  dinámica, sin precio, esperando visto bueno), con el plazo que corre hoy (las etapas no se enseñan); tocar una abre el calendario de ese proyecto. Arriba de
   cada calendario sale una franja con cuántas sesiones no tienen moderador (del último mes y de los próximos 7 días). Además, cada día a
   las 10 de la mañana le llega un aviso al celular si mañana hay sesiones suyas sin moderador (`server/moderadoresAvisosProgramados.ts`,
   solo en Render; `MODERADORES_AVISOS=off` lo apaga).

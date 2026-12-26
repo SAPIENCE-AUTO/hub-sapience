@@ -64,7 +64,6 @@ export function MiNomina({ userId, compacta, propia }: { userId?: string | null;
       <div className="rounded-2xl border border-dashed border-border p-6 text-center space-y-2">
         <ReceiptText className="w-8 h-8 mx-auto text-muted-foreground" />
         <p className="font-semibold">{propia ? 'Aquí van a aparecer tus recibos de nómina' : 'Todavía no tiene recibos de nómina'}</p>
-        <p className="text-sm text-muted-foreground">Cada quincena, con cuánto {propia ? 'te depositaron' : 'se le depositó'}, el desglose y el PDF y el XML para bajar.</p>
       </div>
     );
   }
