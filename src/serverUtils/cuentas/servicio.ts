@@ -312,10 +312,12 @@ const YA_RESUELTA = 'Eso ya lo aprobaron (o no): si hay que corregirlo, pídesel
  * nivel de esa persona ya puesto (en «Otro», sin precio) y cuenta cuando Ricardo, Luis o Sergio la aprueban (pueden cambiar el precio). Si la
  * registran ellos, cuenta en ese momento. Mientras espera, quien la mandó la puede corregir o borrar.
  */
-export async function guardarModeracion(quien: { id: string; esAdmin: boolean }, entrada: EntradaModeracion & { id?: string | null }, db: Consulta = pool): Promise<{ id: string }> {
+export async function guardarModeracion(quien: { id: string; esAdmin: boolean }, entrada: EntradaModeracion & { id?: string | null; paraAprobar?: boolean }, db: Consulta = pool): Promise<{ id: string }> {
   await exigirTablas(db);
   const nota = entrada.nota?.trim() || null;
-  const paraAprobar = !quien.esAdmin;
+  // Quien lidera siempre manda a aprobación; Ricardo, Luis o Sergio registran directo o, si lo eligen, también la mandan (Sergio, 26-dic-2026:
+  // «quiero probarlo con mi mail normal»).
+  const paraAprobar = !quien.esAdmin || entrada.paraAprobar === true;
   const error = errorDeModeracion({ ...entrada, nota, precio: entrada.precio ?? null }, hoyEnMexico(), paraAprobar);
   if (error) throw new ZiteError({ code: 'BAD_REQUEST', message: error });
   const proyecto = (await db.query(`select id, trim(project_code) as codigo, lider_id from projects where id = $1`, [entrada.projectId])).rows[0];

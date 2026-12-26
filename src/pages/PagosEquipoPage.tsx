@@ -301,7 +301,7 @@ export default function PagosEquipoPage() {
       </Sheet>
 
       {datos && !datos.sinTablas && (
-        <AgregarPago abierta={!!pagando} onCerrar={() => setPagando(null)} compacta={compacta} hoy={datos.hoy} inicio={datos.inicio}
+        <AgregarPago abierta={!!pagando} onCerrar={() => setPagando(null)} compacta={compacta} hoy={datos.hoy} inicio={datos.registroDesde ?? datos.inicio}
           personas={personasParaPagar} proyectos={datos.proyectos ?? []} yoId={datos.yoId} paraQuien={pagando?.paraQuien ?? null} editando={pagando?.editando ?? null}
           onGuardado={() => { void cargar(); setVuelta((v) => v + 1); }} />
       )}

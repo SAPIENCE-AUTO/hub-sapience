@@ -21,6 +21,8 @@ export default createEndpoint({
     cantidad: z.number(),
     precio: z.number().nullable().optional(),
     nota: z.string().max(MAX_NOTA + 50).nullable().optional(),
+    /** Solo Ricardo, Luis o Sergio: mandarla a aprobación en vez de registrarla directo. */
+    paraAprobar: z.boolean().optional(),
   }),
   outputSchema: z.object({ id: z.string() }),
   execute: async ({ input, context }) => guardarModeracion(quienEs(context), input),

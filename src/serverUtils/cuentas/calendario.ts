@@ -3,7 +3,7 @@
 // `moderaciones`, con `event_id`), con el precio de su nivel fijo desde ese momento. Si el moderador se puso a tiempo cuenta sola; si no, queda
 // «Por validar» hasta que Ricardo, Luis o Sergio la aprueben. Las reglas puras están en src/lib/cuentas/calendario.ts. Ver docs/mis-pagos.md.
 import { pool } from '../../../server/compat';
-import { INICIO_CUENTAS, redondear, soloQuienPuedeEntrar, type Tarifa } from '../../lib/cuentas/reglas';
+import { REGISTRO_DESDE, redondear, soloQuienPuedeEntrar, type Tarifa } from '../../lib/cuentas/reglas';
 import {
   COLUMNA_MODERADOR, aTiempo, diaEnMexico, limiteParaModerador, sinPago, tipoDeDinamica, yaPaso, type MotivoPendiente,
 } from '../../lib/cuentas/calendario';
@@ -19,7 +19,7 @@ const UUID = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 const esUuid = (s: string | null | undefined) => !!s && new RegExp(UUID, 'i').test(s.trim());
 const NOMBRE = (t: string) => `nullif(trim(coalesce(${t}.first_name, '') || ' ' || coalesce(${t}.last_name, '')), '')`;
 const DIA = 24 * 3600_000;
-const inicioDeCuentas = () => new Date(`${INICIO_CUENTAS}T00:00:00-06:00`);
+const inicioDeCuentas = () => new Date(`${REGISTRO_DESDE}T00:00:00-06:00`);
 
 export async function hayTablasCalendario(db: Consulta = pool): Promise<boolean> {
   const r = await db.query(`select (to_regclass('public.moderador_asignaciones') is not null and exists (
@@ -295,7 +295,7 @@ export async function haySesionesEseDia(codigo: string, dia: string, db: Consult
 export async function avisarSinModerador(ahoraMx: Date = ahora(), db: Consulta = pool): Promise<number> {
   if (!(await hayTablasCalendario(db))) return 0;
   const manana = diaEnMexico(new Date(ahoraMx.getTime() + DIA));
-  if (manana < INICIO_CUENTAS) return 0;
+  if (manana < REGISTRO_DESDE) return 0;
   const sesiones = (await leerSesiones(db, { desde: new Date(`${manana}T00:00:00-06:00`), hasta: new Date(`${manana}T23:59:59.999-06:00`) }))
     .filter((s) => !s.moderadorId && !sinPago(s.estado) && s.liderId);
   const porLider = new Map<string, SesionDelCalendario[]>();

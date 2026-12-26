@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { createEndpoint } from '../../server/compat';
-import { INICIO_CUENTAS, TIPOS, TIPOS_PAGO } from '../lib/cuentas/reglas';
+import { INICIO_CUENTAS, REGISTRO_DESDE, TIPOS, TIPOS_PAGO } from '../lib/cuentas/reglas';
 import { EquipoSchema, PorAprobarSchema } from '../serverUtils/cuentas/esquemas';
 import { sincronizarSinTronar } from '../serverUtils/cuentas/calendario';
 import { porAprobar as leerPorAprobar } from '../serverUtils/cuentas/aprobaciones';
@@ -18,13 +18,13 @@ export default createEndpoint({
   description: 'Pagos del equipo: cuentas de todos, pagos directos, management por cerrar y tarifas',
   inputSchema: z.object({}),
   outputSchema: z.object({
-    sinTablas: z.boolean(), hoy: z.string(), inicio: z.string(), tipos: z.array(z.string()), tiposPago: z.array(z.string()), yoId: z.string(),
+    sinTablas: z.boolean(), hoy: z.string(), inicio: z.string(), registroDesde: z.string(), tipos: z.array(z.string()), tiposPago: z.array(z.string()), yoId: z.string(),
     porAprobar: z.array(PorAprobarSchema).optional(),
   }).merge(EquipoSchema.partial()),
   execute: async ({ context }) => {
     exigirAdminCuentas(context);
     const yo = quienEs(context);
-    const base = { hoy: hoyEnMexico(), inicio: INICIO_CUENTAS, tipos: [...TIPOS], tiposPago: [...TIPOS_PAGO], yoId: yo.id };
+    const base = { hoy: hoyEnMexico(), inicio: INICIO_CUENTAS, registroDesde: REGISTRO_DESDE, tipos: [...TIPOS], tiposPago: [...TIPOS_PAGO], yoId: yo.id };
     if (!(await hayTablasCuentas())) return { ...base, sinTablas: true };
     await sincronizarSinTronar();
     const [{ filas, usuarios }, pagos, niveles, { porCerrar, cerrados }, proyectos, porAprobar] = await Promise.all([

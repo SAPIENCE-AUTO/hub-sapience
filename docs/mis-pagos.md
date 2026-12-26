@@ -1,6 +1,6 @@
 # Mis pagos y Pagos del equipo
 
-Guía viva de la nómina de cada persona y de su cuenta de pagos adicionales: moderaciones, management y otros pagos (dic 2026, arranca el **1 de enero de 2027**).
+Guía viva de la nómina de cada persona y de su cuenta de pagos adicionales: moderaciones, management y otros pagos (dic 2026; la cuenta arranca el **1 de enero de 2027** y se puede registrar desde el **26 de diciembre de 2026**).
 
 ## Para qué es
 
@@ -26,6 +26,11 @@ Decisiones de Sergio (25-dic-2026):
   sigue en su cuenta y lo que vaya ganando lo cubre.
 - **Las personas externas siguen con orden de compra.** Aquí solo está el equipo.
 - **Lo de antes de enero de 2027** entra como un saldo inicial por persona («se le debía» o «llevaba adelantado»).
+- **Funciona desde el 26 de diciembre de 2026** (Sergio, 26-dic-2026: «el 1 de enero es simbólico... debería funcionar desde ahora porque
+  necesito hacer pruebas»; eligió «En todos los proyectos desde hoy»). Desde ese día se aceptan fechas al registrar y mandar a aprobación, y
+  cuentan las sesiones del calendario (`REGISTRO_DESDE` en `src/lib/cuentas/reglas.ts`). Los fijos, el saldo inicial y el primer corte siguen
+  con el 1 de enero (`INICIO_CUENTAS`). Abrirlo a la gente no pasa solo: lo decide Sergio («Lo abro cuando yo diga»). **Antes de abrirlo,
+  borrar lo que se haya registrado para probar.**
 - **Es para todo el equipo** («mejor para todos de una vez para no arreglar después»): todos ven su nómina y sus pagos adicionales; quien
   lidera proyectos ve además «Revisar y mandar», donde ve lo que falta en sus calendarios y manda lo demás a aprobación.
 - **Poco texto en pantalla** (Sergio, 26-dic-2026: «Trae mucho texto no? Incluso cosas que platicamos aquí que ni al caso que vean los
@@ -50,7 +55,9 @@ y ya yo les pongo el monto cuando me llegue». Eligió que las moderaciones a ma
 - **Lo aprueban Ricardo, Luis o Sergio** en «Pagos del equipo», pestaña «Por aprobar», junto con las sesiones del calendario puestas tarde.
   Les llega un aviso al celular que abre esa pestaña. En un pago escriben el monto; en una moderación mandada pueden cambiar el precio de cada
   una; en las del calendario el precio ya está fijo. «No pagar» la deja fuera. Nadie aprueba lo suyo. A quien le toca le llega un aviso.
-- **Ricardo, Luis o Sergio** siguen registrando moderaciones directo (cuentan al momento) y metiendo pagos directo en «Otros pagos».
+- **Ricardo, Luis o Sergio** siguen registrando moderaciones directo (cuentan al momento) y metiendo pagos directo en «Otros pagos». En su
+  ventana eligen «Registrar» o «Mandar a aprobación» (Sergio, 26-dic-2026: «quiero probarlo con mi mail normal»); si la mandan, se aprueba
+  igual que la de un líder. A quien la manda no le llega el aviso de su propio envío.
 
 ## Moderaciones desde el calendario
 
@@ -179,7 +186,7 @@ Nómina: `nomina_personas` (de quién es cada RFC) y `nomina_recibos` (uno por f
 
 ## Pruebas
 
-`server/scripts/test-mis-pagos.ts`: 30 pruebas (reglas puras y endpoints de punta a punta contra PGlite con el esquema real: quién manda, lo que espera visto bueno, aprobar con precio o monto, «No pagar», nadie aprueba lo suyo, precios, otros pagos, fijos, management para todo el equipo; datos inventados).
+`server/scripts/test-mis-pagos.ts`: 31 pruebas (reglas puras y endpoints de punta a punta contra PGlite con el esquema real: quién manda, lo que espera visto bueno, aprobar con precio o monto, «No pagar», nadie aprueba lo suyo, precios, otros pagos, fijos, management para todo el equipo; datos inventados).
 `server/scripts/test-moderador-calendario.ts`: 16 pruebas (tipo de dinámica, plazos por etapa, la hora al guardar la celda, que cuente sola,
 cancelada, sin precio, puesta tarde y su visto bueno, nadie aprueba la suya, cambio de moderador, bloqueo a mano, aviso al líder, cambio de
 nombre solo en calendarios; datos inventados).

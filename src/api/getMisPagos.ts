@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { createEndpoint, ZiteError } from '../../server/compat';
-import { ADMIN_CUENTAS, INICIO_CUENTAS, TIPOS, TIPOS_PAGO } from '../lib/cuentas/reglas';
+import { ADMIN_CUENTAS, REGISTRO_DESDE, TIPOS, TIPOS_PAGO } from '../lib/cuentas/reglas';
 import {
   cuentaDe, equipoParaRegistrar, hayTablasCuentas, hoyEnMexico, moderacionesDeMisProyectos, pedidosDeMisProyectos, personasParaVerComo,
   proyectosParaRegistrar, quienEs, sesionesDelCalendario,
@@ -51,8 +51,8 @@ export default createEndpoint({
     const esYo = userId === yo.id;
     if (!esYo && !yo.esAdmin) throw new ZiteError({ code: 'FORBIDDEN', message: 'Solo puedes ver tu propia cuenta.' });
     const hoy = hoyEnMexico();
-    const plazo = { hoy: TEXTO_PLAZO[reglaDelDia(hoy < INICIO_CUENTAS ? INICIO_CUENTAS : hoy)], etapas: PLAZOS.map((p) => ({ desde: p.desde, texto: TEXTO_PLAZO[p.regla] })) };
-    const base = { hoy, inicio: INICIO_CUENTAS, esAdmin: yo.esAdmin, esYo, tipos: [...TIPOS], tiposPago: [...TIPOS_PAGO], plazo };
+    const plazo = { hoy: TEXTO_PLAZO[reglaDelDia(hoy < REGISTRO_DESDE ? REGISTRO_DESDE : hoy)], etapas: PLAZOS.map((p) => ({ desde: p.desde, texto: TEXTO_PLAZO[p.regla] })) };
+    const base = { hoy, inicio: REGISTRO_DESDE, esAdmin: yo.esAdmin, esYo, tipos: [...TIPOS], tiposPago: [...TIPOS_PAGO], plazo };
     const sinRegistro = { proyectos: [], equipo: [], recientes: [], sesiones: [], pendientes: [], pedidos: [] };
     if (!(await hayTablasCuentas())) return { ...base, sinTablas: true, cuenta: null, registro: sinRegistro, personas: [] };
     const personas = yo.esAdmin ? await personasParaVerComo() : [];

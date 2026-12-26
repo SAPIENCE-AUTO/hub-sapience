@@ -84,6 +84,8 @@ export interface PagosEquipo {
   sinTablas: boolean;
   hoy: string;
   inicio: string;
+  /** Desde qué día se aceptan fechas al registrar (los fijos siguen con `inicio`). */
+  registroDesde?: string;
   tipos: string[];
   tiposPago: string[];
   yoId: string;

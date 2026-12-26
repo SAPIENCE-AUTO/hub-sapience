@@ -11,7 +11,7 @@ import { pool } from '../compat';
 import { ZiteError } from '../compat/errors';
 import { DATE_OID, NUMERIC_OID, TIMESTAMPTZ_OID, parseDate, parseNumeric, parseTimestamptz } from '../compat/datetimeParsers';
 import {
-  CUENTAS_SOLO_PARA, INICIO_CUENTAS, _fijarSoloParaPruebas, calcularCuenta, esAdminCuentas, soloQuienPuedeEntrar, cuantasDe, errorDeModeracion, errorDePago, errorDePedido, fijoDelMes,
+  CUENTAS_SOLO_PARA, INICIO_CUENTAS, REGISTRO_DESDE, _fijarSoloParaPruebas, calcularCuenta, esAdminCuentas, soloQuienPuedeEntrar, cuantasDe, errorDeModeracion, errorDePago, errorDePedido, fijoDelMes,
   mesesEntre, personasDelCierre, precioDe, puedeRegistrar, trimestreDe, type DatosCuenta, type ModeracionCuenta,
 } from '../../src/lib/cuentas/reglas';
 import { _fijarHoy } from '../../src/serverUtils/cuentas/servicio';
@@ -65,7 +65,8 @@ await prueba('qué se puede registrar', () => {
   const hoy = '2027-01-20';
   assert.equal(errorDeModeracion(ok, hoy), null);
   assert.match(errorDeModeracion({ ...ok, userId: '' }, hoy)!, /quién moderó/);
-  assert.match(errorDeModeracion({ ...ok, fecha: '2026-12-30' }, hoy)!, /1 de enero de 2027/);
+  assert.match(errorDeModeracion({ ...ok, fecha: '2026-12-20' }, hoy)!, /26 de diciembre de 2026/);
+  assert.equal(errorDeModeracion({ ...ok, fecha: '2026-12-27' }, hoy), null);
   assert.match(errorDeModeracion({ ...ok, fecha: '2027-01-21' }, hoy)!, /después de hoy/);
   assert.match(errorDeModeracion({ ...ok, fecha: '2027-02-30' }, hoy)!, /fecha/);
   assert.match(errorDeModeracion({ ...ok, tipo: 'Karaoke' }, hoy)!, /tipo/);
@@ -101,7 +102,7 @@ await prueba('qué pago directo se puede meter', () => {
   assert.equal(errorDePago(ok, hoy), null);
   assert.match(errorDePago({ ...ok, userId: '' }, hoy)!, /a quién/);
   assert.match(errorDePago({ ...ok, tipo: 'Regalo' }, hoy)!, /tipo/);
-  assert.match(errorDePago({ ...ok, fecha: '2026-12-31' }, hoy)!, /saldo inicial/);
+  assert.match(errorDePago({ ...ok, fecha: '2026-12-20' }, hoy)!, /saldo inicial/);
   assert.match(errorDePago({ ...ok, fecha: '2027-01-21' }, hoy)!, /después de hoy/);
   assert.match(errorDePago({ ...ok, monto: 0 }, hoy)!, /monto/);
   assert.match(errorDePago({ ...ok, monto: 10.555 }, hoy)!, /decimales/);
@@ -116,6 +117,7 @@ await prueba('qué pago se puede mandar a aprobación: sin monto, con proyecto y
   assert.match(errorDePedido({ ...ok, tipo: 'Regalo' }, hoy)!, /tipo/);
   assert.match(errorDePedido({ ...ok, nota: ' ' }, hoy)!, /qué hizo/);
   assert.match(errorDePedido({ ...ok, fecha: '2027-01-21' }, hoy)!, /después de hoy/);
+  assert.match(errorDePedido({ ...ok, fecha: '2026-12-20' }, hoy)!, /26 de diciembre de 2026/);
 });
 
 const mod = (id: string, extra: Partial<ModeracionCuenta>): ModeracionCuenta => ({
@@ -303,7 +305,7 @@ await prueba('niveles y tarifas: solo Ricardo, Luis o Sergio', async () => {
 });
 let modAna = '';
 await prueba('el líder manda la moderación de Ana: espera visto bueno con el precio de su nivel; al aprobarla cuenta', async () => {
-  await assert.rejects(() => registrar(comoBeto, { userId: ana, projectId: alfa, fecha: '2026-12-15' }), rechazadoPor('BAD_REQUEST', /enero de 2027/));
+  await assert.rejects(() => registrar(comoBeto, { userId: ana, projectId: alfa, fecha: '2026-12-15' }), rechazadoPor('BAD_REQUEST', /26 de diciembre de 2026/));
   modAna = await registrar(comoBeto, { userId: ana, projectId: alfa, cantidad: 2 });
   let ca: any = await getMisPagos.run({}, comoAna);
   assert.equal(ca.cuenta.cuenta.acumulado, 0);
@@ -521,6 +523,20 @@ await prueba('moderación mandada sin precio: el precio de cada una se pone al a
   await resolvePorAprobarCuenta.run({ origen: 'moderacion', id: m2, aprobar: false }, comoSergio);
   assert.equal(await ganado(comoAna), 17800 + 4500 + 3000);
 });
+await prueba('Ricardo, Luis o Sergio también pueden mandar a aprobación en vez de registrar directo', async () => {
+  // Ana no tiene nivel (desde «borrar un nivel»): directo no se puede sin precio; mandada, sí, y el precio se pone al aprobar.
+  await assert.rejects(() => registrar(comoSergio, { userId: ana, projectId: alfa, fecha: '2027-01-18', tipo: 'Seguimiento', cantidad: 2 }), rechazadoPor('BAD_REQUEST', /precio/));
+  const m = ((await saveModeracion.run({ userId: ana, projectId: alfa, fecha: '2027-01-18', tipo: 'Seguimiento', cantidad: 2, paraAprobar: true }, comoSergio)) as any).id;
+  const pa = ((await getPagosEquipo.run({}, comoSergio)) as any).porAprobar.find((x: any) => x.id === m);
+  assert.deepEqual([pa.origen, pa.mandadoPor, pa.precio], ['moderacion', 'Sergio Prueba', null]);
+  assert.equal(await ganado(comoAna), 17800 + 4500 + 3000);
+  await resolvePorAprobarCuenta.run({ origen: 'moderacion', id: m, aprobar: true, precio: 200 }, comoSergio);
+  assert.equal(await ganado(comoAna), 17800 + 4500 + 3000 + 400);
+  // Quien lidera no se brinca la aprobación aunque lo pida al revés.
+  const m2 = ((await saveModeracion.run({ userId: ana, projectId: alfa, fecha: '2027-01-18', tipo: 'Seguimiento', cantidad: 1, paraAprobar: false }, comoBeto)) as any).id;
+  assert.ok(((await getPagosEquipo.run({}, comoSergio)) as any).porAprobar.some((x: any) => x.id === m2));
+  await deleteModeracion.run({ id: m2 }, comoBeto);
+});
 await prueba('con el candado puesto: nadie más entra, ni por la dirección', async () => {
   _fijarSoloParaPruebas(['sergio@sapience.com.mx']);
   try {
@@ -534,7 +550,10 @@ await prueba('con el candado puesto: nadie más entra, ni por la dirección', as
     _fijarSoloParaPruebas(null);
   }
 });
-await prueba('INICIO_CUENTAS es el 1 de enero de 2027', () => assert.equal(INICIO_CUENTAS, '2027-01-01'));
+await prueba('INICIO_CUENTAS es el 1 de enero de 2027 y se registra desde el 26 de diciembre de 2026', () => {
+  assert.equal(INICIO_CUENTAS, '2027-01-01');
+  assert.equal(REGISTRO_DESDE, '2026-12-26');
+});
 
 console.log(`\n${n - fallas}/${n} pruebas pasan`);
 if (fallas) process.exit(1);

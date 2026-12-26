@@ -39,6 +39,8 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
   const modEditada = editando && 'moderacion' in editando ? editando.moderacion : null;
   const pedidoEditado = editando && 'pedido' in editando ? editando.pedido : null;
   const [que, setQue] = useState<string>(MODERACION);
+  // Ricardo, Luis o Sergio eligen si lo registran directo o también lo mandan a aprobación.
+  const [mandar, setMandar] = useState(false);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [buscar, setBuscar] = useState('');
   const [userId, setUserId] = useState<string | null>(null);
@@ -53,6 +55,7 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
 
   useEffect(() => {
     if (!abierta) return;
+    setMandar(false);
     if (modEditada) {
       setQue(MODERACION);
       setProjectId(modEditada.projectId);
@@ -108,8 +111,9 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
     return q ? elegibles.filter((p) => sinAcentos(p.nombre).includes(q)).slice(0, 8) : [];
   }, [buscarPersona, elegibles]);
 
-  // Quien lidera manda a aprobación (el precio de «Otro» y el monto de los pagos los ponen al aprobar); Ricardo, Luis o Sergio registran directo.
-  const paraAprobar = !esAdmin;
+  // Quien lidera manda a aprobación (el precio de «Otro» y el monto de los pagos los ponen al aprobar); Ricardo, Luis o Sergio registran directo
+  // o, si lo eligen, también lo mandan.
+  const paraAprobar = !esAdmin || mandar || !!pedidoEditado;
   const esPago = que !== MODERACION;
   const n = Number(cantidad.replace(',', '.'));
   const precioEscrito = tipo === TIPO_A_MANO && !paraAprobar;
@@ -132,7 +136,7 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
       if (esPago) {
         await savePedidoPago({ id: pedidoEditado?.id ?? null, userId, projectId, fecha, tipo: que, nota: nota.trim() || null });
       } else {
-        await saveModeracion({ ...entrada, id: modEditada?.id ?? null, nota: nota.trim() || null });
+        await saveModeracion({ ...entrada, id: modEditada?.id ?? null, nota: nota.trim() || null, ...(esAdmin && mandar ? { paraAprobar: true } : {}) });
       }
       toast.success(editando ? 'Corregido' : paraAprobar ? 'Mandado a aprobación' : `Registrada: ya cuenta para ${primer}`);
       onGuardada();
@@ -172,6 +176,17 @@ export function RegistrarModeracion({ abierta, onCerrar, onGuardada, compacta, h
           {!editando && <p className="text-xs text-muted-foreground">Lo que no está en el calendario.</p>}
         </SheetHeader>
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
+          {esAdmin && !editando && (
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1" role="tablist" aria-label="Registrar o mandar">
+              {([[false, 'Registrar'], [true, 'Mandar a aprobación']] as const).map(([v, t]) => (
+                <button key={t} role="tab" aria-selected={mandar === v} onClick={() => { setMandar(v); if (!v) setQue(MODERACION); }}
+                  className={`rounded-lg px-2 py-2 text-sm font-semibold leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    mandar === v ? 'bg-card shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+                  {t}
+                </button>
+              ))}
+            </div>
+          )}
           {antesDeArrancar && (
             <p className="rounded-xl bg-[#F4C025]/15 border border-[#F4C025]/50 px-3 py-2 text-sm">
               Arranca el 1 de enero de 2027.

@@ -11,6 +11,13 @@
 // - Arranca en enero de 2027. Lo de antes va en el saldo inicial de cada quien. Los externos siguen con orden de compra.
 
 export const INICIO_CUENTAS = '2027-01-01';
+/**
+ * Desde qué día se registra, se manda a aprobación y cuentan las sesiones del calendario. Sergio, 26-dic-2026: «el 1 de enero es simbólico...
+ * debería funcionar desde ahora porque necesito hacer pruebas», y eligió «En todos los proyectos desde hoy». Los fijos, el saldo inicial y el
+ * primer corte siguen con INICIO_CUENTAS. Lo que se registre antes de abrirlo a la gente se borra antes de abrirlo (docs/mis-pagos.md).
+ */
+export const REGISTRO_DESDE = '2026-12-26';
+const REGISTRO_DESDE_TEXTO = '26 de diciembre de 2026';
 
 /** Ven las cuentas de todos, configuran niveles, fijos y tarifas, cierran el management, capturan pagos directos y registran moderaciones sin líder. */
 export const ADMIN_CUENTAS: readonly string[] = ['sergio@sapience.com.mx', 'luis@sapience.com.mx', 'ricardo.romero@sapience.com.mx'];
@@ -128,7 +135,7 @@ export function errorDeModeracion(e: EntradaModeracion, hoy: string, paraAprobar
   if (!e.userId) return 'Elige quién moderó.';
   if (!e.projectId) return 'Elige el proyecto.';
   if (!esFecha(e.fecha)) return 'Pon la fecha en que se moderó.';
-  if (e.fecha < INICIO_CUENTAS) return 'Las moderaciones se registran a partir del 1 de enero de 2027. Las de antes se pagan como siempre.';
+  if (e.fecha < REGISTRO_DESDE) return `Las moderaciones se registran a partir del ${REGISTRO_DESDE_TEXTO}. Las de antes se pagan como siempre.`;
   if (e.fecha > hoy) return 'La fecha no puede ser después de hoy: registra la moderación cuando ya se hizo.';
   if (!esTipo(e.tipo)) return 'Elige qué tipo de dinámica se moderó.';
   if (!Number.isFinite(e.cantidad) || e.cantidad <= 0) return 'Pon cuántas se moderaron.';
@@ -169,7 +176,7 @@ export function errorDePago(e: EntradaPago, hoy: string): string | null {
   if (!e.userId) return 'Elige a quién es el pago.';
   if (!esTipoPago(e.tipo)) return 'Elige qué tipo de pago es.';
   if (!esFecha(e.fecha)) return 'Pon la fecha del pago.';
-  if (e.fecha < INICIO_CUENTAS) return 'Los pagos se registran a partir del 1 de enero de 2027. Lo de antes va en el saldo inicial.';
+  if (e.fecha < REGISTRO_DESDE) return `Los pagos se registran a partir del ${REGISTRO_DESDE_TEXTO}. Lo de antes va en el saldo inicial.`;
   if (e.fecha > hoy) return 'La fecha no puede ser después de hoy.';
   if (!Number.isFinite(e.monto) || e.monto <= 0) return 'Pon el monto.';
   if (redondear(e.monto) !== e.monto) return 'El monto lleva como máximo dos decimales.';
@@ -189,7 +196,7 @@ export function errorDePedido(e: EntradaPedido, hoy: string): string | null {
   if (!e.userId) return 'Elige a quién es el pago.';
   if (!esTipoPago(e.tipo)) return 'Elige qué tipo de pago es.';
   if (!esFecha(e.fecha)) return 'Pon la fecha.';
-  if (e.fecha < INICIO_CUENTAS) return 'Los pagos se mandan a partir del 1 de enero de 2027. Lo de antes va en el saldo inicial.';
+  if (e.fecha < REGISTRO_DESDE) return `Los pagos se mandan a partir del ${REGISTRO_DESDE_TEXTO}. Lo de antes va en el saldo inicial.`;
   if (e.fecha > hoy) return 'La fecha no puede ser después de hoy: mándalo cuando ya se hizo.';
   if (!e.nota?.trim()) return 'Cuenta qué hizo: con eso deciden el monto.';
   if ((e.nota ?? '').length > MAX_NOTA) return `La nota es muy larga (máximo ${MAX_NOTA} letras).`;
