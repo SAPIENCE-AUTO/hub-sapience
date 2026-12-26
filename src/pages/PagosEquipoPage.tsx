@@ -258,7 +258,7 @@ export default function PagosEquipoPage() {
       {cuerpo}
 
       {compacta && pestana === 'pagos' && datos && !datos.sinTablas && (
-        <div className="fixed inset-x-0 bottom-0 z-30 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-background via-background to-transparent">
+        <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] md:bottom-0 z-40 px-4 pt-3 pb-3 bg-gradient-to-t from-background via-background to-transparent">
           <Button onClick={() => setPagando({ paraQuien: null, editando: null })} className="w-full h-12 text-base gap-2 rounded-xl bg-[#0F3D4D] hover:bg-[#0F3D4D]/90 text-white shadow-lg">
             <Plus className="w-5 h-5" /> Agregar pago
           </Button>
